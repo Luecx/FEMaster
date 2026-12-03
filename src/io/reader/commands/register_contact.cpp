@@ -1,6 +1,6 @@
 /**
  * @file register_contact.cpp
- * @brief Registers frictionless surface contact.
+ * @brief Registers frictionless nodal or surface contact.
  *
  * Contact syntax is fully resolved by the parser. Once the master/slave surface
  * sets and penalty parameters are validated, the concrete Contact object is
@@ -32,7 +32,9 @@ void register_contact(fem::io::dsl::Registry& registry, model::Model& model) {
             fem::io::dsl::KeywordSpec::make()
                 .key("MASTER").required()
                 .key("SLAVE").required()
+                .key("TYPE").optional("AUTO").allowed({"AUTO", "NODE_TO_SURFACE", "SURFACE_TO_SURFACE"})
                 .key("PENALTY").required()
+                .key("DISTANCE").optional("1e30")
                 .key("CLEARANCE").optional("0")
                 .key("FLIP").optional("NO").allowed({"NO", "YES"})
         );
@@ -44,24 +46,32 @@ void register_contact(fem::io::dsl::Registry& registry, model::Model& model) {
             const bool local        = !model._data->compiled;
             const auto part         = model._data->parts.get();
             auto&      surface_sets = local ? part->surface_sets : model._data->surface_sets;
+            auto&      node_sets = local ? part->node_sets : model._data->node_sets;
             auto&      contacts     = local ? part->contacts     : model._data->contacts;
 
             logging::error(surface_sets.has(master),
                 "CONTACT: master surface set ", master, " does not exist");
             logging::error(surface_sets.get(master) && surface_sets.get(master)->size() > 0,
                 "CONTACT: master surface set ", master, " is empty");
-            logging::error(surface_sets.has(slave),
-                "CONTACT: slave surface set ", slave, " does not exist");
-            logging::error(surface_sets.get(slave) && surface_sets.get(slave)->size() > 0,
-                "CONTACT: slave surface set ", slave, " is empty");
-
-            contacts.emplace_back(
-                surface_sets.get(master),
-                surface_sets.get(slave),
-                keys.get<Precision>("PENALTY"),
-                keys.get<Precision>("CLEARANCE"),
-                keys.get<bool>("FLIP")
-            );
+            const auto type = keys.raw("TYPE");
+            const auto slave_surface = surface_sets.has(slave) ? surface_sets.get(slave) : nullptr;
+            const auto slave_node = node_sets.has(slave) ? node_sets.get(slave) : nullptr;
+            // Keep historical surface-slave decks working if names coincide.
+            const bool nodal = type == "NODE_TO_SURFACE" ||
+                (type == "AUTO" && !slave_surface && slave_node);
+            if (nodal) {
+                logging::error(slave_node && slave_node->size() > 0,
+                    "CONTACT: slave node set ", slave, " is missing or empty");
+                contacts.emplace_back(surface_sets.get(master), slave_node,
+                    keys.get<Precision>("DISTANCE"), keys.get<Precision>("PENALTY"),
+                    keys.get<Precision>("CLEARANCE"), keys.get<bool>("FLIP"));
+            } else {
+                logging::error(slave_surface && slave_surface->size() > 0,
+                    "CONTACT: slave surface set ", slave, " is missing or empty");
+                contacts.emplace_back(surface_sets.get(master), slave_surface,
+                    keys.get<Precision>("PENALTY"), keys.get<Precision>("CLEARANCE"),
+                    keys.get<bool>("FLIP"));
+            }
         });
         command.variant(fem::io::dsl::Variant::make());
     });
