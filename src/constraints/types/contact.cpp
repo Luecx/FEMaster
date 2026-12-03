@@ -43,6 +43,8 @@
 
 #include "../../core/config.h"
 #include "../../core/logging.h"
+#include "../../core/nonlinear_debug.h"
+#include <functional>
 #include "../../math/quadrature.h"
 #include "../../model/geometry/surface/surface_polygon.h"
 #include "../../model/model_data.h"
@@ -636,6 +638,9 @@ bool Contact::adapt_penalty() const {
         return false;
     }
 
+    nonlinear_debug::log("CONTACT penalty pair=", static_cast<const void*>(this),
+        " old=", penalty, " new=", adapted_penalty,
+        " previous_pen=", previous, " current_pen=", maximum_penetration);
     penalty = adapted_penalty;
     return true;
 }
@@ -1176,6 +1181,15 @@ void Contact::assemble(
     // -------------------------------------------------------------------------
     // 7. Normalize constraints and assemble unilateral residual and tangent
     // -------------------------------------------------------------------------
+    const bool debug = nonlinear_debug::enabled();
+    Index rejected_support = 0, rejected_open = 0, active = 0;
+    Index worst_node = 0;
+    std::size_t active_hash = 0;
+    Precision min_gap = std::numeric_limits<Precision>::max();
+    Precision min_geometric_gap = std::numeric_limits<Precision>::max();
+    Precision max_pressure = 0, integrated_pressure = 0;
+    Precision min_active_support = std::numeric_limits<Precision>::max();
+    const auto triplets_before = triplets.size();
     for (auto& [constraint_id, constraint] : constraints) {
         const Precision support_tolerance =
             Precision(1e-14) * std::max(constraint.support, Precision(1));
@@ -1185,6 +1199,7 @@ void Contact::assemble(
         if (!(constraint.support > support_tolerance) ||
             !(constraint.overlap_measure > overlap_tolerance) ||
             constraint.gradient.empty()) {
+            if (debug) ++rejected_support;
             continue;
         }
 
@@ -1195,6 +1210,10 @@ void Contact::assemble(
             continue;
         }
 
+        if (debug) {
+            if (gap < min_gap) { min_gap = gap; worst_node = constraint_id; }
+            min_geometric_gap = std::min(min_geometric_gap, constraint.minimum_geometric_gap);
+        }
         const auto multiplier_it = current.multipliers.find(constraint_id);
         const Precision multiplier =
             multiplier_it != current.multipliers.end()
@@ -1209,6 +1228,7 @@ void Contact::assemble(
             constraint.minimum_geometric_gap < -geometry_tolerance;
 
         if (!geometrically_closed && !(multiplier > Precision(0))) {
+            if (debug) ++rejected_open;
             continue;
         }
 
@@ -1222,6 +1242,14 @@ void Contact::assemble(
 
         if (!(pressure > Precision(0))) {
             continue;
+        }
+
+        if (debug) {
+            ++active;
+            active_hash ^= std::hash<Index>{}(constraint_id);
+            max_pressure = std::max(max_pressure, pressure);
+            integrated_pressure += pressure * constraint.support;
+            min_active_support = std::min(min_active_support, constraint.support);
         }
 
         // Contact residual f_c = -sum_i p_i H_i.
@@ -1247,6 +1275,19 @@ void Contact::assemble(
             }
         }
     }
+    if (debug) nonlinear_debug::log("CONTACT assemble pair=", static_cast<const void*>(this),
+        " depth=", "evaluation", " master_faces=", master_surfaces->size(),
+        " slave_faces=", slave_surfaces->size(), " penalty=", penalty,
+        " candidates=", constraints.size(), " skipped_support=", rejected_support,
+        " skipped_open=", rejected_open, " represented=", current.gaps.size(),
+        " multipliers=", current.multipliers.size(), " active=", active,
+        " active_xor=", active_hash,
+        " min_gap=", min_gap == std::numeric_limits<Precision>::max() ? Precision(0) : min_gap,
+        " min_geo_gap=", min_geometric_gap == std::numeric_limits<Precision>::max() ? Precision(0) : min_geometric_gap,
+        " worst_node=", worst_node, " max_pressure=", max_pressure,
+        " integrated_pressure=", integrated_pressure,
+        " min_active_support=", active ? min_active_support : Precision(0),
+        " triplets_added=", triplets.size() - triplets_before);
 }
 
 /**
@@ -1268,10 +1309,16 @@ void Contact::assemble(
 bool Contact::update_augmented_lagrange() const {
     State& current = state();
 
+    const bool debug = nonlinear_debug::enabled();
+    const auto multipliers_before = current.multipliers.size();
+    Index removed = 0, significant_changes = 0, outside_gap_tol = 0;
+    Precision max_change = 0, max_penetration = 0, max_gap_ratio = 0;
+    Index worst_node = 0;
     // Remove history for mortar constraints that are no longer represented by
     // the current accepted overlap geometry.
     for (auto it = current.multipliers.begin(); it != current.multipliers.end();) {
         if (current.gaps.find(it->first) == current.gaps.end()) {
+            if (debug) ++removed;
             it = current.multipliers.erase(it);
         } else {
             ++it;
@@ -1328,6 +1375,14 @@ bool Contact::update_augmented_lagrange() const {
                 augmentation_multiplier_relative_tolerance * multiplier_scale
             );
 
+        if (debug) {
+            if (multiplier_change > multiplier_tolerance) ++significant_changes;
+            if (gap < -gap_tolerance || (gap > gap_tolerance && old_multiplier > Precision(0))) ++outside_gap_tol;
+            max_change = std::max(max_change, multiplier_change);
+            max_penetration = std::max(max_penetration, std::max(Precision(0), -gap));
+            const Precision ratio = std::abs(gap) / gap_tolerance;
+            if (ratio > max_gap_ratio) { max_gap_ratio = ratio; worst_node = constraint_id; }
+        }
         changed = changed || multiplier_change > multiplier_tolerance;
 
         if (new_multiplier > Precision(0)) {
@@ -1337,6 +1392,13 @@ bool Contact::update_augmented_lagrange() const {
         }
     }
 
+    if (debug) nonlinear_debug::log("CONTACT AL pair=", static_cast<const void*>(this),
+        " penalty=", penalty, " represented=", current.gaps.size(),
+        " multipliers_before=", multipliers_before, " multipliers_after=", current.multipliers.size(),
+        " removed=", removed, " significant_changes=", significant_changes,
+        " outside_gap_tol=", outside_gap_tol, " max_multiplier_change=", max_change,
+        " max_penetration=", max_penetration, " max_abs_gap_over_tol=", max_gap_ratio,
+        " worst_node=", worst_node, " changed=", changed);
     return changed;
 }
 
