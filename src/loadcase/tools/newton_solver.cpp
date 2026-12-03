@@ -25,6 +25,7 @@
 #include "newton_solver.h"
 
 #include "../../core/logging.h"
+#include "../../core/nonlinear_debug.h"
 
 #include <algorithm>
 #include <cmath>
@@ -182,6 +183,9 @@ bool NewtonSolver::solve(
 
         // Evaluate the problem-specific residual convergence measure
         last_residual_norm_ = residual_norm(residual);
+        nonlinear_debug::log("NEWTON iter=", iteration,
+            " rel_force=", last_residual_norm_, " previous_rel_du=", last_correction_norm_,
+            " force_tol=", residual_tolerance, " du_tol=", correction_tolerance);
 
         logging::error(!check_finite || std::isfinite(last_residual_norm_),
             "NewtonSolver: residual norm is NaN or Inf");
@@ -334,6 +338,8 @@ bool NewtonSolver::solve(
                         ? trial_norm
                         : std::numeric_limits<Precision>::infinity();
                 } catch (...) {
+                    nonlinear_debug::log("LINE_SEARCH exception iter=", iteration,
+                        " alpha=", step_length);
                     // Restore external nonlinear subsystem state before
                     // classifying the trial as invalid
                     if (trial_open) {
@@ -369,6 +375,10 @@ bool NewtonSolver::solve(
                 const bool sufficient_decrease =
                     std::isfinite(trial_norm) &&
                     trial_norm <= required_norm;
+                nonlinear_debug::log("LINE_SEARCH iter=", iteration,
+                    " trial=", line_search_iteration + 1, " alpha=", trial_step_length,
+                    " base=", last_residual_norm_, " trial_norm=", trial_norm,
+                    " required=", required_norm, " accepted=", sufficient_decrease);
 
                 // Preserve the accepted external trial state and the
                 // corresponding scaled correction
@@ -406,6 +416,8 @@ bool NewtonSolver::solve(
                 best_step_length > Precision(0) &&
                 best_residual < last_residual_norm_) {
                 const Precision retry_norm = evaluate_trial(best_step_length);
+                nonlinear_debug::log("LINE_SEARCH retry iter=", iteration,
+                    " alpha=", best_step_length, " norm=", retry_norm);
                 ++line_search_iterations;
 
                 if (std::isfinite(retry_norm) && retry_norm < last_residual_norm_) {
@@ -435,6 +447,8 @@ bool NewtonSolver::solve(
         // correction measure before updating the nonlinear state
         last_step_length_     = accepted_step_length;
         last_correction_norm_ = correction_norm(x, accepted_correction);
+        nonlinear_debug::log("NEWTON correction iter=", iteration,
+            " alpha=", accepted_step_length, " relative_du=", last_correction_norm_);
 
         logging::error(!check_finite || std::isfinite(last_correction_norm_),
             "NewtonSolver: correction norm is NaN or Inf");
