@@ -559,6 +559,9 @@ void Contact::rollback_trial() const {
         "CONTACT: no trial state to roll back");
 
     trial_states.pop_back();
+    nonlinear_debug::log("CONTACT rollback pair=", static_cast<const void*>(this),
+        " depth=", trial_states.size(), " restored_multipliers=", state().multipliers.size(),
+        " effective_penalty=", penalty);
 }
 
 /**
@@ -1276,7 +1279,7 @@ void Contact::assemble(
         }
     }
     if (debug) nonlinear_debug::log("CONTACT assemble pair=", static_cast<const void*>(this),
-        " depth=", "evaluation", " master_faces=", master_surfaces->size(),
+        " trial_depth=", trial_states.size(), " master_faces=", master_surfaces->size(),
         " slave_faces=", slave_surfaces->size(), " penalty=", penalty,
         " candidates=", constraints.size(), " skipped_support=", rejected_support,
         " skipped_open=", rejected_open, " represented=", current.gaps.size(),
