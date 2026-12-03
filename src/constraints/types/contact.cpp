@@ -61,6 +61,8 @@
 #include <utility>
 #include <vector>
 
+#include "contact_node_to_surface.inl"
+
 #ifdef _OPENMP
     #include <omp.h>
 #endif
@@ -509,6 +511,32 @@ Contact::Contact(
  * because trial/history storage is numerical solver state rather than part of
  * the immutable contact definition.
  */
+Contact::Contact(
+    model::SurfaceRegion::Ptr master,
+    model::NodeRegion::Ptr slave,
+    Precision max_distance,
+    Precision penalty_stiffness,
+    Precision contact_clearance,
+    bool flip_master_normal
+)
+    : master_surfaces(std::move(master)),
+      slave_nodes(std::move(slave)),
+      search_distance(max_distance),
+      initial_penalty(penalty_stiffness),
+      penalty(penalty_stiffness),
+      clearance(contact_clearance),
+      flip_normal(flip_master_normal) {
+    logging::error(master_surfaces && master_surfaces->size() > 0,
+        "CONTACT: master surface region is empty or undefined");
+    logging::error(slave_nodes && slave_nodes->size() > 0,
+        "CONTACT: slave node region is empty or undefined");
+    logging::error(std::isfinite(penalty) && penalty > Precision(0),
+        "CONTACT: PENALTY must be finite and positive");
+    logging::error(std::isfinite(search_distance) && search_distance > Precision(0),
+        "CONTACT: DISTANCE must be finite and positive");
+    logging::error(std::isfinite(clearance), "CONTACT: CLEARANCE must be finite");
+}
+
 Contact::State& Contact::state() const {
     return trial_states.empty() ? committed_state : trial_states.back();
 }
@@ -602,6 +630,7 @@ void Contact::reset_penalty_adaptation() const {
  * @return `true` only when the effective penalty was increased.
  */
 bool Contact::adapt_penalty() const {
+    if (slave_nodes) return false;
     State& current = state();
 
     Precision maximum_penetration = Precision(0);
@@ -689,6 +718,10 @@ void Contact::assemble(
     model::NodeData&   nodal_forces,
     TripletList&       triplets
 ) const {
+    if (slave_nodes) {
+        assemble_node_to_surface(system_nodal_dofs, model_data, nodal_forces, triplets);
+        return;
+    }
     // -------------------------------------------------------------------------
     // 1. Validate current model state and prepare thread-local accumulation
     // -------------------------------------------------------------------------
@@ -1266,6 +1299,7 @@ void Contact::assemble(
  * @return `true` when at least one multiplier changed meaningfully.
  */
 bool Contact::update_augmented_lagrange() const {
+    if (slave_nodes) return false;
     State& current = state();
 
     // Remove history for mortar constraints that are no longer represented by
@@ -1338,6 +1372,66 @@ bool Contact::update_augmented_lagrange() const {
     }
 
     return changed;
+}
+
+/**
+ * Direct closest-facet search for explicit slave nodes. Recompute the partner
+ * and its natural coordinates for every evaluation: no stale mortar or partner
+ * state, no area weighting, no multiplier update. Restrict contact to normal
+ * projections onto the actual finite patch (including shared facet edges).
+ */
+void Contact::assemble_node_to_surface(
+    model::SystemDofs& system_nodal_dofs,
+    model::ModelData& model_data,
+    model::NodeData& nodal_forces,
+    TripletList& triplets
+) const {
+    using namespace node_contact_detail;
+    logging::error(model_data.positions != nullptr, "CONTACT: POSITION field is not set");
+    const auto& X = *model_data.positions;
+    const auto& surfaces = model_data.surfaces;
+    std::vector<Index> ids(slave_nodes->begin(), slave_nodes->end());
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+
+    ContactDiagnostics diagnostics;
+    for (const Index node : ids) {
+        if (node < 0 || node >= X.rows) continue;
+        const Vec3 position = X.row_vec3(node);
+        if (!position.allFinite()) continue;
+        Index best_id = -1;
+        Precision best_distance = search_distance;
+        Vec2 best_local = Vec2::Zero();
+        for (const Index sid : *master_surfaces) {
+            if (!valid_surface_id(sid, surfaces)) continue;
+            const auto& surface = surfaces[sid];
+            if (std::find(surface->nodes(), surface->nodes() + surface->n_nodes, node)
+                    != surface->nodes() + surface->n_nodes) continue;
+            const Vec2 local = surface->global_to_local(position, X, false);
+            if (!local.allFinite() ||
+                !projection_is_inside_closed_domain(surface->n_nodes, local)) continue;
+            const Vec3 difference = position - surface->local_to_global(local, X);
+            const Vec3 normal = surface->normal(X, local);
+            if (!difference.allFinite() || !normal.allFinite() ||
+                normal.norm() <= Precision(1e-14)) continue;
+            const Precision distance = difference.norm();
+            // Reject non-normal stationary projections and finite-patch misses.
+            const Vec3 unit_normal = normal.normalized();
+            if ((difference - difference.dot(unit_normal) * unit_normal).norm()
+                    > Precision(1e-7) * std::max(Precision(1), distance)) continue;
+            if (distance > best_distance) continue;
+            if (best_id >= 0 && distance == best_distance && sid >= best_id) continue;
+            best_id = sid;
+            best_distance = distance;
+            best_local = local;
+        }
+        if (best_id < 0) continue;
+        const auto& master = surfaces[best_id];
+        dispatch_contact_pair(master, node, best_local,
+            classify_projection(master->n_nodes, best_local),
+            penalty, clearance, Precision(1), flip_normal,
+            system_nodal_dofs, X, nodal_forces, triplets, diagnostics);
+    }
 }
 
 } // namespace fem::constraint
