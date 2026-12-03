@@ -306,13 +306,13 @@ This command concerns the rigid-body-mode treatment of an existing element set. 
 \keywordpage{CONTACT}
 \label{sec:contact}
 
-Contact is a unilateral constraint between two surface regions. In contrast to a Tie, which permanently enforces compatible motion between associated regions, contact permits the surfaces to separate and transmits normal interaction only when the contact condition becomes active.
+Contact is a unilateral constraint between a master surface and a slave region. In contrast to a Tie, which permanently enforces compatible motion between associated regions, contact permits the surfaces to separate and transmits normal interaction only when the contact condition becomes active.
 
-The current FEMaster contact formulation is frictionless dual-mortar surface-to-surface contact with an augmented-Lagrange normal-contact law. Contact acts over the physical overlap of slave and master facets and is nonlinear because the active contact region changes with deformation. Its response depends on the master/slave assignment, surface orientation, and penalty scale.
+FEMaster supports frictionless dual-mortar surface-to-surface contact with an augmented-Lagrange normal-contact law, and frictionless node-to-surface contact with a nodal penalty law. Contact acts over the physical overlap of slave and master facets and is nonlinear because the active contact region changes with deformation. Its response depends on the master/slave assignment, surface orientation, and penalty scale.
 
-\cmd{CONTACT} defines one frictionless contact pair between a nonempty master surface set and a nonempty slave surface set. \key{MASTER} and \key{SLAVE} name the two regions. \key{PENALTY} provides the initial contact penalty stiffness. \key{CLEARANCE} shifts the zero-gap condition and defaults to zero. \key{FLIP=YES} reverses the master-surface normal used by the contact pair; the default is \val{NO}.
+\cmd{CONTACT} defines one frictionless contact pair between a nonempty master surface set and a nonempty slave surface or node set. \key{MASTER} and \key{SLAVE} name the two regions. The default \key{TYPE=AUTO} selects dual mortar for a surface slave and nodal penalty for a node-set slave; surface sets take precedence if names coincide. An explicit \key{TYPE=NODE\_TO\_SURFACE} or \key{TYPE=SURFACE\_TO\_SURFACE} overrides this selection. \key{PENALTY} provides the contact penalty stiffness. \key{CLEARANCE} shifts the zero-gap condition and defaults to zero. \key{FLIP=YES} reverses the master-surface normal used by the contact pair; the default is \val{NO}.
 
-For each active slave contact degree of freedom, FEMaster uses an augmented-Lagrange relation of the form
+For each active surface-to-surface mortar constraint, FEMaster uses an augmented-Lagrange relation of the form
 \[
 p_i=\max\left(0,\lambda_i-\varepsilon g_i\right),
 \]
@@ -332,8 +332,10 @@ The user-supplied \key{PENALTY} is a numerical stiffness scale, not a physical m
 
 \begin{keywordparameters}
 \key{MASTER} & required & Nonempty master surface set. \\
-\key{SLAVE} & required & Nonempty slave surface set. \\
-\key{PENALTY} & required & Initial augmented-Lagrange penalty stiffness. \\
+\key{SLAVE} & required & Nonempty slave node or surface set. \\
+\key{TYPE} & optional & \val{AUTO} (default), \val{NODE\_TO\_SURFACE}, or \val{SURFACE\_TO\_SURFACE}. \\
+\key{PENALTY} & required & Nodal force/length or mortar pressure/length. \\
+\key{DISTANCE} & optional & Node-to-surface search radius; default \val{1e30}. \\
 \key{CLEARANCE} & optional & Contact-clearance offset; default \val{0}. \\
 \key{FLIP} & optional & \val{NO} (default) or \val{YES}; reverses the master-surface normal. \\
 \end{keywordparameters}
@@ -351,4 +353,45 @@ SLAVE_ELEMENTS, S2
  SLAVE=SLAVE_FACE,
  PENALTY=1.0e8,
  CLEARANCE=0.0, FLIP=NO
+\end{inputdeck}
+
+
+\paragraph{Node-to-surface contact.}
+For each distinct slave node, a closest normal projection onto a finite master
+facet is evaluated in the current configuration. The nodal normal force
+magnitude is
+\[
+F_i=k_i\max(0,-g_i), \qquad
+g_i=(\boldsymbol{x}_i-\boldsymbol{x}_m)\cdot\boldsymbol{n}_m-c .
+\]
+Here \(k_i\) is \key{PENALTY} in force per length (e.g.\ N/mm), rather than
+the mortar penalty in pressure per length (e.g.\ N/mm\(^{3}\)).
+There is no dual-basis integration, slave-area scaling or augmented-Lagrange
+update for a node-set slave. The selected master facet receives the equal
+and opposite force through its shape functions. The local tangent includes
+the variation of the projection and normal wherever the local projection is
+regular. At zero gap the closed-side tangent is selected without applying
+an artificial force, so an initially touching support can contribute to
+the predictor stiffness. Positive gaps above the roundoff tolerance have
+neither contact force nor contact tangent.
+
+The initial implementation uses a direct search of master facets; projections
+outside the finite facet domain do not activate contact. \key{DISTANCE}
+limits the nodal search distance and must exceed the expected approach
+distance and penetration during the solve. For a finite ground plane,
+provide a master patch large enough for the expected sliding and a node set
+representing only the physical support locations. A nodal penalty is a
+discrete spring stiffness; distribute stiffness over the physical support
+locations consistently when changing the mesh. Contact cannot stabilize
+a body whose supports have all opened; remaining free-body modes must be
+handled through the physical boundary conditions or an appropriate solution
+strategy, not by imposing a permanent normal constraint.
+
+\exampleheading
+\begin{inputdeck}
+*NSET, NAME=CONTACT_NODES
+1, 2, 3, 4
+*CONTACT, MASTER=FLOOR_TOP,
+ SLAVE=CONTACT_NODES, TYPE=NODE_TO_SURFACE,
+ PENALTY=1.0e4, CLEARANCE=0.0
 \end{inputdeck}
