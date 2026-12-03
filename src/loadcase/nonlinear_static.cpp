@@ -28,6 +28,7 @@
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../core/logging.h"
+#include "../core/nonlinear_debug.h"
 #include "../core/timer.h"
 #include "../mattools/mask_field.h"
 #include "../model/model.h"
@@ -428,6 +429,12 @@ void NonlinearStatic::run() {
     Precision     residual_reference_force = Precision(0);
     Precision     fixed_temperature_force   = Precision(0);
     Precision     current_evaluation_lambda = Precision(0);
+    const bool debug = nonlinear_debug::enabled();
+    std::size_t debug_eval = 0;
+    if (debug) nonlinear_debug::log("STEP start unknowns=", transformer->unknowns(),
+        " tol=", tolerance, " maxiter=", max_iterations,
+        " u_particular_norm=", u_particular.norm(), " u_initial_norm=", u_initial.norm(),
+        " load_direction_norm=", reduced_total_load.norm());
     DynamicVector increment_start_displacement = u_total;
 
     auto assemble_state = [&](const DynamicVector& q,
@@ -436,6 +443,9 @@ void NonlinearStatic::run() {
                               SparseMatrix&        tangent,
                               SparseMatrix*        full_tangent) {
         nonlinear_state.reset_material_state();
+        if (debug) nonlinear_debug::log("EVAL id=", ++debug_eval,
+            " kind=tangent", " lambda=", lambda, " q_norm=", q.norm(),
+            " full_tangent_requested=", full_tangent != nullptr);
 
         const DynamicVector u_evaluation = recover_total_displacement(q, lambda);
         const model::Field displacement_evaluation =
@@ -451,6 +461,7 @@ void NonlinearStatic::run() {
 
         SparseMatrix    Kt;
         model::NodeData internal_mat;
+        DynamicVector debug_element_force;
 
         const bool logging_was_enabled = logging::is_enabled();
         logging::disable();
@@ -468,6 +479,7 @@ void NonlinearStatic::run() {
                 &tangent_pattern
             );
             internal_mat = element_mat.nodal_sum(*model->_data, "INTERNAL_FORCES");
+            if (debug) debug_element_force = system_dofs.reduce(internal_mat);
             model->build_contact_force(system_dofs, internal_mat, &Kt);
         } catch (...) {
             if (logging_was_enabled) logging::enable();
@@ -504,9 +516,24 @@ void NonlinearStatic::run() {
         const DynamicVector full_residual = external_force - internal_force;
 
         transformer->project_vector(full_residual, residual);
+        if (debug) nonlinear_debug::log("RESIDUAL id=", debug_eval,
+            " lambda=", lambda, " external_l2=", external_force.norm(),
+            " structural_l2=", debug_element_force.norm(),
+            " contact_l2=", (internal_force - debug_element_force).norm(),
+            " full_l2=", full_residual.norm(), " reduced_l2=", residual.norm(),
+            " reduced_inf=", residual.size() ? residual.lpNorm<Eigen::Infinity>() : Precision(0),
+            " reference_force=", residual_reference_force,
+            " u_inf=", u_evaluation.size() ? u_evaluation.lpNorm<Eigen::Infinity>() : Precision(0));
 
         if (full_tangent) *full_tangent = Kt;
         tangent = transformer->assemble_system_matrix(Kt);
+        if (debug) {
+            const DynamicVector diag = tangent.diagonal();
+            nonlinear_debug::log("TANGENT id=", debug_eval, " rows=", tangent.rows(),
+                " nnz=", tangent.nonZeros(),
+                " min_abs_diag=", diag.size() ? diag.cwiseAbs().minCoeff() : Precision(0),
+                " max_abs_diag=", diag.size() ? diag.cwiseAbs().maxCoeff() : Precision(0));
+        }
 
         logging::error(residual.allFinite(),
             "Reduced residual contains NaN/Inf entries");
@@ -533,6 +560,8 @@ void NonlinearStatic::run() {
                                  DynamicVector&       residual) {
         current_evaluation_lambda = lambda;
         nonlinear_state.reset_material_state();
+        if (debug) nonlinear_debug::log("EVAL id=", ++debug_eval,
+            " kind=residual", " lambda=", lambda, " q_norm=", q.norm());
 
         const DynamicVector u_evaluation = recover_total_displacement(q, lambda);
         const model::Field displacement_evaluation =
@@ -547,6 +576,7 @@ void NonlinearStatic::run() {
             "ELEMENT_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
 
         model::NodeData internal_mat;
+        DynamicVector debug_element_force;
 
         const bool logging_was_enabled = logging::is_enabled();
         logging::disable();
@@ -561,6 +591,7 @@ void NonlinearStatic::run() {
                 true
             );
             internal_mat = element_mat.nodal_sum(*model->_data, "INTERNAL_FORCES");
+            if (debug) debug_element_force = system_dofs.reduce(internal_mat);
             model->build_contact_force(system_dofs, internal_mat);
         } catch (...) {
             if (logging_was_enabled) logging::enable();
@@ -582,6 +613,14 @@ void NonlinearStatic::run() {
         const DynamicVector full_residual = external_force - internal_force;
 
         transformer->project_vector(full_residual, residual);
+        if (debug) nonlinear_debug::log("RESIDUAL id=", debug_eval,
+            " lambda=", lambda, " external_l2=", external_force.norm(),
+            " structural_l2=", debug_element_force.norm(),
+            " contact_l2=", (internal_force - debug_element_force).norm(),
+            " full_l2=", full_residual.norm(), " reduced_l2=", residual.norm(),
+            " reduced_inf=", residual.size() ? residual.lpNorm<Eigen::Infinity>() : Precision(0),
+            " reference_force=", residual_reference_force,
+            " u_inf=", u_evaluation.size() ? u_evaluation.lpNorm<Eigen::Infinity>() : Precision(0));
 
         logging::error(residual.allFinite(),
             "Reduced residual contains NaN/Inf entries");
@@ -609,6 +648,11 @@ void NonlinearStatic::run() {
         }
 
         if (logging_was_enabled) logging::enable();
+        if (debug) nonlinear_debug::log("LINEAR_SOLVE id=", debug_eval,
+            " rhs_l2=", rhs.norm(), " solution_l2=", solution.norm(),
+            " relative_residual=", (tangent * solution - rhs).norm() /
+                std::max(rhs.norm(), std::numeric_limits<Precision>::min()),
+            " finite=", solution.allFinite());
         return solution;
     };
 
@@ -710,6 +754,11 @@ void NonlinearStatic::run() {
         }
 
         if (logging_was_enabled) logging::enable();
+        if (debug) nonlinear_debug::log("LINEAR_SOLVE id=", debug_eval,
+            " rhs_l2=", rhs.norm(), " solution_l2=", solution.norm(),
+            " relative_residual=", (tangent * solution - rhs).norm() /
+                std::max(rhs.norm(), std::numeric_limits<Precision>::min()),
+            " finite=", solution.allFinite());
         return solution;
     };
 
@@ -909,6 +958,7 @@ void NonlinearStatic::run() {
         }
 
         const bool unchanged = nonlinear_state.update_contact_active_set();
+        if (debug) nonlinear_debug::log("AL_CHECK lambda=", lambda, " unchanged=", unchanged);
         nonlinear_state.commit_contact_trial();
         return unchanged;
     };
