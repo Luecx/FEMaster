@@ -306,39 +306,42 @@ This command concerns the rigid-body-mode treatment of an existing element set. 
 \keywordpage{CONTACT}
 \label{sec:contact}
 
-Contact is a unilateral constraint between two surface regions. In contrast to a Tie, which permanently enforces compatible motion between associated regions, contact permits the surfaces to separate and transmits normal interaction only when the contact condition becomes active.
+Contact is a unilateral constraint between a master surface and a slave region. In contrast to a Tie, which permanently enforces compatible motion between associated regions, contact permits the bodies to separate and transmits normal interaction only while the gap is closed.
 
-The current FEMaster contact formulation is frictionless dual-mortar surface-to-surface contact with an augmented-Lagrange normal-contact law. Contact acts over the physical overlap of slave and master facets and is nonlinear because the active contact region changes with deformation. Its response depends on the master/slave assignment, surface orientation, and penalty scale.
+FEMaster uses frictionless penalty contact. There are two formulations, selected by the slave region or explicitly by \key{TYPE}:
 
-\cmd{CONTACT} defines one frictionless contact pair between a nonempty master surface set and a nonempty slave surface set. \key{MASTER} and \key{SLAVE} name the two regions. \key{PENALTY} provides the initial contact penalty stiffness. \key{CLEARANCE} shifts the zero-gap condition and defaults to zero. \key{FLIP=YES} reverses the master-surface normal used by the contact pair; the default is \val{NO}.
-
-For each active slave contact degree of freedom, FEMaster uses an augmented-Lagrange relation of the form
+\begin{itemize}
+\item \textbf{Surface-to-surface} (slave surface set): segment-based mortar contact. Every facet is split into node triangles; quadratic S6/S8 facets are split through their midside nodes. Facing master triangles are projected onto the plane of each slave triangle, clipped against it and integrated over the overlap. Each slave node receives one weighted gap
 \[
-p_i=\max\left(0,\lambda_i-\varepsilon g_i\right),
+g_i=\frac{\int W_i\,g\,\mathrm dA}{\int W_i\,\mathrm dA},
 \]
-where \(g_i\) is the current normal gap, \(\lambda_i\) is the augmented-Lagrange multiplier, and \(\varepsilon\) is the effective penalty stiffness. With the sign convention used by the formulation, the \(\max\) operation suppresses tensile contact: surfaces may separate freely and normal contact pressure is generated only on the compressive side of the constraint.
+where \(W_i\ge 0\) is the linear hat function of node \(i\) on its slave triangles and \(g\) is the normal gap to the nearest facing master at each integration point.
+\item \textbf{Node-to-surface} (slave node set): every slave node is projected normally onto the closest master facet within \key{DISTANCE}, and its gap \(g\) is measured along the current master normal. The tangent contains the linearization of the closest point and of the master normal.
+\end{itemize}
 
-The mortar formulation determines interaction from the current physical overlap of slave and master facets rather than simply tying a slave node to one permanently selected master node. This makes the contact response considerably less mesh-position dependent than a simple node-to-node contact law, but it also means that changing overlap topology can introduce non-smooth changes into a nonlinear equilibrium iteration.
+Both formulations use the penalty law
+\[
+p=\varepsilon\max(0,-g),
+\]
+with the gap \(g=(\boldsymbol x_s-\boldsymbol x_m)\cdot\boldsymbol n-c\), clearance \(c\) and penalty \(\varepsilon\). There is no contact state: gaps, partners and overlaps are recomputed from the current configuration in every assembly. The constraint is satisfied only approximately; the remaining penetration is of the order \(p/\varepsilon\).
 
-The user-supplied \key{PENALTY} is a numerical stiffness scale, not a physical material constant. A small value permits greater penetration, whereas a large value can make the global tangent system poorly conditioned. The augmented-Lagrange procedure can increase the effective penalty when additional enforcement is required. The relevant scale is therefore set by the structural stiffness of the contacting bodies and evaluated through the resulting penetration and nonlinear conditioning.
+\textbf{Penalty units.} For surface-to-surface contact \(p\) is a pressure, so \key{PENALTY} has the unit force/length\(^3\). For node-to-surface contact \(p\) is a nodal force, so \key{PENALTY} has the unit force/length. A small value permits larger penetration, whereas a very large value makes the tangent system poorly conditioned. A useful starting point is the stiffness of the adjacent structure, for example \(E/h\) for surface-to-surface contact with element size \(h\).
 
-\textbf{Master/slave assignment.} The mortar formulation is not algebraically symmetric with respect to the two labels: the dual interpolation and normal multipliers are associated with the slave side. Similar discretizations can admit either assignment, but changing it between comparable models also changes the discrete formulation. With strongly different meshes, assigning the finer or more detailed side as slave places the dual interpolation on that discretization; mesh sensitivity remains part of the numerical comparison.
+\textbf{Master/slave assignment.} The gap is weighted on the slave side and measured along the master normal. With strongly different meshes the finer side should be the slave. In node-to-surface contact, master nodes may still penetrate slave faces.
 
-\textbf{Normal orientation.} Contact sign depends on the surface orientation. A reversed surface orientation can make a physically separated pair appear active or prevent a penetrating pair from developing reaction. \key{FLIP} reverses the master normal for the contact pair but does not change the underlying element connectivity or surface side label.
+\textbf{Normal orientation.} Contact sign depends on the surface orientation. Only master and slave facets with opposing normals interact. \key{FLIP=YES} reverses the master normal for the contact pair but does not change the underlying element connectivity or surface side label.
 
-\textbf{Penalty magnitude.} Penetration decreases as contact enforcement becomes stiffer, while excessive stiffness degrades the conditioning of the equilibrium iterations. The input number alone therefore does not define contact accuracy independently of geometry and structural stiffness.
-
-\textbf{Analysis type.} Contact changes with deformation and belongs to nonlinear static analysis. A linear analysis cannot represent opening, closing, changing overlap, or an evolving unilateral active set.
+\textbf{Analysis type.} Contact changes with deformation and belongs to nonlinear static analysis. A linear analysis cannot represent opening, closing or changing overlap.
 
 \begin{keywordparameters}
 \key{MASTER} & required & Nonempty master surface set. \\
-\key{SLAVE} & required & Nonempty slave surface set. \\
-\key{PENALTY} & required & Initial augmented-Lagrange penalty stiffness. \\
+\key{SLAVE} & required & Nonempty slave surface set or node set. \\
+\key{TYPE} & optional & \val{AUTO} (default), \val{SURFACE\_TO\_SURFACE} or \val{NODE\_TO\_SURFACE}. \val{AUTO} uses a surface set of the slave name and falls back to a node set. \\
+\key{PENALTY} & required & Penalty stiffness \(\varepsilon\); force/length\(^3\) for surface-to-surface, force/length for node-to-surface. \\
+\key{DISTANCE} & optional & Maximum distance between slave and master points that may interact; default unlimited. \\
 \key{CLEARANCE} & optional & Contact-clearance offset; default \val{0}. \\
 \key{FLIP} & optional & \val{NO} (default) or \val{YES}; reverses the master-surface normal. \\
 \end{keywordparameters}
-
-The surfaces, contact penalty and clearance determine which nonpenetration constraints become active. Check surface orientations and consistent contact units for the selected penalty.
 
 \exampleheading
 \begin{inputdeck}
@@ -351,4 +354,9 @@ SLAVE_ELEMENTS, S2
  SLAVE=SLAVE_FACE,
  PENALTY=1.0e8,
  CLEARANCE=0.0, FLIP=NO
+
+*CONTACT, MASTER=MASTER_FACE,
+ SLAVE=SLAVE_NODES,
+ TYPE=NODE_TO_SURFACE,
+ PENALTY=1.0e6, DISTANCE=1.0
 \end{inputdeck}

@@ -28,7 +28,8 @@
 #include "../bc/amplitude.h"
 #include "../bc/collector.h"
 #include "../constraints/types/connector.h"
-#include "../constraints/types/contact.h"
+#include "../constraints/types/contact_node_to_surface.h"
+#include "../constraints/types/contact_surface_to_surface.h"
 #include "../constraints/types/coupling.h"
 #include "../constraints/types/rigid_body.h"
 #include "../constraints/types/equation.h"
@@ -167,14 +168,15 @@ struct ModelData {
     Sets<LineRegion>    line_sets   {SET_LINE_ALL};
 
     // Assembly constraints operating on dense global identifiers and regions
-    std::vector<constraint::Connector> connectors;
-    std::vector<constraint::Mpc>       mpcs;
-    std::vector<constraint::Coupling>  couplings;
-    std::vector<constraint::RigidBody> rigid_bodies;
-    std::vector<constraint::Tie>       ties;
-    std::vector<constraint::Contact>   contacts;
-    std::vector<constraint::Rbm>       rbms;
-    std::vector<constraint::Equation>  equations;
+    std::vector<constraint::Connector>               connectors;
+    std::vector<constraint::Mpc>                     mpcs;
+    std::vector<constraint::Coupling>                couplings;
+    std::vector<constraint::RigidBody>               rigid_bodies;
+    std::vector<constraint::Tie>                     ties;
+    std::vector<constraint::SurfaceToSurfaceContact> surface_contacts;
+    std::vector<constraint::NodeToSurfaceContact>    node_contacts;
+    std::vector<constraint::Rbm>                     rbms;
+    std::vector<constraint::Equation>                equations;
 
     // Reusable named definitions remain independent of step-owned conditions.
     // The parser selects their entries for each analysis.
