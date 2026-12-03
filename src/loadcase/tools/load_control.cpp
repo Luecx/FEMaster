@@ -21,6 +21,7 @@
 #include "load_control.h"
 
 #include "../../core/logging.h"
+#include "../../core/nonlinear_debug.h"
 
 #include <algorithm>
 #include <exception>
@@ -157,6 +158,9 @@ bool LoadControl::solve(
         const char* attempt_failure_reason = "NONE";
         std::string attempt_error_message;
         Index       active_set_updates     = 0;
+        nonlinear_debug::log("ATTEMPT increment=", increment_manager.accepted_increments() + 1,
+            " accepted_lambda=", lambda_accepted, " target_lambda=", target_lambda,
+            " step=", attempted_increment, " cutbacks=", increment_manager.cutback_count());
 
         // Treat analysis failures inside this attempted increment like Newton
         // non-convergence so adaptive load control can reduce the step size.
@@ -219,6 +223,9 @@ bool LoadControl::solve(
                     newton_evaluate_residual
                 );
 
+                nonlinear_debug::log("NEWTON_END lambda=", target_lambda,
+                    " AL_restarts=", active_set_updates, " converged=", converged,
+                    " iterations=", newton_.iterations(), " reason=", newton_.failure_reason());
                 if (!converged) {
                     attempt_failure_reason = newton_.failure_reason();
                     break;
@@ -254,6 +261,9 @@ bool LoadControl::solve(
         }
 
         if (!converged) {
+            nonlinear_debug::log("REJECT lambda=", target_lambda,
+                " reason=", attempt_failure_reason, " exception=", attempt_error_message,
+                " AL_restarts=", active_set_updates);
             q      = q_accepted;
             lambda = lambda_accepted;
 
@@ -313,6 +323,8 @@ bool LoadControl::solve(
         // Record this converged increment and adapt the next nominal step.
         // Rejected trials do not advance the accepted-increment counter.
         increment_manager.accept(newton_.iterations());
+        nonlinear_debug::log("ACCEPT lambda=", lambda,
+            " AL_restarts=", active_set_updates, " next_step=", increment_manager.increment());
 
         if (on_increment) {
             on_increment(
