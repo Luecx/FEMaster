@@ -599,6 +599,7 @@ void Model::compile() {
         for (auto contact : source->contacts) {
             contact.master_surfaces = compiled_region(_data->surface_sets, contact.master_surfaces);
             contact.slave_surfaces  = compiled_region(_data->surface_sets, contact.slave_surfaces);
+            contact.slave_nodes     = compiled_region(_data->node_sets, contact.slave_nodes);
             _data->contacts.push_back(std::move(contact));
         }
 
