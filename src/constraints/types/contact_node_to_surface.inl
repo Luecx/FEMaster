@@ -5,7 +5,11 @@
  */
 #pragma once
 #include "../../model/geometry/surface/surface.h"
-#include <cstdint>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <Eigen/Cholesky>
 
 namespace fem::constraint::node_contact_detail {
 namespace {
@@ -21,51 +25,30 @@ struct ProjectionInfo {
     Vec2           edge_direction = Vec2::Zero();
 };
 
+// Diagnostics for the local closest-point linearization.
 struct ContactDiagnostics {
-    Index slave_nodes             = 0;
-    Index candidate_surfaces      = 0;
-    Index maximum_candidates      = 0;
-    Index zero_candidate_slaves   = 0;
-    Index valid_projections       = 0;
-    Index invalid_projections     = 0;
-    Index distance_rejections     = 0;
-    Index no_partner              = 0;
-    Index open_closest_partner    = 0;
-    Index active_contacts         = 0;
-    Index interior_consistent     = 0;
-    Index interior_fallback       = 0;
-    Index edge_consistent         = 0;
-    Index edge_fallback           = 0;
-    Index corner_direct           = 0;
-    Index activations             = 0;
-    Index deactivations           = 0;
-    Index partner_switches        = 0;
+    Index interior_consistent = 0;
+    Index interior_fallback = 0;
+    Index edge_consistent = 0;
+    Index edge_fallback = 0;
+    Index corner_direct = 0;
 
-    Precision maximum_penetration            = Precision(0);
-    Precision maximum_closest_distance       = Precision(0);
-    Precision maximum_slave_force            = Precision(0);
-    Precision slave_force_squared_sum        = Precision(0);
-    Precision minimum_surface_jacobian       = std::numeric_limits<Precision>::infinity();
+    Precision minimum_surface_jacobian = std::numeric_limits<Precision>::infinity();
     Precision minimum_interior_hessian_ratio = std::numeric_limits<Precision>::infinity();
-    Precision minimum_edge_hessian_ratio     = std::numeric_limits<Precision>::infinity();
-    Precision maximum_projection_derivative  = Precision(0);
-    Precision maximum_raw_asymmetry          = Precision(0);
-    Precision maximum_local_tangent_norm     = Precision(0);
-
-    Index             worst_slave   = Index(-1);
-    Index             worst_surface = Index(-1);
-    Vec2           worst_local   = Vec2::Zero();
-    ProjectionMode worst_mode    = ProjectionMode::Interior;
-    Precision      worst_gap     = Precision(0);
-    Precision      worst_distance = Precision(0);
-
-    std::uint64_t signature = 1469598103934665603ull;
+    Precision minimum_edge_hessian_ratio = std::numeric_limits<Precision>::infinity();
+    Precision maximum_projection_derivative = Precision(0);
+    Precision maximum_raw_asymmetry = Precision(0);
+    Precision maximum_local_tangent_norm = Precision(0);
 };
+
 struct PenaltyLaw {
     Precision value      = Precision(0);
     Precision derivative = Precision(0);
 };
 
+// At zero gap select the closed-side generalized derivative; the force
+// remains zero in the nonpenetrating configuration. This supplies the
+// normal support stiffness before the first gravity predictor.
 PenaltyLaw evaluate_penalty_law(Precision gap) {
     return gap <= Precision(1e-10)
         ? PenaltyLaw{std::min(gap, Precision(0)), Precision(1)}
@@ -227,7 +210,7 @@ void scatter_contact_tangent(
     constexpr Index local_nodes = N + 1;
     constexpr Index local_dofs  = 3 * local_nodes;
 
-    std::array<int, local_dofs> global_dofs{};
+    std::array<Index, local_dofs> global_dofs{};
 
     for (Index local_node = 0; local_node < local_nodes; ++local_node) {
         const Index node_id = node_ids[static_cast<std::size_t>(local_node)];
@@ -241,7 +224,7 @@ void scatter_contact_tangent(
     }
 
     for (Index local_row = 0; local_row < local_dofs; ++local_row) {
-        const int global_row =
+        const Index global_row =
             global_dofs[static_cast<std::size_t>(local_row)];
 
         if (global_row < 0) {
@@ -249,7 +232,7 @@ void scatter_contact_tangent(
         }
 
         for (Index local_col = 0; local_col < local_dofs; ++local_col) {
-            const int global_col =
+            const Index global_col =
                 global_dofs[static_cast<std::size_t>(local_col)];
 
             if (global_col < 0) {
