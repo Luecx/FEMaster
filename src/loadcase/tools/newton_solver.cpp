@@ -375,6 +375,18 @@ bool NewtonSolver::solve(
                 const bool sufficient_decrease =
                     std::isfinite(trial_norm) &&
                     trial_norm <= required_norm;
+                if (nonlinear_debug::enabled() && std::isfinite(trial_norm)) {
+                    const DynamicVector predicted_residual =
+                        residual - trial_step_length * (tangent * full_correction);
+                    if (trial_residual.size() == predicted_residual.size()) {
+                        nonlinear_debug::log("LINEARIZATION iter=", iteration,
+                            " alpha=", trial_step_length,
+                            " predicted_l2=", predicted_residual.norm(),
+                            " actual_l2=", trial_residual.norm(),
+                            " defect_l2=", (trial_residual - predicted_residual).norm(),
+                            " base_l2=", residual.norm());
+                    }
+                }
                 nonlinear_debug::log("LINE_SEARCH iter=", iteration,
                     " trial=", line_search_iteration + 1, " alpha=", trial_step_length,
                     " base=", last_residual_norm_, " trial_norm=", trial_norm,
