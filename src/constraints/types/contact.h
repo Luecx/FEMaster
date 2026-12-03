@@ -1,6 +1,6 @@
 /**
  * @file contact.h
- * @brief Declares frictionless dual-mortar surface-to-surface contact.
+ * @brief Declares frictionless surface mortar and nodal penalty contact.
  *
  * `Contact` represents one unilateral normal-contact pair between a slave and a
  * master surface region. The physical overlap is reconstructed from the current
@@ -42,7 +42,7 @@ struct ModelData;
 namespace constraint {
 
 /**
- * @brief Frictionless dual-mortar surface-to-surface contact definition.
+ * @brief Frictionless contact: surface-to-surface dual mortar or node-to-surface penalty.
  *
  * Slave and master finite-element facets are projected onto one slave-centered
  * common plane, clipped there and integrated over their physical overlap. A
@@ -80,9 +80,17 @@ class Contact {
         std::unordered_map<Index, Precision> characteristic_lengths;
     };
 
-    // Surface-to-surface contact definition
+    // Master is always a surface. Exactly one slave region is set:
+    // surface slaves use dual mortar, explicit nodes use nodal penalty contact.
     model::SurfaceRegion::Ptr master_surfaces;
     model::SurfaceRegion::Ptr slave_surfaces;
+    model::NodeRegion::Ptr    slave_nodes;
+    Precision                 search_distance = Precision(0);
+
+    void assemble_node_to_surface(model::SystemDofs& system_nodal_dofs,
+                                  model::ModelData& model_data,
+                                  model::NodeData& nodal_forces,
+                                  TripletList& triplets) const;
 
     Precision         initial_penalty;
     mutable Precision penalty;
@@ -109,6 +117,13 @@ public:
             Precision                 penalty_stiffness,
             Precision                 contact_clearance,
             bool                      flip_master_normal);
+
+    Contact(model::SurfaceRegion::Ptr master,
+            model::NodeRegion::Ptr slave,
+            Precision search_distance,
+            Precision penalty_stiffness,
+            Precision contact_clearance,
+            bool flip_master_normal);
 
     // Transactional nonlinear multiplier/evaluation state
     void begin_trial() const;
