@@ -926,9 +926,9 @@ bool B31::compute_section_forces(
         section_forces (row, 4) = Precision(0);
         section_forces (row, 5) = Precision(0);
 
-        section_moments(row, 0) = value(4);
-        section_moments(row, 1) = value(5);
-        section_moments(row, 2) = value(3);
+        section_moments(row, 0) = value(3);
+        section_moments(row, 1) = value(4);
+        section_moments(row, 2) = value(5);
     }
 
     return true;

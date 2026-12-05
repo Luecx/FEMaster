@@ -111,7 +111,7 @@ Element-wide scalar quantities such as volume, compliance, topology density and 
 
 The Abaqus container \cmd{OUTPUT, FIELD} is accepted for compatibility but does not itself change the request set. The actual selection is performed by the following node/element output cards.
 
-Beams, trusses and shells write their section results into the same two fields. \val{SF} (\val{SECTION_FORCES}) has six components and \val{SM} (\val{SECTION_MOMENTS}) has three; their meaning depends on the element type. A request for \val{SF} also writes \val{SM}, as in Abaqus.
+Beams, trusses and shells write their section results into the same two fields. \val{SF} (\val{SECTION_FORCES}) has six components and \val{SM} (\val{SECTION_MOMENTS}) has three; their meaning depends on the element type. Beam components follow the local beam DOF order. A request for \val{SF} also writes \val{SM}.
 
 \begin{center}
 \begin{tabular}{lll}
@@ -124,9 +124,9 @@ Component & Beam / truss & Shell \\
 \val{SF4} & 0                                       & Transverse shear force \(Q_{13}\) \\
 \val{SF5} & 0                                       & Transverse shear force \(Q_{23}\) \\
 \val{SF6} & 0                                       & 0 \\
-\val{SM1} & Bending moment \(M_2\)                & Bending moment \(M_{11}\) \\
-\val{SM2} & Bending moment \(M_3\)                & Bending moment \(M_{22}\) \\
-\val{SM3} & Torsional moment \(T\)                & Twisting moment \(M_{12}\) \\
+\val{SM1} & Torsional moment \(T\)                & Bending moment \(M_{11}\) \\
+\val{SM2} & Bending moment \(M_2\)                & Bending moment \(M_{22}\) \\
+\val{SM3} & Bending moment \(M_3\)                & Twisting moment \(M_{12}\) \\
 \bottomrule
 \end{tabular}
 \end{center}

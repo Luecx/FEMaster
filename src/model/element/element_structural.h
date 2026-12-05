@@ -289,7 +289,7 @@ struct StructuralElement : ElementInterface {
     //
     // section_forces  (6): beam/truss [N,   V2,  V3,  0, 0, 0]
     //                      shell      [N11, N22, N12, Q13, Q23, 0]
-    // section_moments (3): beam/truss [M2,  M3,  T]
+    // section_moments (3): beam/truss [T,   M2,  M3]
     //                      shell      [M11, M22, M12]
     //
     // Components without meaning for a formulation are written as zero so the
