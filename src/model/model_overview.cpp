@@ -231,7 +231,7 @@ void Model::print_overview() const {
     }
     logging::down();
     logging::info(true, "Ties        : ", model_data.ties.size());
-    logging::info(true, "Contacts    : ", model_data.contacts.size());
+    logging::info(true, "Contacts    : ", model_data.surface_contacts.size() + model_data.node_contacts.size());
     logging::info(true, "RBMs        : ", model_data.rbms.size());
     logging::info(true, "Equations   : ", model_data.equations.size());
     logging::down();

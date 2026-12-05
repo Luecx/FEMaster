@@ -552,7 +552,7 @@ SparseMatrix Model::build_stiffness_matrix(
     const Field*  base_temperature,
     const Field*  stiffness_scalar
 ) {
-    logging::error(_data->contacts.empty(),
+    logging::error(_data->surface_contacts.empty() && _data->node_contacts.empty(),
         "CONTACT requires NONLINEARSTATIC; linear stiffness assembly cannot include contact");
 
     auto lambda = [&](const ElementPtr& element, Precision* storage) {
@@ -773,10 +773,13 @@ void Model::build_contact_force(SystemDofs&   indices,
     logging::error(nodal_forces.components >= 6,
         "contact force output requires at least 6 components");
 
-    if (_data->contacts.empty()) return;
+    if (_data->surface_contacts.empty() && _data->node_contacts.empty()) return;
 
     TripletList triplets;
-    for (const auto& contact : _data->contacts) {
+    for (const auto& contact : _data->surface_contacts) {
+        contact.assemble(indices, *_data, nodal_forces, triplets);
+    }
+    for (const auto& contact : _data->node_contacts) {
         contact.assemble(indices, *_data, nodal_forces, triplets);
     }
 

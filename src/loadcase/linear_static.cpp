@@ -92,7 +92,7 @@ void LinearStatic::run() {
     }
 
     // error checks if we are in a perturbation analysis
-    logging::error(!perturbation || model->_data->contacts.empty(),
+    logging::error(!perturbation || (model->_data->surface_contacts.empty() && model->_data->node_contacts.empty()),
         "LINEARSTATIC PERTURBATION: contact tangent is not supported");
     logging::error(!perturbation || (!inertia_relief && !rebalance_loads),
         "LINEARSTATIC PERTURBATION: inertia relief and rebalancing are not supported");

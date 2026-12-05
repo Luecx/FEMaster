@@ -596,10 +596,16 @@ void Model::compile() {
             _data->ties.push_back(std::move(tie));
         }
 
-        for (auto contact : source->contacts) {
+        for (auto contact : source->surface_contacts) {
             contact.master_surfaces = compiled_region(_data->surface_sets, contact.master_surfaces);
             contact.slave_surfaces  = compiled_region(_data->surface_sets, contact.slave_surfaces);
-            _data->contacts.push_back(std::move(contact));
+            _data->surface_contacts.push_back(std::move(contact));
+        }
+
+        for (auto contact : source->node_contacts) {
+            contact.master_surfaces = compiled_region(_data->surface_sets, contact.master_surfaces);
+            contact.slave_nodes     = compiled_region(_data->node_sets   , contact.slave_nodes);
+            _data->node_contacts.push_back(std::move(contact));
         }
 
         for (auto rbm : source->rbms) {
