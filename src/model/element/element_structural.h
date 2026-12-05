@@ -284,8 +284,17 @@ struct StructuralElement : ElementInterface {
         return false;
     }
 
-    // Recovers beam or line-element section forces at the element nodes into
-    // this element's disjoint ELEMENT_NODAL row range.
+    // Recovers local section forces and moments at the element nodes into
+    // this element's disjoint ELEMENT_NODAL row ranges of both fields.
+    //
+    // section_forces  (6): beam/truss [N,   V2,  V3,  0, 0, 0]
+    //                      shell      [N11, N22, N12, Q13, Q23, 0]
+    // section_moments (3): beam/truss [T,   M2,  M3]
+    //                      shell      [M11, M22, M12]
+    //
+    // Components without meaning for a formulation are written as zero so the
+    // row stays completely defined. Beam values refer to the local beam axes,
+    // shell values to the shell resultant basis.
     //
     // target_* defines the requested mechanical state (u,T), while base_*
     // defines the state (u0,T0) about which the response is linearized.
@@ -294,39 +303,16 @@ struct StructuralElement : ElementInterface {
     //
     // Implementations use elem_nodal_offset to address their own rows.
     // Unsupported formulations return false.
-    virtual bool compute_beam_section_forces(
+    virtual bool compute_section_forces(
         Field&       section_forces,
+        Field&       section_moments,
         const Field& target_displacement,
         const Field* target_temperature,
         const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr
+        const Field* base_temperature  = nullptr
     ) {
         (void) section_forces;
-        (void) target_displacement;
-        (void) target_temperature;
-        (void) base_displacement;
-        (void) base_temperature;
-        return false;
-    }
-
-    // Recovers shell membrane forces, bending moments and transverse shear
-    // resultants into the element's disjoint ELEMENT_NODAL row range.
-    // A separate nodal projection may average values at shared nodes.
-    //
-    // target_* defines the requested mechanical state (u,T), while base_*
-    // defines the state (u0,T0) about which the response is linearized.
-    // Null base fields denote zero displacement and the material stress-free
-    // reference temperature.
-    //
-    // Unsupported formulations return false.
-    virtual bool compute_shell_section_forces(
-        Field&       section_forces,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr
-    ) {
-        (void) section_forces;
+        (void) section_moments;
         (void) target_displacement;
         (void) target_temperature;
         (void) base_displacement;

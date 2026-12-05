@@ -169,13 +169,17 @@ void check_uniform_thermal_load(
             }
         }
 
-        const auto resultants =
-            model.compute_shell_resultants(
+        const auto [forces, moments] =
+            model.compute_section_forces(
                 displacement, temperature.get(), nullptr, nullptr);
         for (Index node = 0; node < static_cast<Index>(N); ++node) {
-            for (Index component = 0; component < 8; ++component) {
-                EXPECT_NEAR(resultants(node, component), 0.0, 1e-8)
-                    << "node=" << node << ", resultant=" << component;
+            for (Index component = 0; component < 6; ++component) {
+                EXPECT_NEAR(forces(node, component), 0.0, 1e-8)
+                    << "node=" << node << ", force=" << component;
+            }
+            for (Index component = 0; component < 3; ++component) {
+                EXPECT_NEAR(moments(node, component), 0.0, 1e-8)
+                    << "node=" << node << ", moment=" << component;
             }
         }
 

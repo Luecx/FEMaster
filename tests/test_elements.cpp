@@ -218,12 +218,15 @@ TEST(Elements_S4, ShellResultantsUseThirdOrientationAxisAsMaterialOne) {
     displacement(1, 0) = 1.0;
     displacement(2, 0) = 1.0;
 
-    auto resultants = model.compute_shell_resultants(displacement);
+    auto [forces, moments] = model.compute_section_forces(displacement);
     for (fem::Index node = 0; node < 4; ++node) {
-        EXPECT_NEAR(resultants(node, 0), 0.0, 1e-12);
-        EXPECT_NEAR(resultants(node, 1), 1.0, 1e-12);
-        for (fem::Index col = 2; col < 8; ++col) {
-            EXPECT_NEAR(resultants(node, col), 0.0, 1e-12);
+        EXPECT_NEAR(forces(node, 0), 0.0, 1e-12);
+        EXPECT_NEAR(forces(node, 1), 1.0, 1e-12);
+        for (fem::Index col = 2; col < 6; ++col) {
+            EXPECT_NEAR(forces(node, col), 0.0, 1e-12);
+        }
+        for (fem::Index col = 0; col < 3; ++col) {
+            EXPECT_NEAR(moments(node, col), 0.0, 1e-12);
         }
     }
 }
@@ -263,10 +266,11 @@ TEST(Elements_S4, TransverseShearResultantsFollowShellXThenY) {
     displacement(2, 2) = 1.0;
     displacement(3, 2) = 1.0;
 
-    auto resultants = model.compute_shell_resultants(displacement);
+    auto [forces, moments] = model.compute_section_forces(displacement);
     for (fem::Index node = 0; node < 4; ++node) {
-        EXPECT_NEAR(resultants(node, 6), 0.0, 1e-12);
-        EXPECT_NEAR(resultants(node, 7), 3.0, 1e-12);
+        EXPECT_NEAR(forces(node, 3), 0.0, 1e-12);
+        EXPECT_NEAR(forces(node, 4), 3.0, 1e-12);
+        EXPECT_NEAR(forces(node, 5), 0.0, 1e-12);
     }
 }
 
@@ -310,13 +314,19 @@ TEST(Elements_Truss, UsesDedicatedTrussSectionArea) {
     displacement.set_zero();
     displacement(1, 0) = 1.0;
 
-    const auto section_forces = model.compute_section_forces(displacement);
+    const auto [section_forces, section_moments] = model.compute_section_forces(displacement);
     ASSERT_EQ(section_forces.rows, 2);
     ASSERT_EQ(section_forces.components, 6);
+    ASSERT_EQ(section_moments.rows, 2);
+    ASSERT_EQ(section_moments.components, 3);
     EXPECT_NEAR(section_forces(0, 0), 12.0, 1e-12);
     EXPECT_NEAR(section_forces(1, 0), 12.0, 1e-12);
     for (fem::Index col = 1; col < 6; ++col) {
         EXPECT_NEAR(section_forces(0, col), 0.0, 1e-12);
         EXPECT_NEAR(section_forces(1, col), 0.0, 1e-12);
+    }
+    for (fem::Index col = 0; col < 3; ++col) {
+        EXPECT_NEAR(section_moments(0, col), 0.0, 1e-12);
+        EXPECT_NEAR(section_moments(1, col), 0.0, 1e-12);
     }
 }

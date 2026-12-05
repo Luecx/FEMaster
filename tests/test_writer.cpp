@@ -109,29 +109,29 @@ TEST(Reader_Writer, WritesUnprefixedElementNodalFieldThroughHandler) {
     ));
     model.compile();
 
-    model::Field field("LOCAL_SECTION_FORCES", model::FieldDomain::ELEMENT_NODAL, 4, 3);
+    model::Field field("SECTION_MOMENTS", model::FieldDomain::ELEMENT_NODAL, 4, 3);
     field.set_zero();
 
     {
         io::writer::ResultWriters writer("tests/TMP_WRITER_MATRIX", {true, false, false});
         io::writer::OutputRequestHandler output;
         output.bind(&model);
-        output.request(io::writer::OutputField::LOCAL_SECTION_FORCES, model::FieldDomain::ELEMENT_NODAL);
+        output.request(io::writer::OutputField::SECTION_MOMENTS, model::FieldDomain::ELEMENT_NODAL);
         output.begin_frame();
-        output.provide(io::writer::OutputField::LOCAL_SECTION_FORCES, field);
+        output.provide(io::writer::OutputField::SECTION_MOMENTS, field);
         writer.add_loadcase(1);
         output.write_frame(writer, model._data.get());
     }
 
     const std::string text = read_text(output_path);
-    EXPECT_NE(text.find("FIELD, NAME=LOCAL_SECTION_FORCES, TYPE=ELEMENT_NODAL, INDEX_COLS=2, VALUE_COLS=3, ROWS=4"),
+    EXPECT_NE(text.find("FIELD, NAME=SECTION_MOMENTS, TYPE=ELEMENT_NODAL, INDEX_COLS=2, VALUE_COLS=3, ROWS=4"),
               std::string::npos);
 
     std::filesystem::remove(output_path);
 }
 
-TEST(Reader_Writer, WritesEightShellResultantComponentsToFrd) {
-    const std::string output_path = "tests/TMP_WRITER_SHELL_RESULTANTS.FRD";
+TEST(Reader_Writer, WritesSectionForcesAndMomentsToFrd) {
+    const std::string output_path = "tests/TMP_WRITER_SECTION_FORCES.FRD";
     std::filesystem::remove(output_path);
 
     fem::model::Model model;
@@ -159,24 +159,32 @@ TEST(Reader_Writer, WritesEightShellResultantComponentsToFrd) {
     fem::model::Field displacement("U", fem::model::FieldDomain::NODE, 4, 6);
     displacement.set_zero();
 
-    // Model recovery now retains independent ELEMENT_NODAL shell resultants.
-    // The existing nodal FRD test explicitly requests the projected values.
-    fem::model::Field element_resultants = model.compute_shell_resultants(displacement);
-    fem::model::Field nodal_resultants = element_resultants.nodal_avg(*model._data, "SHELL_RESULTANTS");
+    // Section forces and moments are recovered element-nodally and written
+    // both unaveraged and as projected nodal values.
+    auto [element_forces, element_moments] = model.compute_section_forces(displacement);
+    fem::model::Field nodal_forces  = element_forces .nodal_avg(*model._data, "SECTION_FORCES");
+    fem::model::Field nodal_moments = element_moments.nodal_avg(*model._data, "SECTION_MOMENTS");
 
     {
         fem::io::writer::FrdWriter writer(output_path);
         writer.write_model_data(*model._data);
-        writer.write_field(nodal_resultants, "SHELLRESULTANTS", model._data.get());
-        writer.write_field(element_resultants, "SHELL_RESULTANTS", model._data.get());
+        writer.write_field(nodal_forces   , "SECTION_FORCES" , model._data.get());
+        writer.write_field(nodal_moments  , "SECTION_MOMENTS", model._data.get());
+        writer.write_field(element_forces , "SECTION_FORCES" , model._data.get());
+        writer.write_field(element_moments, "SECTION_MOMENTS", model._data.get());
     }
 
     const std::string text = read_text(output_path);
-    EXPECT_NE(text.find(" -4  SHR         8    1"), std::string::npos);
-    EXPECT_NE(text.find(" -5  QY"), std::string::npos);
-    const auto first = text.find(" -4  SHR         8    1");
-    ASSERT_NE(first, std::string::npos);
-    EXPECT_NE(text.find(" -4  SHR         8    1", first + 1), std::string::npos);
+    EXPECT_NE(text.find(" -5  SF6"), std::string::npos);
+    EXPECT_NE(text.find(" -5  SM3"), std::string::npos);
+
+    const auto first_sf = text.find(" -4  SF          6    1");
+    ASSERT_NE(first_sf, std::string::npos);
+    EXPECT_NE(text.find(" -4  SF          6    1", first_sf + 1), std::string::npos);
+
+    const auto first_sm = text.find(" -4  SM          3    1");
+    ASSERT_NE(first_sm, std::string::npos);
+    EXPECT_NE(text.find(" -4  SM          3    1", first_sm + 1), std::string::npos);
 
     std::filesystem::remove(output_path);
 }

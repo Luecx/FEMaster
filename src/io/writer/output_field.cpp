@@ -36,8 +36,8 @@ std::string_view output_field_name(OutputField field) {
         case OutputField::PEEQ:                 return "PEEQ";
         case OutputField::STRESS_TOP:           return "STRESS_TOP";
         case OutputField::STRESS_BOT:           return "STRESS_BOT";
-        case OutputField::SHELL_RESULTANTS:     return "SHELL_RESULTANTS";
-        case OutputField::LOCAL_SECTION_FORCES: return "LOCAL_SECTION_FORCES";
+        case OutputField::SECTION_FORCES:       return "SECTION_FORCES";
+        case OutputField::SECTION_MOMENTS:      return "SECTION_MOMENTS";
         case OutputField::SHEAR_FLOW:           return "SHEAR_FLOW";
         case OutputField::COMPLIANCE:           return "COMPLIANCE";
         case OutputField::VOLUME:               return "VOLUME";
@@ -89,7 +89,8 @@ std::optional<OutputField> output_field_from_request(std::string token) {
         {"S",                    OutputField::STRESS},
         {"E",                    OutputField::STRAIN},
         {"PEEQ",                 OutputField::PEEQ},
-        {"SF",                   OutputField::LOCAL_SECTION_FORCES},
+        {"SF",                   OutputField::SECTION_FORCES},
+        {"SM",                   OutputField::SECTION_MOMENTS},
         {"HFL",                  OutputField::HEAT_FLUX},
 
         {"DISPLACEMENT",         OutputField::DISPLACEMENT},
@@ -103,8 +104,8 @@ std::optional<OutputField> output_field_from_request(std::string token) {
         {"STRAIN",               OutputField::STRAIN},
         {"STRESS_TOP",           OutputField::STRESS_TOP},
         {"STRESS_BOT",           OutputField::STRESS_BOT},
-        {"SHELL_RESULTANTS",     OutputField::SHELL_RESULTANTS},
-        {"LOCAL_SECTION_FORCES", OutputField::LOCAL_SECTION_FORCES},
+        {"SECTION_FORCES",       OutputField::SECTION_FORCES},
+        {"SECTION_MOMENTS",      OutputField::SECTION_MOMENTS},
         {"SHEAR_FLOW",           OutputField::SHEAR_FLOW},
         {"COMPLIANCE",           OutputField::COMPLIANCE},
         {"VOLUME",               OutputField::VOLUME},
