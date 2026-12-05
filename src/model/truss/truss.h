@@ -181,12 +181,13 @@ struct T3 : StructuralElement {
         const Field*     base_displacement,
         const Field*     base_temperature
     ) override;
-    bool compute_beam_section_forces(
+    bool compute_section_forces(
         Field&       section_forces,
+        Field&       section_moments,
         const Field& target_displacement,
         const Field* target_temperature,
         const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr
+        const Field* base_temperature  = nullptr
     ) override;
     bool compute_peeq(Field& peeq) override;
 

@@ -549,21 +549,27 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
  * state and evaluates the generalized strain in the shell's output basis.
  * Each value is written to the element's disjoint ELEMENT_NODAL row range
  * without advancing trial history or mixing neighboring element results.
+ * Forces are written as [N11, N22, N12, Q13, Q23, 0], moments as
+ * [M11, M22, M12].
  *
- * @param resultants Eight-component ELEMENT_NODAL result field.
+ * @param section_forces Six-component ELEMENT_NODAL force field.
+ * @param section_moments Three-component ELEMENT_NODAL moment field.
  * @param target_displacement Global nodal displacement field.
  * @return True after local resultants have been written.
  */
 template<Index N>
-bool FRTShell<N>::compute_shell_section_forces(
-    Field&       resultants,
+bool FRTShell<N>::compute_section_forces(
+    Field&       section_forces,
+    Field&       section_moments,
     const Field& target_displacement,
     const Field* target_temperature,
     const Field* base_displacement,
     const Field* base_temperature
 ) {
-    logging::error(resultants.domain == FieldDomain::ELEMENT_NODAL && resultants.components >= num_strains,
-        "FRTShell: shell resultants require eight-component ELEMENT_NODAL output");
+    logging::error(section_forces.domain == FieldDomain::ELEMENT_NODAL && section_forces.components == 6,
+        "FRTShell: section forces require six-component ELEMENT_NODAL output");
+    logging::error(section_moments.domain == FieldDomain::ELEMENT_NODAL && section_moments.components == 3,
+        "FRTShell: section moments require three-component ELEMENT_NODAL output");
 
     const RowMatrix rst = this->stress_strain_nodal_rst();
     const CurrentState state = base_displacement
@@ -705,11 +711,20 @@ bool FRTShell<N>::compute_shell_section_forces(
         resultants_shell = resultants_shell.transformed(result_axes_in_shell);
         const Vec8 values = scale * resultants_shell.values();
 
-        // Preserve one value per element-local node, even at shared nodes
+        // Preserve one value per element-local node, even at shared nodes.
+        // Resultants are ordered [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qx, Qy]
         const Index row = this->elem_nodal_offset + node;
-        for (Index component = 0; component < num_strains; ++component) {
-            resultants(row, component) = values(component);
-        }
+
+        section_forces (row, 0) = values(0);
+        section_forces (row, 1) = values(1);
+        section_forces (row, 2) = values(2);
+        section_forces (row, 3) = values(6);
+        section_forces (row, 4) = values(7);
+        section_forces (row, 5) = Precision(0);
+
+        section_moments(row, 0) = values(3);
+        section_moments(row, 1) = values(4);
+        section_moments(row, 2) = values(5);
     }
 
     return true;

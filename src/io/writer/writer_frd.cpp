@@ -552,33 +552,28 @@ const FRDField& frd_field(const std::string& field_name) {
             }
         },
         {
-            {"LOCALSECTIONFORCES"}, "SECFR",
+            {"SECTIONFORCES"}, "SF",
             {
-                FRDComponent::vector("F1", 1),
-                FRDComponent::vector("F2", 2),
-                FRDComponent::vector("F3", 3),
-                FRDComponent::scalar("M1", 4),
-                FRDComponent::scalar("M2", 5),
-                FRDComponent::scalar("M3", 6)
+                FRDComponent::scalar("SF1", 1),
+                FRDComponent::scalar("SF2", 2),
+                FRDComponent::scalar("SF3", 3),
+                FRDComponent::scalar("SF4", 4),
+                FRDComponent::scalar("SF5", 5),
+                FRDComponent::scalar("SF6", 6)
+            }
+        },
+        {
+            {"SECTIONMOMENTS"}, "SM",
+            {
+                FRDComponent::scalar("SM1", 1),
+                FRDComponent::scalar("SM2", 2),
+                FRDComponent::scalar("SM3", 3)
             }
         },
         {
             {"SHEARFLOW"}, "SHFLOW",
             {
                 FRDComponent::scalar("Q", 1)
-            }
-        },
-        {
-            {"SHELLRESULTANTS"}, "SHR",
-            {
-                FRDComponent::vector("NXX", 1),
-                FRDComponent::vector("NYY", 2),
-                FRDComponent::vector("NXY", 3),
-                FRDComponent::vector("MXX", 4),
-                FRDComponent::vector("MYY", 5),
-                FRDComponent::vector("MXY", 6),
-                FRDComponent::vector("QX", 7),
-                FRDComponent::vector("QY", 8)
             }
         },
     };
