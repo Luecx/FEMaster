@@ -890,8 +890,9 @@ void B31::compute_stress_strain(
     }
 }
 
-bool B31::compute_beam_section_forces(
+bool B31::compute_section_forces(
     Field&       section_forces,
+    Field&       section_moments,
     const Field& target_displacement,
     const Field* target_temperature,
     const Field* base_displacement,
@@ -912,19 +913,22 @@ bool B31::compute_beam_section_forces(
         target_temperature_resultants,
         delta);
 
+    // Resultants are ordered [N, V2, V3, T, M2, M3]
     const Index offset = this->elem_nodal_offset;
     for (Index point = 0; point < N; ++point) {
-        const Vec6 value = resultant_about_reference(resultants[point]);
-        const Index row = offset + point;
+        const Vec6  value = resultant_about_reference(resultants[point]);
+        const Index row   = offset + point;
 
-        for (Index component = 0; component < section_forces.components; ++component) {
-            section_forces(row, component) = Precision(0);
-        }
+        section_forces (row, 0) = value(0);
+        section_forces (row, 1) = value(1);
+        section_forces (row, 2) = value(2);
+        section_forces (row, 3) = Precision(0);
+        section_forces (row, 4) = Precision(0);
+        section_forces (row, 5) = Precision(0);
 
-        const Index count = std::min<Index>(section_forces.components, n_strain);
-        for (Index component = 0; component < count; ++component) {
-            section_forces(row, component) = value(component);
-        }
+        section_moments(row, 0) = value(3);
+        section_moments(row, 1) = value(4);
+        section_moments(row, 2) = value(5);
     }
 
     return true;

@@ -442,8 +442,10 @@ SurfacePtr BeamElement<N>::surface(Index surface_id) {
  * DOFs. The elastic force K u is corrected for axial thermal expansion, rotated
  * into the base section frame and written to element-nodal output rows using
  * the existing end-force sign convention. No base or material state is changed.
+ * Forces are written as [N, V2, V3, 0, 0, 0], moments as [T, M2, M3].
  *
- * @param section_forces Caller-owned element-nodal section force output.
+ * @param section_forces Caller-owned six-component element-nodal force output.
+ * @param section_moments Caller-owned three-component element-nodal moment output.
  * @param target_displacement Total global nodal translations and rotations.
  * @param target_temperature Optional nodal temperatures for thermal expansion.
  * @param base_displacement Optional zero-valued reference displacement field.
@@ -451,8 +453,9 @@ SurfacePtr BeamElement<N>::surface(Index surface_id) {
  * @return True after all element-nodal resultants have been written.
  */
 template<Index N>
-bool BeamElement<N>::compute_beam_section_forces(
+bool BeamElement<N>::compute_section_forces(
     Field&       section_forces,
+    Field&       section_moments,
     const Field& target_displacement,
     const Field* target_temperature,
     const Field* base_displacement,
@@ -498,11 +501,21 @@ bool BeamElement<N>::compute_beam_section_forces(
 
     const auto q_local = T_out * f_global;
 
+    // Local end forces are ordered [Fx, Fy, Fz, Mx, My, Mz]
     for (Index i = 0; i < N; ++i) {
-        for (Index d = 0; d < 6; ++d) {
-            section_forces(offset + i, d)
-                = q_local(i * 6 + d) * ((i == 1 && N == 2) ? 1 : -1);
-        }
+        const Precision sign = (i == 1 && N == 2) ? 1 : -1;
+        const Index     row  = offset + i;
+
+        section_forces (row, 0) = sign * q_local(i * 6 + 0);
+        section_forces (row, 1) = sign * q_local(i * 6 + 1);
+        section_forces (row, 2) = sign * q_local(i * 6 + 2);
+        section_forces (row, 3) = Precision(0);
+        section_forces (row, 4) = Precision(0);
+        section_forces (row, 5) = Precision(0);
+
+        section_moments(row, 0) = sign * q_local(i * 6 + 3);
+        section_moments(row, 1) = sign * q_local(i * 6 + 4);
+        section_moments(row, 2) = sign * q_local(i * 6 + 5);
     }
     return true;
 }

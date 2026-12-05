@@ -461,8 +461,9 @@ void T3::compute_compliance(Field& displacement, Field& result) {
  * This is identical to multiplying the physical axial stress recovered by
  * evaluate_axial_response() with the reference cross-sectional area A0.
  */
-bool T3::compute_beam_section_forces(
+bool T3::compute_section_forces(
     Field&       section_forces,
+    Field&       section_moments,
     const Field& target_displacement,
     const Field* target_temperature,
     const Field* base_displacement,
@@ -487,6 +488,9 @@ bool T3::compute_beam_section_forces(
 
         for (Index component = 0; component < section_forces.components; ++component) {
             section_forces(row, component) = Precision(0);
+        }
+        for (Index component = 0; component < section_moments.components; ++component) {
+            section_moments(row, component) = Precision(0);
         }
 
         section_forces(row, 0) = axial_force;

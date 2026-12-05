@@ -64,16 +64,16 @@ void LinearStatic::run() {
     if (output.empty()) {
         using io::writer::OutputField;
         output.request({
-            {OutputField::DISPLACEMENT        , model::FieldDomain::NODE},
-            {OutputField::STRAIN              , model::FieldDomain::NODE},
-            {OutputField::STRESS              , model::FieldDomain::NODE},
-            {OutputField::STRESS_TOP          , model::FieldDomain::NODE},
-            {OutputField::STRESS_BOT          , model::FieldDomain::NODE},
-            {OutputField::SHELL_RESULTANTS    , model::FieldDomain::NODE},
-            {OutputField::EXTERNAL_FORCES     , model::FieldDomain::NODE},
-            {OutputField::REACTION_FORCES     , model::FieldDomain::NODE},
-            {OutputField::LOCAL_SECTION_FORCES, model::FieldDomain::ELEMENT_NODAL},
-            {OutputField::SHEAR_FLOW          , model::FieldDomain::ELEMENT_NODAL}
+            {OutputField::DISPLACEMENT   , model::FieldDomain::NODE},
+            {OutputField::STRAIN         , model::FieldDomain::NODE},
+            {OutputField::STRESS         , model::FieldDomain::NODE},
+            {OutputField::STRESS_TOP     , model::FieldDomain::NODE},
+            {OutputField::STRESS_BOT     , model::FieldDomain::NODE},
+            {OutputField::EXTERNAL_FORCES, model::FieldDomain::NODE},
+            {OutputField::REACTION_FORCES, model::FieldDomain::NODE},
+            {OutputField::SECTION_FORCES , model::FieldDomain::ELEMENT_NODAL},
+            {OutputField::SECTION_MOMENTS, model::FieldDomain::ELEMENT_NODAL},
+            {OutputField::SHEAR_FLOW     , model::FieldDomain::ELEMENT_NODAL}
         });
     }
 

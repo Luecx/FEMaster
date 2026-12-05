@@ -102,6 +102,13 @@ void request_tokens(Parser&                           parser,
             continue;
         }
 
+        // Abaqus SF also covers the section moments SM
+        if (*field == io::writer::OutputField::SECTION_FORCES) {
+            loadcase->output.request(io::writer::OutputField::SECTION_FORCES,  requested_domain);
+            loadcase->output.request(io::writer::OutputField::SECTION_MOMENTS, requested_domain);
+            continue;
+        }
+
         loadcase->output.request(*field, requested_domain);
     }
 }

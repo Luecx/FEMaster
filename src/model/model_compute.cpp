@@ -8,8 +8,8 @@
  * element-nodal quantities are projected to global nodes only when required,
  * using Field::nodal_avg() to omit undefined element-local values.
  *
- * Nodal stress recovery, shell-face recovery, shell-resultant recovery, beam
- * section forces, shear flow and thermal heat-flux recovery may evaluate
+ * Nodal stress recovery, shell-face recovery, section-force recovery, shear
+ * flow and thermal heat-flux recovery may evaluate
  * elements with OpenMP. Eigen and MKL internal threading are temporarily
  * restricted during those loops to avoid nested oversubscription. Thermal flux
  * remains in disjoint ELEMENT_NODAL storage until nodal output requests
@@ -207,47 +207,6 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
 }
 
 /**
- * Recovers shell forces and moments in the unaveraged element-nodal domain.
- *
- * Each shell writes its eight generalized resultants into its own compiled
- * row range, so adjacent elements may preserve discontinuities and be evaluated
- * concurrently. A NODE output request projects these values separately.
- *
- * @param target_displacement Global nodal displacement field.
- * @param target_temperature Target temperature field.
- * @param base_displacement Linearization displacement field.
- * @param base_temperature Linearization temperature field.
- * @return Eight-component ELEMENT_NODAL result field.
- */
-Field Model::compute_shell_resultants(
-    Field&       target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature
-) {
-    logging::error(_data->element_nodal_offsets != nullptr,
-        "Model: element-nodal offsets are required for shell resultants");
-
-    const Index element_count = static_cast<Index>(_data->elements.size());
-    Field resultants = _data->create_field_(
-        "ELEMENT_NODAL_SHELL_RESULTANTS", FieldDomain::ELEMENT_NODAL, 8);
-
-    // Each element writes a disjoint segment; no global nodal reduction is needed
-    parallel::for_index(element_count, global_config.max_threads,
-        [&](Index elem_idx, Index /*worker*/) {
-            const auto& element = _data->elements[elem_idx];
-            if (!element) return;
-            if (auto sel = element->as<StructuralElement>()) {
-                sel->compute_shell_section_forces(
-                    resultants, target_displacement, target_temperature,
-                    base_displacement, base_temperature);
-            }
-        }, Index(8));
-
-    return resultants;
-}
-
-/**
  * Computes one scalar compliance value for every compiled element.
  *
  * Structural formulations write their displacement-dependent compliance into
@@ -322,51 +281,47 @@ Field Model::compute_volumes() {
 }
 
 /**
- * Recovers six-component beam section forces at element nodes.
+ * Recovers local section forces and moments at element nodes.
  *
- * Each structural formulation writes supported section-force quantities into
- * its disjoint range of the compiled `ELEMENT_NODAL` field. Element evaluation
- * may run in parallel while Eigen and MKL internal threading are restricted to
- * avoid nested oversubscription.
+ * Beams, trusses and shells write into the same two fields: six section
+ * forces and three section moments per element-local node. The meaning of the
+ * components depends on the formulation (see StructuralElement). Rows of
+ * unsupported elements remain NaN so nodal projection excludes them.
  *
  * @param target_displacement Requested nodal displacement state.
  * @param target_temperature Requested nodal temperature state.
  * @param base_displacement Base displacement state; null denotes zero.
  * @param base_temperature Base temperature state; null denotes stress-free temperature.
- * @return Six-component element-nodal beam section-force field.
+ * @return Six-component force and three-component moment ELEMENT_NODAL fields.
  */
-Field Model::compute_section_forces(
+std::tuple<Field, Field> Model::compute_section_forces(
     Field&       target_displacement,
     const Field* target_temperature,
     const Field* base_displacement,
     const Field* base_temperature
 ) {
-    // Validate and access the compiled element-nodal enumeration
     logging::error(_data->element_nodal_offsets != nullptr,
-        "element nodal offset field has not been initialized");
+        "Model: element-nodal offsets are required for section forces");
 
-    const Index element_count       = static_cast<Index>(_data->elements.size());
+    const Index element_count = static_cast<Index>(_data->elements.size());
 
-    // Unsupported elements must remain NaN so nodal projection excludes them.
-    // Supported beam and truss formulations write every component of their rows.
-    Field beam_forces = _data->create_field_("BEAM_SECTION_FORCES", FieldDomain::ELEMENT_NODAL, 6);
+    Field forces  = _data->create_field_("SECTION_FORCES" , FieldDomain::ELEMENT_NODAL, 6);
+    Field moments = _data->create_field_("SECTION_MOMENTS", FieldDomain::ELEMENT_NODAL, 3);
 
-    // Recover section forces into each element's disjoint nodal row range
+    // Each element writes a disjoint segment; no global nodal reduction is needed
     parallel::for_index(element_count, global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
-            auto el = _data->elements[elem_idx];
-            if (!el) return;
-            if (auto sel = el->as<StructuralElement>()) {
-                sel->compute_beam_section_forces(
-                    beam_forces,
-                    target_displacement,
-                    target_temperature,
-                    base_displacement,
-                    base_temperature);
+            const auto& element = _data->elements[elem_idx];
+            if (!element) return;
+            if (auto sel = element->as<StructuralElement>()) {
+                sel->compute_section_forces(
+                    forces, moments,
+                    target_displacement, target_temperature,
+                    base_displacement, base_temperature);
             }
-        }, Index(32));
+        }, Index(8));
 
-    return beam_forces;
+    return {std::move(forces), std::move(moments)};
 }
 
 /**

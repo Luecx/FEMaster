@@ -164,12 +164,13 @@ struct BeamElement : StructuralElement {
     SurfacePtr   surface(Index surface_id) override;
 
     // Recover nodal beam resultants in the original section frame.
-    bool compute_beam_section_forces(
+    bool compute_section_forces(
         Field&       section_forces,
+        Field&       section_moments,
         const Field& target_displacement,
         const Field* target_temperature,
         const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr
+        const Field* base_temperature  = nullptr
     ) override;
 
     // One-point midpoint integration of scalar, vector and tensor fields over

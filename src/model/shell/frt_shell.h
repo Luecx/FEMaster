@@ -646,12 +646,13 @@ struct FRTShell : ShellElement<N> {
         Field& displacement,
         Field& result
     ) override;
-    bool compute_shell_section_forces(
+    bool compute_section_forces(
         Field&       section_forces,
+        Field&       section_moments,
         const Field& target_displacement,
         const Field* target_temperature,
         const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr
+        const Field* base_temperature  = nullptr
     ) override;
 
 };

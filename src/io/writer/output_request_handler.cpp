@@ -141,8 +141,8 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
             case OutputField::PEEQ:
             case OutputField::STRESS_TOP:
             case OutputField::STRESS_BOT:
-            case OutputField::SHELL_RESULTANTS:
-            case OutputField::LOCAL_SECTION_FORCES:
+            case OutputField::SECTION_FORCES:
+            case OutputField::SECTION_MOMENTS:
             case OutputField::SHEAR_FLOW:
             case OutputField::HEAT_FLUX:
             case OutputField::STRESS_REAL:
@@ -176,8 +176,8 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
         case OutputField::PEEQ:
         case OutputField::STRESS_TOP:
         case OutputField::STRESS_BOT:
-        case OutputField::SHELL_RESULTANTS:
-        case OutputField::LOCAL_SECTION_FORCES:
+        case OutputField::SECTION_FORCES:
+        case OutputField::SECTION_MOMENTS:
         case OutputField::SHEAR_FLOW:
         case OutputField::HEAT_FLUX:
         case OutputField::STRESS_REAL:
@@ -257,23 +257,18 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
                 return fields_.at(key).value();
             }
 
-            case OutputField::SHELL_RESULTANTS: {
-                auto resultants = model_->compute_shell_resultants(
+            case OutputField::SECTION_FORCES:
+            case OutputField::SECTION_MOMENTS: {
+                auto [forces, moments] = model_->compute_section_forces(
                     total, target_temperature, &base, base_temperature);
                 if (before_compute_) before_compute_();
-                resultants -= model_->compute_shell_resultants(
+                auto [base_forces, base_moments] = model_->compute_section_forces(
                     base, base_temperature, &base, base_temperature);
-                store(field, std::move(resultants));
-                return fields_.at(key).value();
-            }
 
-            case OutputField::LOCAL_SECTION_FORCES: {
-                auto forces = model_->compute_section_forces(
-                    total, target_temperature, &base, base_temperature);
-                if (before_compute_) before_compute_();
-                forces -= model_->compute_section_forces(
-                    base, base_temperature, &base, base_temperature);
-                store(field, std::move(forces));
+                forces  -= base_forces;
+                moments -= base_moments;
+                store(OutputField::SECTION_FORCES,  std::move(forces));
+                store(OutputField::SECTION_MOMENTS, std::move(moments));
                 return fields_.at(key).value();
             }
 
@@ -348,23 +343,17 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
             break;
         }
 
-        case OutputField::SHELL_RESULTANTS: {
+        case OutputField::SECTION_FORCES:
+        case OutputField::SECTION_MOMENTS: {
             auto& displacement = compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE);
-            store(field, model_->compute_shell_resultants(
+            auto [forces, moments] = model_->compute_section_forces(
                 displacement,
                 target_temperature,
                 linearization_base_ ? linearization_base_ : (nonlinear_ ? &displacement : nullptr),
-                linearization_base_ ? base_temperature : (nonlinear_ ? target_temperature : nullptr)));
-            break;
-        }
+                linearization_base_ ? base_temperature : (nonlinear_ ? target_temperature : nullptr));
 
-        case OutputField::LOCAL_SECTION_FORCES: {
-            auto& displacement = compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE);
-            store(field, model_->compute_section_forces(
-                displacement,
-                target_temperature,
-                linearization_base_ ? linearization_base_ : (nonlinear_ ? &displacement : nullptr),
-                linearization_base_ ? base_temperature : (nonlinear_ ? target_temperature : nullptr)));
+            store(OutputField::SECTION_FORCES,  std::move(forces));
+            store(OutputField::SECTION_MOMENTS, std::move(moments));
             break;
         }
 
