@@ -214,6 +214,7 @@ void write_dense_field_header(std::ofstream& file_path,
 
 /**
  * Writes the header of an explicitly indexed RES field.
+ * ROWS describes the logical field extent; all-NaN rows may be omitted.
  */
 void write_indexed_field_header(std::ofstream& file_path,
                                 const std::string& field_name,
@@ -299,7 +300,7 @@ void write_indexed_field(std::ofstream& file_path,
     const Index num_threads = output_thread_count(field.rows);
     auto thread_buffers = create_thread_buffers(num_threads);
 
-    // Format all node rows, preserving component-wise NaNs in the result
+    // Omit unwritten rows, preserving component-wise NaNs in the result
     parallel::for_index(num_threads, num_threads,
         [&](Index thread, Index /*worker*/) {
             auto& buffer = thread_buffers[thread];
@@ -308,6 +309,7 @@ void write_indexed_field(std::ofstream& file_path,
             const Index end   = field.rows * (thread + 1) / num_threads;
 
             for (Index row = begin; row < end; ++row) {
+                if (field.is_nan_row(row)) continue;
                 append_string(buffer, ids[row]);
                 append_field_values(buffer, field, row);
             }
@@ -393,6 +395,7 @@ void write_element_location_field(std::ofstream& file_path,
 
                 for (Index local = 0; local < end - begin; ++local) {
                     const Index row = begin + local;
+                    if (field.is_nan_row(row)) continue;
                     append_string(buffer, elem_id);
                     append_integer(buffer, local);
                     append_field_values(buffer, field, row);
