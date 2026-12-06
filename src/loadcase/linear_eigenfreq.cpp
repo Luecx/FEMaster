@@ -53,6 +53,7 @@
  */
 
 #include "linear_eigenfreq.h"
+#include "../core/config.h"
 
 #include <algorithm>
 #include <cmath>
@@ -306,6 +307,10 @@ static void write_results(std::vector<ModalMode>& modes,
  * settings only; condition definitions and collector identifiers are not retained.
  */
 void LinearEigenfrequency::run() {
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
         "LinearEigenfrequency: only NULLSPACE and ELIMINATION constraints are supported");
 

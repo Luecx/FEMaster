@@ -35,6 +35,7 @@
  */
 
 #include "linear_harmonic.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../core/logging.h"
@@ -239,6 +240,10 @@ DynamicVector build_block_rhs(const DynamicVector& real, const DynamicVector& im
  *       If the modal basis is empty, the existing direct solver is used.
  */
 void LinearHarmonic::run() {
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;

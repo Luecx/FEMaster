@@ -13,6 +13,7 @@
  */
 
 #include "steady_state_heat_transfer.h"
+#include "../core/config.h"
 
 #include "../core/logging.h"
 #include "../core/timer.h"
@@ -41,6 +42,10 @@ using constraint::ConstraintTransformer;
  * are accepted by the reader but do not cause intermediate thermal solves.
  */
 void SteadyStateHeatTransfer::run() {
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;

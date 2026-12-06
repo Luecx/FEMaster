@@ -14,6 +14,7 @@
  */
 
 #include "linear_static_topo.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/equation.h"
@@ -47,6 +48,10 @@ namespace fem { namespace loadcase {
  * writing; persistent condition history remains owned by ModelData.
  */
 void LinearStaticTopo::run() {
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     logging::info(true, "");
     logging::info(true, "");
     logging::info(true, "===============================================================================================");

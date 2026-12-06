@@ -1,5 +1,6 @@
 #include "writers.h"
 
+#include "../../core/config.h"
 #include "../../data/field.h"
 #include "../../model/model_data.h"
 
@@ -11,7 +12,7 @@ namespace writer {
 
 ResultWriters::ResultWriters(const std::string& job_base_name,
                              const WriterFileFormats& options) {
-    if (job_base_name.empty()) {
+    if (job_base_name.empty() || global_config.datacheck_only) {
         return;
     }
 

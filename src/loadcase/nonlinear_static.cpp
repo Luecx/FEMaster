@@ -25,6 +25,7 @@
  */
 
 #include "nonlinear_static.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../core/logging.h"
@@ -131,6 +132,10 @@ Precision calculate_relative_force_residual(
  * retains solver and path settings, never a copy of condition definitions.
  */
 void NonlinearStatic::run() {
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     output.set_nonlinear(true);
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {

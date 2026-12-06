@@ -41,6 +41,7 @@
 #include "../../bc/thermal/heat_flux.h"
 #include "../../bc/thermal/convection.h"
 #include "../../bc/thermal/concentrated_heat_flux.h"
+#include "../../core/config.h"
 #include "../../core/logging.h"
 #include "../../loadcase/loadcase.h"
 #include "../../loadcase/linear_static.h"
@@ -103,6 +104,8 @@ void Parser::run(const std::string& input_path,
     committed_collector_conditions_.clear();
     committed_structural_load_.reset();
     last_committed_static_nonlinear_ = false;
+    datacheck_has_static_state_ = false;
+    datacheck_temperature_unknown_ = false;
 
     // Register the complete grammar once and parse the complete source once.
     io::dsl::Registry registry;
@@ -536,7 +539,8 @@ void Parser::begin_loadcase(loadcase::LoadCase::Ptr loadcase) {
     if (loadcase->perturbation && loadcase->as<loadcase::LinearStatic>()) {
         logging::error(loadcase->resume,
             "LINEARSTATIC PERTURBATION requires RESUME=YES");
-        logging::error(committed_structural_load_ != nullptr,
+        logging::error(committed_structural_load_ != nullptr ||
+                       (global_config.datacheck_only && datacheck_has_static_state_),
             "LINEARSTATIC PERTURBATION requires a prior committed structural static state");
     }
 
@@ -654,6 +658,7 @@ void Parser::end_loadcase() {
     // validates the unsolved nodes against the available start state.
     loadcase->prepare_state();
     if (loadcase->type_name() != "STEADYHEATTRANSFER"
+        && !(global_config.datacheck_only && loadcase->resume && datacheck_temperature_unknown_)
         && model_->_data->temperature_target) {
         const auto& temperature = *model_->_data->temperature_target;
         for (Index node = 0; node < temperature.rows; ++node) {
@@ -690,6 +695,14 @@ void Parser::end_loadcase() {
     committed_identifiers_ = std::move(inherited_conditions_);
     selected_conditions_.clear();
 
+    // A data check retains procedure history, not computed force or temperature fields.
+    if (global_config.datacheck_only) {
+        datacheck_has_static_state_ = analysis_type == "LINEARSTATIC" ||
+                                      analysis_type == "NONLINEARSTATIC";
+        datacheck_temperature_unknown_ = analysis_type == "STEADYHEATTRANSFER" ||
+            (loadcase->resume && datacheck_temperature_unknown_);
+    }
+
     // Commit the mechanical force baseline only for converged static states.
     if (loadcase->committed_structural_load) {
         committed_structural_load_ = std::move(loadcase->committed_structural_load);
@@ -698,7 +711,8 @@ void Parser::end_loadcase() {
         // A non-static step does not establish a matching static load baseline.
         // Never reuse a stale force snapshot in a later perturbation solve.
         committed_structural_load_.reset();
-        last_committed_static_nonlinear_ = false;
+        last_committed_static_nonlinear_ = global_config.datacheck_only &&
+                                           analysis_type == "NONLINEARSTATIC";
     }
     model_->_data->temperature = std::move(model_->_data->temperature_target);
 }

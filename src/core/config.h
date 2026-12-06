@@ -23,6 +23,7 @@ namespace fem {
  */
 struct Config {
     Index max_threads = 1; ///< Maximum number of threads used by the solver.
+    bool datacheck_only = false; ///< Validate the input deck without executing analyses.
 };
 
 /**

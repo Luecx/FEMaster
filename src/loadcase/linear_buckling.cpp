@@ -45,6 +45,7 @@
  */
 
 #include "linear_buckling.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/equation.h"
@@ -118,6 +119,10 @@ static void print_buckling_summary(const std::vector<BucklingMode>& modes,
  * stress recovery and geometric-stiffness assembly for the eigenproblem.
  */
 void LinearBuckling::run() {
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
         "LinearBuckling: only NULLSPACE and ELIMINATION constraints are supported");
 

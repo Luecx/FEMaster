@@ -145,6 +145,10 @@ class Parser {
     model::Field::Ptr committed_structural_load_;
     bool last_committed_static_nonlinear_ = false;
 
+    // Input-side history for skipped analyses; no numerical state is fabricated.
+    bool datacheck_has_static_state_ = false;
+    bool datacheck_temperature_unknown_ = false;
+
 
 public:
     // we allow *TRANSFORM to be parsed but we don't really transform the DOFs. Instead,

@@ -14,6 +14,7 @@
  */
 
 #include "linear_transient.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/equation.h"
@@ -44,6 +45,10 @@ using fem::constraint::ConstraintTransformer;
  * and response frames retain no condition definitions or condition activations.
  */
 void Transient::run() {
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;

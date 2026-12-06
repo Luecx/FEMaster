@@ -14,6 +14,7 @@
  */
 
 #include "linear_static.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/rbm.h"
@@ -60,6 +61,10 @@ using constraint::ConstraintTransformer;
  * mutating the physical definitions.
  */
 void LinearStatic::run() {
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;
