@@ -119,12 +119,12 @@ static void print_buckling_summary(const std::vector<BucklingMode>& modes,
  * stress recovery and geometric-stiffness assembly for the eigenproblem.
  */
 void LinearBuckling::run() {
+    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
+        "LinearBuckling: only NULLSPACE and ELIMINATION constraints are supported");
+
     if (global_config.datacheck_only) {
         return;
     }
-
-    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
-        "LinearBuckling: only NULLSPACE and ELIMINATION constraints are supported");
 
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {

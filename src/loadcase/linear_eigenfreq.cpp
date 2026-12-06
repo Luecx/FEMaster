@@ -307,12 +307,12 @@ static void write_results(std::vector<ModalMode>& modes,
  * settings only; condition definitions and collector identifiers are not retained.
  */
 void LinearEigenfrequency::run() {
+    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
+        "LinearEigenfrequency: only NULLSPACE and ELIMINATION constraints are supported");
+
     if (global_config.datacheck_only) {
         return;
     }
-
-    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
-        "LinearEigenfrequency: only NULLSPACE and ELIMINATION constraints are supported");
 
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {

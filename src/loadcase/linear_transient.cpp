@@ -45,6 +45,17 @@ using fem::constraint::ConstraintTransformer;
  * and response frames retain no condition definitions or condition activations.
  */
 void Transient::run() {
+    // A loadcase-local INITIALVELOCITY overrides the persistent model initial
+    // condition. Otherwise use ModelData::velocity as the model-state source.
+    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->velocity;
+    if (velocity_state) {
+        logging::error(velocity_state->domain == fem::model::FieldDomain::NODE,
+            "Initial velocity field must be a node field");
+        logging::error(velocity_state->components == 6,
+            "Initial velocity field must have exactly 6 components");
+
+    }
+
     if (global_config.datacheck_only) {
         return;
     }
@@ -184,15 +195,7 @@ void Transient::run() {
     DynamicVector q0    = DynamicVector::Zero(A.rows());
     DynamicVector qdot0 = DynamicVector::Zero(A.rows());
 
-    // A loadcase-local INITIALVELOCITY overrides the persistent model initial
-    // condition. Otherwise use ModelData::velocity as the model-state source.
-    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->velocity;
     if (velocity_state) {
-        logging::error(velocity_state->domain == fem::model::FieldDomain::NODE,
-            "Initial velocity field must be a node field");
-        logging::error(velocity_state->components == 6,
-            "Initial velocity field must have exactly 6 components");
-
         auto v_active = system_dofs.reduce(*velocity_state);
         // Map to reduced initial velocity qdot0 = T^T v_active
         qdot0 = CT->project_vector(v_active);

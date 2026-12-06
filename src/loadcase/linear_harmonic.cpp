@@ -240,6 +240,18 @@ DynamicVector build_block_rhs(const DynamicVector& real, const DynamicVector& im
  *       If the modal basis is empty, the existing direct solver is used.
  */
 void LinearHarmonic::run() {
+    // Validate the requested analysis procedure and excitation frequencies
+    logging::error(!frequencies.empty(),
+        "LinearHarmonic: no frequencies defined");
+    logging::error(std::all_of(frequencies.begin(), frequencies.end(), [](Precision frequency) {
+            return std::isfinite(frequency) && frequency >= 0.0;
+        }),
+        "LinearHarmonic: frequencies must be finite and non-negative");
+    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
+        "LinearHarmonic: only NULLSPACE and ELIMINATION constraints are supported");
+    logging::error(method == solver::DIRECT,
+        "LinearHarmonic: only DIRECT solver method is currently supported");
+
     if (global_config.datacheck_only) {
         return;
     }
@@ -256,18 +268,6 @@ void LinearHarmonic::run() {
             {OutputField::STRAIN_IMAG      , model::FieldDomain::NODE}
         });
     }
-
-    // Validate the requested analysis procedure and excitation frequencies
-    logging::error(!frequencies.empty(),
-        "LinearHarmonic: no frequencies defined");
-    logging::error(std::all_of(frequencies.begin(), frequencies.end(), [](Precision frequency) {
-            return std::isfinite(frequency) && frequency >= 0.0;
-        }),
-        "LinearHarmonic: frequencies must be finite and non-negative");
-    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
-        "LinearHarmonic: only NULLSPACE and ELIMINATION constraints are supported");
-    logging::error(method == solver::DIRECT,
-        "LinearHarmonic: only DIRECT solver method is currently supported");
 
     logging::info(true, "");
     logging::info(true, "===============================================================================================");
