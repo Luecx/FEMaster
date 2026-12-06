@@ -49,6 +49,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -1348,13 +1349,13 @@ void FrdWriter::write_nodal_field(const model::Field& field,
     logging::error(static_cast<Index>(node_ids.size()) == field.rows,
         "FrdWriter: node id mapping does not match field rows");
 
-    // Preserve all nodal rows, including partially masked reaction vectors
-    write_result_header(field_name, frame_value, field.rows, 1);
+    // Preserve partially masked reaction vectors, but omit entirely NaN rows
     const FRDField& frd = frd_field(field_name);
 
     // Format contiguous node-result ranges independently
     const Index num_threads = output_thread_count(field.rows);
     auto thread_buffers = create_thread_buffers(num_threads);
+    std::vector<Index> row_counts(num_threads, 0);
 
     parallel::for_index(num_threads, num_threads,
         [&](Index thread, Index /*worker*/) {
@@ -1364,6 +1365,8 @@ void FrdWriter::write_nodal_field(const model::Field& field,
             const Index end   = field.rows * (thread + 1) / num_threads;
 
             for (Index row = begin; row < end; ++row) {
+                if (field.is_nan_row(row)) continue;
+                ++row_counts[thread];
                 append_result_node_lines(
                     buffer,
                     node_ids[row],
@@ -1373,6 +1376,10 @@ void FrdWriter::write_nodal_field(const model::Field& field,
                 );
             }
         });
+
+    const Index result_count = std::accumulate(row_counts.begin(), row_counts.end(), Index{0});
+    if (result_count == 0) return;
+    write_result_header(field_name, frame_value, result_count, 1);
 
     // Preserve dense node order in the completed result block
     write_thread_buffers(file_path, thread_buffers);
@@ -1401,20 +1408,12 @@ void FrdWriter::write_element_nodal_field(const model::Field& field,
     logging::error(field.rows == expected_rows,
         "FrdWriter: element-nodal field row count does not match offsets");
 
-    // Count the element-local rows included in the FRD mesh
-    Index result_count = 0;
-    for (const auto& element : model_data.elements) {
-        if (element && frd_element_type(*element) != 0) {
-            result_count += element->n_nodes();
-        }
-    }
-
-    write_result_header(field_name, frame_value, result_count, 3);
     const FRDField& frd = frd_field(field_name);
 
     // Format element-major output in the same FRD order as the connectivity
     const Index num_threads = output_thread_count(element_count);
     auto thread_buffers = create_thread_buffers(num_threads);
+    std::vector<Index> row_counts(num_threads, 0);
 
     parallel::for_index(num_threads, num_threads,
         [&](Index thread, Index /*worker*/) {
@@ -1446,6 +1445,8 @@ void FrdWriter::write_element_nodal_field(const model::Field& field,
                     logging::error(node >= 0 && node < static_cast<Index>(node_ids.size()),
                         "FrdWriter: element-nodal result references unknown node ", node);
 
+                    if (field.is_nan_row(offset + internal)) continue;
+                    ++row_counts[thread];
                     append_result_element_node_lines(
                         buffer,
                         element_ids[elem_row],
@@ -1457,6 +1458,10 @@ void FrdWriter::write_element_nodal_field(const model::Field& field,
                 }
             }
         });
+
+    const Index result_count = std::accumulate(row_counts.begin(), row_counts.end(), Index{0});
+    if (result_count == 0) return;
+    write_result_header(field_name, frame_value, result_count, 3);
 
     write_thread_buffers(file_path, thread_buffers);
     file_path << " -3\n";
