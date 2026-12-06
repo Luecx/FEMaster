@@ -104,8 +104,6 @@ void Parser::run(const std::string& input_path,
     committed_collector_conditions_.clear();
     committed_structural_load_.reset();
     last_committed_static_nonlinear_ = false;
-    datacheck_has_static_state_ = false;
-    datacheck_temperature_unknown_ = false;
 
     // Register the complete grammar once and parse the complete source once.
     io::dsl::Registry registry;
@@ -539,8 +537,7 @@ void Parser::begin_loadcase(loadcase::LoadCase::Ptr loadcase) {
     if (loadcase->perturbation && loadcase->as<loadcase::LinearStatic>()) {
         logging::error(loadcase->resume,
             "LINEARSTATIC PERTURBATION requires RESUME=YES");
-        logging::error(committed_structural_load_ != nullptr ||
-                       (global_config.datacheck_only && datacheck_has_static_state_),
+        logging::error(global_config.datacheck_only || committed_structural_load_ != nullptr,
             "LINEARSTATIC PERTURBATION requires a prior committed structural static state");
     }
 
@@ -658,7 +655,7 @@ void Parser::end_loadcase() {
     // validates the unsolved nodes against the available start state.
     loadcase->prepare_state();
     if (loadcase->type_name() != "STEADYHEATTRANSFER"
-        && !(global_config.datacheck_only && loadcase->resume && datacheck_temperature_unknown_)
+        && !global_config.datacheck_only
         && model_->_data->temperature_target) {
         const auto& temperature = *model_->_data->temperature_target;
         for (Index node = 0; node < temperature.rows; ++node) {
@@ -694,14 +691,6 @@ void Parser::end_loadcase() {
     }
     committed_identifiers_ = std::move(inherited_conditions_);
     selected_conditions_.clear();
-
-    // A data check retains procedure history, not computed force or temperature fields.
-    if (global_config.datacheck_only) {
-        datacheck_has_static_state_ = analysis_type == "LINEARSTATIC" ||
-                                      analysis_type == "NONLINEARSTATIC";
-        datacheck_temperature_unknown_ = analysis_type == "STEADYHEATTRANSFER" ||
-            (loadcase->resume && datacheck_temperature_unknown_);
-    }
 
     // Commit the mechanical force baseline only for converged static states.
     if (loadcase->committed_structural_load) {
