@@ -41,6 +41,7 @@
 #include "../../bc/thermal/heat_flux.h"
 #include "../../bc/thermal/convection.h"
 #include "../../bc/thermal/concentrated_heat_flux.h"
+#include "../../core/config.h"
 #include "../../core/logging.h"
 #include "../../loadcase/loadcase.h"
 #include "../../loadcase/linear_static.h"
@@ -536,7 +537,7 @@ void Parser::begin_loadcase(loadcase::LoadCase::Ptr loadcase) {
     if (loadcase->perturbation && loadcase->as<loadcase::LinearStatic>()) {
         logging::error(loadcase->resume,
             "LINEARSTATIC PERTURBATION requires RESUME=YES");
-        logging::error(committed_structural_load_ != nullptr,
+        logging::error(global_config.datacheck_only || committed_structural_load_ != nullptr,
             "LINEARSTATIC PERTURBATION requires a prior committed structural static state");
     }
 
@@ -654,6 +655,7 @@ void Parser::end_loadcase() {
     // validates the unsolved nodes against the available start state.
     loadcase->prepare_state();
     if (loadcase->type_name() != "STEADYHEATTRANSFER"
+        && !global_config.datacheck_only
         && model_->_data->temperature_target) {
         const auto& temperature = *model_->_data->temperature_target;
         for (Index node = 0; node < temperature.rows; ++node) {
@@ -698,7 +700,8 @@ void Parser::end_loadcase() {
         // A non-static step does not establish a matching static load baseline.
         // Never reuse a stale force snapshot in a later perturbation solve.
         committed_structural_load_.reset();
-        last_committed_static_nonlinear_ = false;
+        last_committed_static_nonlinear_ = global_config.datacheck_only &&
+                                           analysis_type == "NONLINEARSTATIC";
     }
     model_->_data->temperature = std::move(model_->_data->temperature_target);
 }

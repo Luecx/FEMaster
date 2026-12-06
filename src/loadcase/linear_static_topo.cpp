@@ -14,6 +14,7 @@
  */
 
 #include "linear_static_topo.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/equation.h"
@@ -47,6 +48,51 @@ namespace fem { namespace loadcase {
  * writing; persistent condition history remains owned by ModelData.
  */
 void LinearStaticTopo::run() {
+    logging::error(density != nullptr,
+        "LinearStaticTopo: density field not initialized");
+
+    // Free-body load balancing requires the complete active support state to be empty
+    const bool supports_active =
+        !target_conditions.get(bc::SUPPORT).empty();
+
+    if (inertia_relief) {
+        logging::error(!supports_active,
+            "InertiaRelief: requires no active structural supports. "
+            "Clear direct SUPPORT history and remove active support collector definitions.");
+
+        logging::error(model->_data->elem_sets.has("EALL")
+                    && model->_data->elem_sets.get("EALL") != nullptr,
+            "InertiaRelief: EALL element set is not available");
+    }
+
+    if (rebalance_loads) {
+        logging::error(!supports_active,
+            "Rebalancing Loads: requires no active structural supports. "
+            "Clear direct SUPPORT history and deselect non-empty support collectors.");
+    }
+
+    if (constraint_method == ConstraintTransformer::Method::Lagrange && method == solver::INDIRECT) {
+        logging::error(false,
+            "Invalid solver/constraint combination\n"
+            "Constraint | Backend   | DIRECT       | INDIRECT\n"
+            "NULLSPACE  | CPU MKL   | Yes          | Yes\n"
+            "NULLSPACE  | CPU Eigen | Yes          | Yes\n"
+            "NULLSPACE  | GPU       | Yes          | Yes\n"
+            "NULLSPACE  | GPU cuDSS | Yes          | Yes\n"
+            "LAGRANGE   | CPU MKL   | Yes          | No\n"
+            "LAGRANGE   | CPU Eigen | Limited      | No\n"
+            "LAGRANGE   | GPU       | No           | No\n"
+            "LAGRANGE   | GPU cuDSS | Yes          | No\n"
+            "ELIMINATION| CPU MKL   | Yes          | Yes\n"
+            "ELIMINATION| CPU Eigen | Yes          | Yes\n"
+            "ELIMINATION| GPU       | Yes          | Yes\n"
+            "ELIMINATION| GPU cuDSS | Yes          | Yes");
+    }
+
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     logging::info(true, "");
     logging::info(true, "");
     logging::info(true, "===============================================================================================");
@@ -56,9 +102,6 @@ void LinearStaticTopo::run() {
 
     // Prepare section assignments and analysis-local element state
     model->assign_sections();
-
-    logging::error(density != nullptr,
-        "LinearStaticTopo: density field not initialized");
 
     model::Field::Ptr stiffness = model->_data->create_field("TOPO_DENSITY_STIFFNESS", model::FieldDomain::ELEMENT, 1, false, false);
 
@@ -84,15 +127,7 @@ void LinearStaticTopo::run() {
         "constructing load matrix (node x 6)"
     );
 
-    // Free-body load balancing requires the complete active support state to be empty
-    const bool supports_active =
-        !target_conditions.get(bc::SUPPORT).empty();
-
     if (inertia_relief) {
-        logging::error(!supports_active,
-            "InertiaRelief: requires no active structural supports. "
-            "Clear direct SUPPORT history and remove active support collector definitions.");
-
         Timer::measure(
             [&]() {
                 fem::apply_inertia_relief(
@@ -100,10 +135,6 @@ void LinearStaticTopo::run() {
                     global_load_mat,
                     inertia_relief_consider_point_masses
                 );
-
-                logging::error(model->_data->elem_sets.has("EALL")
-                            && model->_data->elem_sets.get("EALL") != nullptr,
-                    "InertiaRelief: EALL element set is not available");
 
                 // This RBM is analysis-local bookkeeping, not a Model factory
                 // concern. It is stored directly and removed after collection.
@@ -114,10 +145,6 @@ void LinearStaticTopo::run() {
     }
 
     if (rebalance_loads) {
-        logging::error(!supports_active,
-            "Rebalancing Loads: requires no active structural supports. "
-            "Clear direct SUPPORT history and deselect non-empty support collectors.");
-
         Timer::measure(
             [&]() { fem::rebalance_loads(*model->_data, global_load_mat); },
             "rebalancing of loads"
@@ -157,24 +184,6 @@ void LinearStaticTopo::run() {
         "reducing reference internal force -> active vector"
     );
     auto f = f_external - f_reference;
-
-    if (constraint_method == ConstraintTransformer::Method::Lagrange && method == solver::INDIRECT) {
-        logging::error(false,
-            "Invalid solver/constraint combination\n"
-            "Constraint | Backend   | DIRECT       | INDIRECT\n"
-            "NULLSPACE  | CPU MKL   | Yes          | Yes\n"
-            "NULLSPACE  | CPU Eigen | Yes          | Yes\n"
-            "NULLSPACE  | GPU       | Yes          | Yes\n"
-            "NULLSPACE  | GPU cuDSS | Yes          | Yes\n"
-            "LAGRANGE   | CPU MKL   | Yes          | No\n"
-            "LAGRANGE   | CPU Eigen | Limited      | No\n"
-            "LAGRANGE   | GPU       | No           | No\n"
-            "LAGRANGE   | GPU cuDSS | Yes          | No\n"
-            "ELIMINATION| CPU MKL   | Yes          | Yes\n"
-            "ELIMINATION| CPU Eigen | Yes          | Yes\n"
-            "ELIMINATION| GPU       | Yes          | Yes\n"
-            "ELIMINATION| GPU cuDSS | Yes          | Yes");
-    }
 
     const auto direct_matrix_type =
         constraint_method == ConstraintTransformer::Method::Lagrange

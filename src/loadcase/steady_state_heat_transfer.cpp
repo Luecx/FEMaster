@@ -13,6 +13,7 @@
  */
 
 #include "steady_state_heat_transfer.h"
+#include "../core/config.h"
 
 #include "../core/logging.h"
 #include "../core/timer.h"
@@ -41,6 +42,15 @@ using constraint::ConstraintTransformer;
  * are accepted by the reader but do not cause intermediate thermal solves.
  */
 void SteadyStateHeatTransfer::run() {
+    logging::error(!perturbation,
+        "STEADYHEATTRANSFER does not support perturbation steps");
+    logging::error(constraint_method != Method::Lagrange || method != solver::INDIRECT,
+        "LAGRANGE constraints require a DIRECT solver");
+
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;
@@ -55,11 +65,6 @@ void SteadyStateHeatTransfer::run() {
     logging::info(true, "STEADY-STATE HEAT TRANSFER");
     logging::info(true, "===============================================================================================");
     logging::info(true, "");
-
-    logging::error(!perturbation,
-        "STEADYHEATTRANSFER does not support perturbation steps");
-    logging::error(constraint_method != Method::Lagrange || method != solver::INDIRECT,
-        "LAGRANGE constraints require a DIRECT solver");
 
     // Bind sections before integrating conductivity and surface operators
     model->assign_sections();

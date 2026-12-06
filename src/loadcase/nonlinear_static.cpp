@@ -25,6 +25,7 @@
  */
 
 #include "nonlinear_static.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../core/logging.h"
@@ -131,31 +132,6 @@ Precision calculate_relative_force_residual(
  * retains solver and path settings, never a copy of condition definitions.
  */
 void NonlinearStatic::run() {
-    output.set_nonlinear(true);
-    // Apply step-specific defaults only when no output variables were requested
-    if (output.empty()) {
-        using io::writer::OutputField;
-        output.request({
-            {OutputField::DISPLACEMENT   , model::FieldDomain::NODE},
-            {OutputField::STRAIN         , model::FieldDomain::NODE},
-            {OutputField::STRESS         , model::FieldDomain::NODE},
-            {OutputField::PEEQ           , model::FieldDomain::NODE},
-            {OutputField::STRESS_TOP     , model::FieldDomain::NODE},
-            {OutputField::STRESS_BOT     , model::FieldDomain::NODE},
-            {OutputField::EXTERNAL_FORCES, model::FieldDomain::NODE},
-            {OutputField::INTERNAL_FORCES, model::FieldDomain::NODE},
-            {OutputField::REACTION_FORCES, model::FieldDomain::NODE},
-            {OutputField::LAMBDA         , model::FieldDomain::UNKNOWN}
-        });
-    }
-
-    logging::info(true, "");
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "NONLINEAR STATIC ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
-
     logging::error(step_period > Precision(0) && std::isfinite(step_period),
         "NONLINEARSTATIC requires a positive finite STEP PERIOD");
     logging::error(max_increments > 0,
@@ -193,6 +169,35 @@ void NonlinearStatic::run() {
         "NonlinearStatic: positions field not initialized");
     logging::error(model->_data->positions_reference != nullptr,
         "NonlinearStatic: positions_reference field not initialized");
+
+    if (global_config.datacheck_only) {
+        return;
+    }
+
+    output.set_nonlinear(true);
+    // Apply step-specific defaults only when no output variables were requested
+    if (output.empty()) {
+        using io::writer::OutputField;
+        output.request({
+            {OutputField::DISPLACEMENT   , model::FieldDomain::NODE},
+            {OutputField::STRAIN         , model::FieldDomain::NODE},
+            {OutputField::STRESS         , model::FieldDomain::NODE},
+            {OutputField::PEEQ           , model::FieldDomain::NODE},
+            {OutputField::STRESS_TOP     , model::FieldDomain::NODE},
+            {OutputField::STRESS_BOT     , model::FieldDomain::NODE},
+            {OutputField::EXTERNAL_FORCES, model::FieldDomain::NODE},
+            {OutputField::INTERNAL_FORCES, model::FieldDomain::NODE},
+            {OutputField::REACTION_FORCES, model::FieldDomain::NODE},
+            {OutputField::LAMBDA         , model::FieldDomain::UNKNOWN}
+        });
+    }
+
+    logging::info(true, "");
+    logging::info(true, "");
+    logging::info(true, "===============================================================================================");
+    logging::info(true, "NONLINEAR STATIC ANALYSIS");
+    logging::info(true, "===============================================================================================");
+    logging::info(true, "");
 
     const model::Field reference_positions = *model->_data->positions_reference;
 

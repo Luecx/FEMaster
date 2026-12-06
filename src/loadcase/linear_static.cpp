@@ -14,6 +14,7 @@
  */
 
 #include "linear_static.h"
+#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/rbm.h"
@@ -60,6 +61,28 @@ using constraint::ConstraintTransformer;
  * mutating the physical definitions.
  */
 void LinearStatic::run() {
+    // error checks if we are in a perturbation analysis
+    logging::error(!perturbation || model->_data->contacts.empty(),
+        "LINEARSTATIC PERTURBATION: contact tangent is not supported");
+    logging::error(!perturbation || (!inertia_relief && !rebalance_loads),
+        "LINEARSTATIC PERTURBATION: inertia relief and rebalancing are not supported");
+    logging::error(!perturbation || method == solver::DIRECT,
+        "LINEARSTATIC PERTURBATION: a DIRECT solver is required for general tangents");
+    logging::error(constraint_method != Method::Lagrange || method != solver::INDIRECT,
+        "LAGRANGE constraints require a DIRECT solver");
+    logging::error(!inertia_relief || (model->_data->elem_sets.has("EALL") && model->_data->elem_sets.get("EALL") != nullptr),
+        "InertiaRelief: EALL element set is not available");
+    logging::error(!inertia_relief || target_conditions.get(bc::SUPPORT).empty(),
+       "InertiaRelief: requires no active structural supports. "
+       "Clear direct SUPPORT history and remove active support collector definitions.");
+    logging::error(!rebalance_loads || target_conditions.get(bc::SUPPORT).empty(),
+        "Rebalancing Loads: requires no active structural supports. "
+        "Clear direct SUPPORT history and deselect non-empty support collectors.");
+
+    if (global_config.datacheck_only) {
+        return;
+    }
+
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;
@@ -90,24 +113,6 @@ void LinearStatic::run() {
     if (!perturbation) {
         *model->_data->positions = *model->_data->positions_reference;
     }
-
-    // error checks if we are in a perturbation analysis
-    logging::error(!perturbation || model->_data->contacts.empty(),
-        "LINEARSTATIC PERTURBATION: contact tangent is not supported");
-    logging::error(!perturbation || (!inertia_relief && !rebalance_loads),
-        "LINEARSTATIC PERTURBATION: inertia relief and rebalancing are not supported");
-    logging::error(!perturbation || method == solver::DIRECT,
-        "LINEARSTATIC PERTURBATION: a DIRECT solver is required for general tangents");
-    logging::error(constraint_method != Method::Lagrange || method != solver::INDIRECT,
-        "LAGRANGE constraints require a DIRECT solver");
-    logging::error(!inertia_relief || (model->_data->elem_sets.has("EALL") && model->_data->elem_sets.get("EALL") != nullptr),
-        "InertiaRelief: EALL element set is not available");
-    logging::error(!inertia_relief || target_conditions.get(bc::SUPPORT).empty(),
-       "InertiaRelief: requires no active structural supports. "
-       "Clear direct SUPPORT history and remove active support collector definitions.");
-    logging::error(!rebalance_loads || target_conditions.get(bc::SUPPORT).empty(),
-        "Rebalancing Loads: requires no active structural supports. "
-        "Clear direct SUPPORT history and deselect non-empty support collectors.");
 
     model->assign_sections();
     model->step_begin();

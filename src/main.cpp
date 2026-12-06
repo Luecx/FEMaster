@@ -61,6 +61,10 @@ int main(int argc, char** argv) {
         .scan<'i', fem::Index>()
         .help("Number of CPUs to use (default: 1)");
 
+    program.add_argument("--datacheck")
+        .flag()
+        .help("Validate the input deck without running analyses or writing results.");
+
     program.add_argument("--output")
         .default_value(std::string{})
         .help("Override output filename (default: input with .res extension)");
@@ -142,6 +146,7 @@ int main(int argc, char** argv) {
     }
 
     fem::global_config.max_threads = ncpus;
+    fem::global_config.datacheck_only = program.get<bool>("--datacheck");
 
     // Handle native command documentation independently of solver input syntax
     if (doc_mode) {
@@ -246,9 +251,10 @@ int main(int argc, char** argv) {
     fem::logging::info(true, "Output file: ", output_file);
     fem::logging::info(true, "Format     : ", format);
     fem::logging::info(true, "CPU(s)     : ", ncpus);
-    fem::logging::info(true, "Write .res : ", writer_formats.res ? "yes" : "no");
-    fem::logging::info(true, "Write .frd : ", writer_formats.frd ? "yes" : "no");
-    fem::logging::info(true, "Write .femr: ", writer_formats.femr ? "yes" : "no");
+    fem::logging::info(true, "Data check : ", fem::global_config.datacheck_only ? "yes" : "no");
+    fem::logging::info(true, "Write .res : ", !fem::global_config.datacheck_only && writer_formats.res ? "yes" : "no");
+    fem::logging::info(true, "Write .frd : ", !fem::global_config.datacheck_only && writer_formats.frd ? "yes" : "no");
+    fem::logging::info(true, "Write .femr: ", !fem::global_config.datacheck_only && writer_formats.femr ? "yes" : "no");
     fem::logging::info(true, "");
 
     // Both format aliases use the same native/Abaqus-compatible grammar.
@@ -258,6 +264,10 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << std::endl;
         return 1;
+    }
+
+    if (fem::global_config.datacheck_only) {
+        fem::logging::info(true, "Data check completed successfully (no analyses executed).");
     }
 
     // Report elapsed wall time in h, min, sec and ms
