@@ -414,6 +414,14 @@ bool Field::has_valid_row(Index row) const {
     return any_finite;
 }
 
+bool Field::is_nan_row(Index row) const {
+    logging::error(row >= 0 && row < rows,
+        "Field '", name, "': row ", row, " is outside the field");
+    const auto* begin = data() + row * components;
+    return std::all_of(begin, begin + components,
+        [](Precision value) { return std::isnan(value); });
+}
+
 /**
  * @brief Tests a component for NaN or infinity.
  *

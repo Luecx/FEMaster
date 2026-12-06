@@ -107,7 +107,6 @@ def _parse_frame(header: str) -> Frame:
 
 def _read_field(header: str, lines: Iterator[tuple[int, str]]) -> Field:
     command, keys = _parse_field_header(header)
-    rows = int(keys["ROWS"])
     name = keys.get("NAME", command)
     cols = int(keys["COLS"]) if "COLS" in keys else None
     index_cols = int(keys.get("INDEX_COLS", 0))
@@ -135,8 +134,6 @@ def _read_field(header: str, lines: Iterator[tuple[int, str]]) -> Field:
         key = _field_key(values, index_cols, read_rows)
         field_item = field_item.set(key, values[index_cols:])
         read_rows += 1
-        if read_rows == rows:
-            break
 
     return field_item
 

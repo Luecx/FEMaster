@@ -188,6 +188,9 @@ struct Field {
     // row. Rejects partially written rows and infinite numerical values.
     [[nodiscard]] bool has_valid_row(Index row) const;
 
+    // True if every component of the checked row is NaN (not infinity).
+    [[nodiscard]] bool is_nan_row(Index row) const;
+
     // Detect NaN or infinity at a checked row/component index.
     [[nodiscard]] bool is_nan(Index row, Index component) const;
 
