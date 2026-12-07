@@ -5,6 +5,8 @@ Constraints introduce kinematic relations between degrees of freedom that go bey
 
 The distinction between these constraint types is physical, not merely syntactic. A kinematic coupling imposes a rigid relation between selected motions. A structural/distributing coupling transfers generalized motion and loading between a reference point and a distributed region. A Tie creates a permanent compatibility relation between associated geometry. A Connector idealizes a joint between two points. RBM removes the rigid-body nullspace of a selected structural region. Contact, described at the end of this section, is unilateral and allows separation.
 
+RBM, CONNECTOR, MPC, CONTACT, EQUATION, TIE, RIGID BODY, and COUPLING definitions may also be placed inside a Part or Assembly. Part-local constraints are instantiated for each Instance during compilation, with their local node and region references remapped to the assembly. Connector coordinate systems follow the Instance placement.
+
 Constraints are used by the active analysis together with the selected support collectors. The numerical method used to enforce the resulting equations is controlled separately by \cmd{CONSTRAINTMETHOD}; see Section~\ref{sec:numerical-controls}.
 
 \keywordpage{COUPLING}
@@ -198,7 +200,7 @@ TIE, SIDE_A, SIDE_B
 
 \keywordpage{RIGID BODY}
 
-\cmd{RIGID BODY} attaches an element set, a tie node set and a pin node set to one reference node, following the Abaqus definition. It is accepted at root and Assembly level after the model has been compiled. \key{REF NODE} selects the reference node or a one-node set; at least one of \key{ELSET}, \key{TIE NSET} and \key{PIN NSET} is required.
+\cmd{RIGID BODY} attaches an element set, a tie node set and a pin node set to one reference node, following the Abaqus definition. It is accepted at root, Part, and Assembly level. Part-local definitions are instantiated during model compilation; root and Assembly definitions act on the compiled assembly. \key{REF NODE} selects the reference node or a one-node set; at least one of \key{ELSET}, \key{TIE NSET} and \key{PIN NSET} is required.
 
 Tie nodes follow the translations and rotations of the reference node, pin nodes only its translations. The nodes of the elements in \key{ELSET} are tie nodes unless they also appear in \key{PIN NSET}. A node must not appear in both \key{TIE NSET} and \key{PIN NSET}. Rotations are only constrained at nodes with active rotational degrees of freedom, so solid nodes behave like pin nodes and shell or beam nodes like tie nodes. The CalculiX spelling \key{NSET} is an alias for \key{TIE NSET}.
 

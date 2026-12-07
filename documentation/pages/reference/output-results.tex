@@ -111,7 +111,7 @@ Element-wide scalar quantities such as volume, compliance, topology density and 
 
 The Abaqus container \cmd{OUTPUT, FIELD} is accepted for compatibility but does not itself change the request set. The actual selection is performed by the following node/element output cards.
 
-Beams, trusses and shells write their section results into the same two fields. \val{SF} (\val{SECTION_FORCES}) has six components and \val{SM} (\val{SECTION_MOMENTS}) has three; their meaning depends on the element type. Beam components follow the local beam DOF order. A request for \val{SF} also writes \val{SM}.
+Beams, trusses and shells write their section results into the same two fields. \val{SF} (\val{SECTION_FORCES}) has six components and \val{SM} (\val{SECTION_MOMENTS}) has three; their meaning depends on the element type. Beam components follow the local beam DOF order. A request for \val{SF} also writes \val{SM}. Beam and truss section forces and moments are integrated cross-section quantities, while shell resultants are per unit length. Nodal averaging across these different element families is not physically meaningful; use element-nodal output for mixed models.
 
 \begin{center}
 \begin{tabular}{lll}
@@ -155,7 +155,7 @@ same nodal field list and configures the same output request.
 
 \cmd{ELEMENT OUTPUT} selects element-derived result quantities for the active step. It uses the same request set as \cmd{EL FILE}; the spelling does not select a different FEMaster result format.
 
-The element output request selects derived fields such as stress S and strain E for the active step. For these quantities FEMaster preserves separate values for each element-local node without averaging over neighbouring elements. Recovery fields initialize unwritten rows as NaN; FEMaster averages only fully written element-local rows for nodal output. The result writers retain NaN entries rather than replacing them with zero or rejecting partly masked nodal vectors (for example reaction forces at partially constrained nodes). These datasets use the \val{ELEMENT_NODAL} domain in \file{.res}, and FRD result type 3 (element data at nodes) in \file{.frd}. Output availability still depends on the elements and procedure.
+The element output request selects derived fields such as stress S and strain E for the active step. For supported structural analyses, \val{NFORC} requested as element output gives the internal force contribution of each element at its local nodes; nodal \val{NFORC} instead gives the assembled internal forces at global nodes. For these quantities FEMaster preserves separate values for each element-local node without averaging over neighbouring elements. Recovery fields initialize unwritten rows as NaN; FEMaster averages only fully written element-local rows for nodal output. The RES and FRD writers omit rows whose components are all NaN. Partly masked rows (for example reaction forces at partially constrained nodes) retain their NaN components; physical zero values are not omitted. These datasets use the \val{ELEMENT_NODAL} domain in \file{.res}, and FRD result type 3 (element data at nodes) in \file{.frd}. Output availability still depends on the elements and procedure.
 
 \exampleheading
 \begin{inputdeck}
@@ -255,6 +255,8 @@ INDEX_COLS=<nindex>, VALUE_COLS=<nvalue>, ROWS=<rows>
 ...
 END FIELD
 \end{syntax}
+
+For indexed Fields, \val{ROWS} describes the logical field extent, not necessarily the number of records written. Rows with exclusively NaN components are omitted; readers must use the explicit indices and the \val{END FIELD} terminator rather than assuming that exactly \val{ROWS} records follow. Partially defined rows are retained.
 
 The indices identify the corresponding model entity rather than an implicit row number. Results therefore remain traceable to the user-visible node and element labels even when the model contains Parts and multiple Instances.
 
