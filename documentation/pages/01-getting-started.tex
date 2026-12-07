@@ -168,6 +168,7 @@ result storage. The most commonly used options are:
 \key{--ncpus N} & Set the number of CPU threads available to the solver. \\
 \key{--output FILE} & Specify an alternative output file base name or path. \\
 \key{--output-format} & Select one or more result formats: \val{res}, \val{frd}, or \val{femr}. \\
+\key{--datacheck} & Validate input without numerical solution or result-file generation. \\
 \bottomrule
 \end{longtable}
 
@@ -182,6 +183,12 @@ The selected numerical backend is configured through the input
 deck and must be supported by the compiled executable. The
 complete command-line interface can be inspected using
 \key{--help}.
+
+To check a deck without solving its analyses, use:
+\begin{verbatim}
+FEMaster example.inp --datacheck
+\end{verbatim}
+Data-check mode processes the complete deck, including semantic model construction and step condition definitions, without running numerical analyses or creating or overwriting result files. It does not validate numerical assembly, stiffness singularities, constraint solvability, nonlinear convergence, or states that require an earlier numerical solution (such as a computed temperature field or committed structural load baseline).
 
 
 \section{First example: linear static truss}

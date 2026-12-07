@@ -27,11 +27,17 @@ Model definition describes the geometry and topology on which the analysis is bu
 
 From the user's point of view, the two forms describe the same kind of finite-element model. In a flat model there is one direct topology. In a structured model, each Part owns its local nodes, elements, sets, surfaces, and section assignments, while Instances place those Parts into the final assembly. Parts therefore describe \emph{what a component is}; Instances describe \emph{where that component is}.
 
+Part-local constraints are instantiated for each Instance, with node and region references mapped to the compiled assembly. Connector coordinate systems follow the Instance placement.
+
+Model identifiers, counts, and dense indices use a signed 64-bit index type on supported 64-bit platforms. Sparse matrix storage indices remain 32-bit; the range of model identifiers does not remove sparse storage or solver-backend limits.
+
 \section{Models and analyses}
 
 Mesh topology, regions, materials, Sections, orientations, and model Fields define the physical model. Native load and support collectors provide reusable loading and support definitions. A \cmd{LOADCASE} selects the collectors and analysis procedure to use with that model; its numerical controls determine how the resulting problem is solved.
 
 Supported Abaqus input expresses an analysis through \cmd{STEP} and its procedure, load, and boundary-condition keywords. The native and Abaqus forms are documented together in Section~\ref{sec:steps-loadcases}.
+
+Structural and thermal systems use a common internal degree-of-freedom representation (\texttt{SystemDofs}) for activation, equation numbering, sparsity patterns, and conversion between spatial Fields and system vectors.
 
 \section{Typical workflow}
 

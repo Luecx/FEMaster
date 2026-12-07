@@ -204,7 +204,7 @@ TIP, 1000., -250., 0., 0., 0., 0.
 unified input language. The Abaqus-compatible \val{GRAV} label applies
 mass-proportional acceleration, \val{BX}/\val{BY}/\val{BZ} prescribe
 global body-force densities, and \val{P1}, \val{P2}, etc. apply
-pressure to the numbered element face. FEMaster also accepts a
+pressure to the numbered element face. The bare label \val{P} is supported for shell elements only and applies positive pressure along the positive element normal. Use numbered face labels for continuum elements. FEMaster also accepts a
 direct three-component surface-traction vector on a named surface.
 
 The native \val{surface, tx, ty, tz} form supplies an unnamed step-local traction, while labeled Abaqus rows \val{element_region, label, magnitude, ...} create matching persistent history entries. \key{OP=MOD} updates those labeled entries by target and load label; \key{OP=NEW} clears inherited direct DLOAD entries.
