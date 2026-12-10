@@ -111,7 +111,7 @@ struct Elasticity : public Castable {
                                                            const Precision*           old_state) const;
 
     // Full linear three-dimensional tangent ordered as [11,22,33,23,13,12].
-    [[nodiscard]] virtual Mat6 volume_tangent() const;
+    [[nodiscard]] virtual Mat6 linear_volume_tangent() const;
 
     // Finite-strain shell material response at one physical thickness point.
     // The five-component Green-Lagrange input returns work-conjugate PK2 stress
