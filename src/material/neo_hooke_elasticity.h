@@ -78,7 +78,14 @@ struct NeoHookeElasticity : Elasticity {
                   ShellMaterialStressPK2&                 stress,
                   Mat5*                                   tangent = nullptr) const override;
 
+    [[nodiscard]] Precision shell_thickness_strain(const ShellMaterialStrain& strain,
+                                                    const Precision* old_state) const override;
+
 private:
+    // Shared local plane-stress reduction for stress evaluation and thickness recovery.
+    Precision solve_shell_metric(const ShellMaterialStrain& strain,
+                                 Mat3& full_stress, Mat6& full_tangent) const;
+
     // Evaluate full PK2 stress from a positive-definite right Cauchy-Green
     // tensor. The analytic dS/dE matrix is assembled only for a non-null tangent.
     void evaluate_full(const Mat3& right_cauchy_green,
