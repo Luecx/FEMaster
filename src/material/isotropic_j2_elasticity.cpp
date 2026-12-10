@@ -464,4 +464,16 @@ void IsotropicJ2Elasticity::evaluate(const AxialStrain&              strain,
     }
 }
 
+Precision IsotropicJ2Elasticity::shell_thickness_strain(const ShellMaterialStrain& strain,
+                                                      const Precision* old_state) const {
+    const State committed{old_state[0], old_state[1], old_state[2], old_state[3],
+                          old_state[4], old_state[5], old_state[6]};
+    State state{};
+    Mat6 tangent;
+    Precision e33{};
+    solve_shell_plane_stress(strain.values(), committed, state, youngs, poisson,
+                             shear_modulus(), bulk_modulus(), yield_points_, tangent, &e33);
+    return e33;
+}
+
 } // namespace fem::material
