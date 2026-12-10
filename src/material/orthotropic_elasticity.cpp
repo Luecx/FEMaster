@@ -172,4 +172,12 @@ void OrthotropicElasticity::evaluate(const ShellMaterialStrain&              str
     }
 }
 
+Precision OrthotropicElasticity::shell_thickness_strain(const ShellMaterialStrain& strain,
+                                                    const Precision*) const {
+    const Mat6 C = volume_tangent();
+    const auto& e = strain.values();
+    return -(C(2, 0) * e(0) + C(2, 1) * e(1)
+           + C(2, 5) * e(2) + C(2, 4) * e(3) + C(2, 3) * e(4)) / C(2, 2);
+}
+
 } // namespace fem::material
