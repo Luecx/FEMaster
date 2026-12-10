@@ -78,4 +78,9 @@ void Elasticity::evaluate(const ShellMaterialStrain&              strain,
         "Elasticity model does not support Green-Lagrange shell integration");
 }
 
+Precision Elasticity::shell_thickness_strain(const ShellMaterialStrain&, const Precision*) const {
+    logging::error(false, "Elasticity model does not support shell thickness recovery");
+    return Precision(0);
+}
+
 } // namespace fem::material
