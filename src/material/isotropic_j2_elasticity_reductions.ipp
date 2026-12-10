@@ -44,7 +44,8 @@ VolumeStress solve_shell_plane_stress(const Vec5& shell_strain,
                                       Precision shear,
                                       Precision bulk,
                                       const YieldCurve& yield_curve,
-                                      Mat6& converged_tangent) {
+                                      Mat6& converged_tangent,
+                                      Precision* thickness_strain = nullptr) {
     // -------------------------------------------------------------------------
     // Elastic plane-stress estimate for the missing thickness strain.
     //
@@ -213,6 +214,7 @@ VolumeStress solve_shell_plane_stress(const Vec5& shell_strain,
     logging::error(converged,
         "J2: shell plane-stress constitutive solve did not converge");
 
+    if (thickness_strain) *thickness_strain = e33;
     return stress;
 }
 
