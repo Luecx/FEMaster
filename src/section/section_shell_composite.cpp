@@ -482,4 +482,56 @@ Section::Ptr CompositeShellSection::instantiate(model::ElementRegion::Ptr region
     return copy;
 }
 
+Precision CompositeShellSection::thickness(
+        const Vec3&                   position_reference,
+        const Mat3&                   shell_basis_global,
+        const ShellGeneralizedStrain& strain_shell,
+        const Precision*              old_material_state,
+        Index                         material_state_stride
+) const {
+    const Mat3 section_basis = orientation_
+        ? stress_basis(position_reference, shell_basis_global) : shell_basis_global;
+    const Mat2 axes = shell_basis_global.template block<3, 2>(0, 0).transpose()
+                    * section_basis.template block<3, 2>(0, 0);
+    Precision current = Precision(0);
+    Precision z_bottom = -Precision(0.5) * thickness_;
+    Index mp = 0;
+    for (const Layer& layer : layers_) {
+        const Precision angle = layer.angle * Precision(std::acos(-1.0) / 180.0);
+        Mat2 rotation;
+        rotation << std::cos(angle), -std::sin(angle),
+                    std::sin(angle),  std::cos(angle);
+        const ShellGeneralizedStrain strain(
+            ShellGeneralizedStrain::transformation(axes * rotation) * strain_shell.values());
+        const Precision dz = layer.thickness / Precision(layer.points - 1);
+        for (Index point = 0; point < layer.points; ++point, ++mp) {
+            const Precision z = z_bottom + Precision(point) * dz;
+            const Precision w = (point == 0 || point == layer.points - 1
+                ? Precision(1) : (point % 2 ? Precision(4) : Precision(2))) * dz / Precision(3);
+            using G = ShellGeneralizedStrain::Component;
+            ShellMaterialStrain material_strain;
+            material_strain.values() << strain[G::EpsilonXX] + z * strain[G::KappaXX],
+                                        strain[G::EpsilonYY] + z * strain[G::KappaYY],
+                                        strain[G::GammaXY] + z * strain[G::KappaXY],
+                                        strain[G::GammaXZ], strain[G::GammaYZ];
+            const auto& e = material_strain.values();
+            const Precision e33 = layer.material->elasticity()->shell_thickness_strain(
+                material_strain, old_material_state + mp * material_state_stride);
+            Mat2 metric;
+            metric << Precision(1) + Precision(2) * e(0), e(2),
+                      e(2), Precision(1) + Precision(2) * e(1);
+            const Vec2 shear(e(3), e(4));
+            logging::error(metric(0, 0) > Precision(0) && metric.determinant() > Precision(0),
+                "Shell thickness recovery: invalid in-plane metric");
+            const Precision normal_squared = Precision(1) + Precision(2) * e33
+                - shear.dot(metric.inverse() * shear);
+            logging::error(normal_squared > Precision(0),
+                "Shell thickness recovery: non-positive normal stretch");
+            current += w * std::sqrt(normal_squared);
+        }
+        z_bottom += layer.thickness;
+    }
+    return current;
+}
+
 } // namespace fem
