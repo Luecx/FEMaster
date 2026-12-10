@@ -33,6 +33,26 @@ namespace fem::model {
 using math::normalized;
 
 template<Index N>
+Precision FRTShell<N>::thickness(Index ip, const Field& displacement,
+                                 const Field* temperature) const {
+    const auto& points = reference_data().ip_points;
+    logging::error(ip >= 0 && ip < static_cast<Index>(points.size()),
+        "FRTShell: invalid thickness integration point");
+    const auto& point = points[ip];
+    const EvaluationData data = init_evaluation(
+        current_state_from_displacement(displacement), temperature, true, true, false, false);
+    Vec8 strain = generalized_strain_at(data, Vec6N::Zero(), point.r, point.s);
+    strain -= thermal_generalized_strain(point, thermal_strain_at(temperature, point.r, point.s));
+    const auto& history = this->_model_data->material_state_old;
+    logging::error(history != nullptr, "FRTShell: thickness recovery requires initialized material state");
+    const Precision* old_state = &(*history)(this->mp_index(ip, 0), 0);
+    return shell_section()->thickness(reference_position(point.r, point.s),
+        reference_basis_global(point.r, point.s), ShellGeneralizedStrain(strain),
+        old_state, history->components);
+}
+
+
+template<Index N>
 Precision FRTShell<N>::thermal_strain_at(
     const Field* temperature_field,
     Precision    r,
