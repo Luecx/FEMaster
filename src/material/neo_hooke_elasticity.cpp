@@ -237,7 +237,7 @@ void NeoHookeElasticity::evaluate(const VolumeStrain&              strain,
  * @param full_tangent Converged three-dimensional dS/dE.
  * @return Converged thickness metric C33.
  */
-Precision NeoHookeElasticity::solve_shell_metric(const ShellMaterialStrain& strain,
+Precision NeoHookeElasticity::solve_shell_plane_stress(const ShellMaterialStrain& strain,
                                                  Mat3&                      full_stress,
                                                  Mat6&                      full_tangent) const {
     // Reconstruct every prescribed entry of C = I + 2 E. Engineering shear
@@ -322,7 +322,7 @@ Precision NeoHookeElasticity::shell_thickness_strain(const ShellMaterialStrain& 
 
     Mat3 stress;
     Mat6 tangent;
-    return Precision(0.5) * (solve_shell_metric(strain, stress, tangent) - Precision(1));
+    return Precision(0.5) * (solve_shell_plane_stress(strain, stress, tangent) - Precision(1));
 }
 
 // Plane-stress shell response. The five PK2 components are extracted from the
@@ -338,7 +338,7 @@ void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain
 
     Mat3 full_stress;
     Mat6 full_tangent;
-    solve_shell_metric(strain, full_stress, full_tangent);
+    solve_shell_plane_stress(strain, full_stress, full_tangent);
 
     // Extract the retained shell stress components from volume ordering
     // [11,22,33,23,13,12] into [11,22,12,13,23].
