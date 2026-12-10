@@ -102,6 +102,13 @@ struct ShellSection : Section {
         const Mat3&                   deformation_gradient_increment
     ) const = 0;
 
+    // Recover current normal thickness from mechanical strain and read-only history.
+    // Sections without a material law (ABD) retain their reference thickness.
+    [[nodiscard]] virtual Precision thickness(
+        const Vec3&, const Mat3&, const ShellGeneralizedStrain&,
+        const Precision*, Index
+    ) const { return thickness_; }
+
     // Return the fixed number of constitutive material points stored for every
     // in-plane shell integration point. Element MP enumeration uses this count
     // to allocate a contiguous state-row block before any constitutive call.
