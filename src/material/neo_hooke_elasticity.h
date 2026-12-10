@@ -83,7 +83,7 @@ struct NeoHookeElasticity : Elasticity {
 
 private:
     // Shared local plane-stress reduction for stress evaluation and thickness recovery.
-    Precision solve_shell_metric(const ShellMaterialStrain& strain,
+    Precision solve_shell_plane_stress(const ShellMaterialStrain& strain,
                                  Mat3&                      full_stress,
                                  Mat6&                      full_tangent) const;
 
