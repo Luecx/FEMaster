@@ -105,6 +105,9 @@ struct Elasticity : public Castable {
                           VolumeStressPK2&                 stress,
                           Mat6*                            tangent = nullptr) const;
 
+    [[nodiscard]] virtual Precision shell_thickness_strain(const ShellMaterialStrain& strain,
+                                                            const Precision* old_state) const;
+
     // Finite-strain shell material response at one physical thickness point.
     // The five-component Green-Lagrange input returns work-conjugate PK2 stress
     // and, when requested, the consistently reduced tangent under S33 = 0.
