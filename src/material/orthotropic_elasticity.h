@@ -95,7 +95,7 @@ private:
 
     // Invert the symmetric engineering compliance to obtain the full
     // three-dimensional tangent in local material coordinates.
-    [[nodiscard]] Mat6 volume_tangent() const override;
+    [[nodiscard]] Mat6 linear_volume_tangent() const override;
 };
 
 } // namespace fem::material
