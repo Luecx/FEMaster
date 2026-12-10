@@ -508,26 +508,8 @@ Precision CompositeShellSection::thickness(
             const Precision z = z_bottom + Precision(point) * dz;
             const Precision w = (point == 0 || point == layer.points - 1
                 ? Precision(1) : (point % 2 ? Precision(4) : Precision(2))) * dz / Precision(3);
-            using G = ShellGeneralizedStrain::Component;
-            ShellMaterialStrain material_strain;
-            material_strain.values() << strain[G::EpsilonXX] + z * strain[G::KappaXX],
-                                        strain[G::EpsilonYY] + z * strain[G::KappaYY],
-                                        strain[G::GammaXY] + z * strain[G::KappaXY],
-                                        strain[G::GammaXZ], strain[G::GammaYZ];
-            const auto& e = material_strain.values();
-            const Precision e33 = layer.material->elasticity()->shell_thickness_strain(
-                material_strain, old_material_state + mp * material_state_stride);
-            Mat2 metric;
-            metric << Precision(1) + Precision(2) * e(0), e(2),
-                      e(2), Precision(1) + Precision(2) * e(1);
-            const Vec2 shear(e(3), e(4));
-            logging::error(metric(0, 0) > Precision(0) && metric.determinant() > Precision(0),
-                "Shell thickness recovery: invalid in-plane metric");
-            const Precision normal_squared = Precision(1) + Precision(2) * e33
-                - shear.dot(metric.inverse() * shear);
-            logging::error(normal_squared > Precision(0),
-                "Shell thickness recovery: non-positive normal stretch");
-            current += w * std::sqrt(normal_squared);
+            current += w * normal_stretch(strain, z, *layer.material->elasticity(),
+                                          old_material_state + mp * material_state_stride);
         }
         z_bottom += layer.thickness;
     }

@@ -109,6 +109,15 @@ struct ShellSection : Section {
         const Precision*, Index
     ) const { return thickness_; }
 
+    // Current normal stretch at height z for strain given in material layer axes.
+    // Combines the plane-stress thickness strain with the transverse-shear metric
+    //
+    //     lambda_n^2 = 1 + 2 E33 - g^T C_ab^-1 g.
+    [[nodiscard]] static Precision normal_stretch(const ShellGeneralizedStrain& strain,
+                                                  Precision                     z,
+                                                  const material::Elasticity&   elasticity,
+                                                  const Precision*              old_state);
+
     // Return the fixed number of constitutive material points stored for every
     // in-plane shell integration point. Element MP enumeration uses this count
     // to allocate a contiguous state-row block before any constitutive call.

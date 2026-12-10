@@ -64,9 +64,6 @@ struct IsotropicElasticity : Elasticity {
                   ShellMaterialStressPK2&                 stress,
                   Mat5*                                   tangent = nullptr) const override;
 
-    [[nodiscard]] Precision shell_thickness_strain(const ShellMaterialStrain& strain,
-                                                    const Precision* old_state) const override;
-
 private:
     // Build the in-plane plane-stress operator ordered as [11,22,12].
     [[nodiscard]] Mat3 plane_stress_tangent() const;
@@ -76,7 +73,7 @@ private:
     [[nodiscard]] Mat5 shell_material_tangent() const;
 
     // Build the full isotropic three-dimensional engineering-Voigt tangent.
-    [[nodiscard]] Mat6 volume_tangent() const;
+    [[nodiscard]] Mat6 volume_tangent() const override;
 };
 
 } // namespace fem::material

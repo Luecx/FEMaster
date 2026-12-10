@@ -78,9 +78,21 @@ void Elasticity::evaluate(const ShellMaterialStrain&              strain,
         "Elasticity model does not support Green-Lagrange shell integration");
 }
 
-Precision Elasticity::shell_thickness_strain(const ShellMaterialStrain&, const Precision*) const {
-    logging::error(false, "Elasticity model does not support shell thickness recovery");
-    return Precision(0);
+Precision Elasticity::shell_thickness_strain(const ShellMaterialStrain& strain,
+                                             const Precision*           old_state) const {
+    (void) old_state;
+
+    // S33 = 0 with the shell material ordering [11,22,12,13,23].
+    const Mat6  C = volume_tangent();
+    const auto& e = strain.values();
+    return -(C(2, 0) * e(0) + C(2, 1) * e(1)
+           + C(2, 5) * e(2) + C(2, 4) * e(3) + C(2, 3) * e(4)) / C(2, 2);
+}
+
+Mat6 Elasticity::volume_tangent() const {
+    logging::error(false,
+        "Elasticity model does not support shell thickness recovery");
+    return Mat6::Zero();
 }
 
 } // namespace fem::material

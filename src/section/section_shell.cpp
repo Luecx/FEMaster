@@ -15,6 +15,8 @@
 #include "section_shell.h"
 
 #include "../core/logging.h"
+#include "../material/elasticity.h"
+#include "../material/strain/shell_material_strain.h"
 
 #include <Eigen/Geometry>
 
@@ -147,6 +149,39 @@ std::string ShellSection::str() const {
        << " ("               << (region_      ? region_->size() : 0) << ")";
 
     return os.str();
+}
+
+Precision ShellSection::normal_stretch(const ShellGeneralizedStrain& strain,
+                                       Precision                     z,
+                                       const material::Elasticity&   elasticity,
+                                       const Precision*              old_state) {
+    using G = ShellGeneralizedStrain::Component;
+
+    ShellMaterialStrain material_strain;
+    material_strain.values() << strain[G::EpsilonXX] + z * strain[G::KappaXX],
+                                strain[G::EpsilonYY] + z * strain[G::KappaYY],
+                                strain[G::GammaXY]   + z * strain[G::KappaXY],
+                                strain[G::GammaXZ],
+                                strain[G::GammaYZ];
+
+    const auto&     e   = material_strain.values();
+    const Precision e33 = elasticity.shell_thickness_strain(material_strain, old_state);
+
+    Mat2 metric;
+    metric << Precision(1) + Precision(2) * e(0), e(2),
+              e(2),                               Precision(1) + Precision(2) * e(1);
+    const Vec2 shear(e(3), e(4));
+
+    logging::error(metric(0, 0) > Precision(0) && metric.determinant() > Precision(0),
+        "Shell thickness recovery: invalid in-plane metric");
+
+    const Precision normal_squared = Precision(1) + Precision(2) * e33
+                                   - shear.dot(metric.inverse() * shear);
+
+    logging::error(normal_squared > Precision(0),
+        "Shell thickness recovery: non-positive normal stretch");
+
+    return std::sqrt(normal_squared);
 }
 
 } // namespace fem

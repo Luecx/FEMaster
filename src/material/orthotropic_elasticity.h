@@ -85,9 +85,6 @@ struct OrthotropicElasticity : Elasticity {
                   ShellMaterialStressPK2&                 stress,
                   Mat5*                                   tangent = nullptr) const override;
 
-    [[nodiscard]] Precision shell_thickness_strain(const ShellMaterialStrain& strain,
-                                                    const Precision* old_state) const override;
-
 private:
     // Build the in-plane orthotropic plane-stress tangent ordered [11,22,12].
     [[nodiscard]] Mat3 plane_stress_tangent() const;
@@ -98,7 +95,7 @@ private:
 
     // Invert the symmetric engineering compliance to obtain the full
     // three-dimensional tangent in local material coordinates.
-    [[nodiscard]] Mat6 volume_tangent() const;
+    [[nodiscard]] Mat6 volume_tangent() const override;
 };
 
 } // namespace fem::material

@@ -116,7 +116,7 @@ struct IsotropicJ2Elasticity : Elasticity {
                   Mat5*                                   tangent = nullptr) const override;
 
     [[nodiscard]] Precision shell_thickness_strain(const ShellMaterialStrain& strain,
-                                                    const Precision* old_state) const override;
+                                                   const Precision*           old_state) const override;
 
 private:
     // Persistent state layout size

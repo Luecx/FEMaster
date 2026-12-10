@@ -66,9 +66,6 @@ struct GeneralisedIsotropicElasticity : Elasticity {
                   ShellMaterialStressPK2&                 stress,
                   Mat5*                                   tangent = nullptr) const override;
 
-    [[nodiscard]] Precision shell_thickness_strain(const ShellMaterialStrain& strain,
-                                                    const Precision* old_state) const override;
-
 private:
     // Build the generalized-isotropic in-plane plane-stress operator.
     [[nodiscard]] Mat3 plane_stress_tangent() const;
@@ -77,7 +74,7 @@ private:
     [[nodiscard]] Mat5 shell_material_tangent() const;
 
     // Build the three-dimensional normal-coupling and independent-shear tangent.
-    [[nodiscard]] Mat6 volume_tangent() const;
+    [[nodiscard]] Mat6 volume_tangent() const override;
 };
 
 } // namespace fem::material
