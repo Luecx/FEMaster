@@ -86,6 +86,14 @@ struct CompositeShellSection : ShellSection {
         const Mat3&                   deformation_gradient_increment
     ) const override;
 
+    [[nodiscard]] Precision thickness(
+        const Vec3&                   position_reference,
+        const Mat3&                   shell_basis_global,
+        const ShellGeneralizedStrain& strain_shell,
+        const Precision*              old_material_state,
+        Index                         material_state_stride
+    ) const override;
+
     // Instance copy with remapped region and rigidly placed orientation
     Section::Ptr instantiate(model::ElementRegion::Ptr region,
                              const Mat3&               rotation,

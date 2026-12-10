@@ -433,4 +433,26 @@ Section::Ptr IntegratedShellSection::instantiate(model::ElementRegion::Ptr regio
     return copy;
 }
 
+Precision IntegratedShellSection::thickness(
+        const Vec3&                   position_reference,
+        const Mat3&                   shell_basis_global,
+        const ShellGeneralizedStrain& strain_shell,
+        const Precision*              old_material_state,
+        Index                         material_state_stride
+) const {
+    const Mat3 section_basis = orientation_
+        ? stress_basis(position_reference, shell_basis_global) : shell_basis_global;
+    const Mat2 axes = shell_basis_global.template block<3, 2>(0, 0).transpose()
+                    * section_basis.template block<3, 2>(0, 0);
+    Precision current = Precision(0);
+    const ShellGeneralizedStrain strain(ShellGeneralizedStrain::transformation(axes) * strain_shell.values());
+    for (Index mp = 0; mp < 5; ++mp) {
+        const Precision z = Precision(0.5) * thickness_ * simpson_points[mp];
+        const Precision w = Precision(0.5) * thickness_ * simpson_weights[mp];
+        current += w * normal_stretch(strain, z, *material_->elasticity(),
+                                      old_material_state + mp * material_state_stride);
+    }
+    return current;
+}
+
 } // namespace fem

@@ -271,6 +271,8 @@ struct Model {
     Field compute_volumes();
     Field compute_peeq_element_nodal();
     Field compute_peeq_nodal();
+    Field compute_thickness_element_nodal(const Field& displacement,
+                                          const Field* temperature = nullptr);
     std::tuple<Field, Field> compute_section_forces(
         Field&       target_displacement,
         const Field* target_temperature = nullptr,

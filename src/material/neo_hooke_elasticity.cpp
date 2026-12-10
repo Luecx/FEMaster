@@ -218,7 +218,7 @@ void NeoHookeElasticity::evaluate(const VolumeStrain&              strain,
 }
 
 /**
- * Evaluates the finite-strain shell material response under plane stress.
+ * Solves the finite-strain shell plane-stress condition for the thickness metric.
  *
  * The five supplied shell strain components define the in-plane and transverse-
  * shear entries of the right Cauchy-Green tensor. The missing thickness metric
@@ -230,24 +230,16 @@ void NeoHookeElasticity::evaluate(const VolumeStrain&              strain,
  * without violating positive definiteness.
  *
  * The local thickness solve requires the full three-dimensional tangent even for
- * a stress-only caller. After convergence, the five PK2 components are extracted
- * in shell ordering. The reduced five-by-five tangent is formed by a Schur
- * complement only when requested by the caller.
+ * a stress-only caller, so both are returned at the converged state.
  *
  * @param strain Green-Lagrange shell material strain.
- * @param old_state Unused committed state row.
- * @param new_state Unused trial state row.
- * @param stress Plane-stress shell PK2 components.
- * @param tangent Optional condensed consistent shell tangent.
+ * @param full_stress Converged three-dimensional PK2 stress.
+ * @param full_tangent Converged three-dimensional dS/dE.
+ * @return Converged thickness metric C33.
  */
-void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain,
-                                  const Precision*                        old_state,
-                                  Precision*                              new_state,
-                                  ShellMaterialStressPK2&                 stress,
-                                  Mat5*                                   tangent) const {
-    (void) old_state;
-    (void) new_state;
-
+Precision NeoHookeElasticity::solve_shell_plane_stress(const ShellMaterialStrain& strain,
+                                                 Mat3&                      full_stress,
+                                                 Mat6&                      full_tangent) const {
     // Reconstruct every prescribed entry of C = I + 2 E. Engineering shear
     // strains appear once in each symmetric off-diagonal position of C.
     Mat3 C = Mat3::Identity();
@@ -283,9 +275,6 @@ void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain
     Precision log_d                  = -poisson / (Precision(1) - poisson)
                                      * std::log(det_in_plane);
     bool      plane_stress_converged = false;
-
-    Mat3 full_stress;
-    Mat6 full_tangent;
 
     // Solve the traction-free thickness condition in a positive logarithmic
     // distance from the admissibility boundary. Since
@@ -323,6 +312,33 @@ void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain
     logging::error(plane_stress_converged
                    && std::abs(full_stress(2, 2)) <= Precision(1e-10) * (mu + bulk),
         "NEO_HOOKE: shell plane-stress thickness iteration did not converge");
+
+    return c33;
+}
+
+Precision NeoHookeElasticity::shell_thickness_strain(const ShellMaterialStrain& strain,
+                                                     const Precision*           old_state) const {
+    (void) old_state;
+
+    Mat3 stress;
+    Mat6 tangent;
+    return Precision(0.5) * (solve_shell_plane_stress(strain, stress, tangent) - Precision(1));
+}
+
+// Plane-stress shell response. The five PK2 components are extracted from the
+// converged volume response; the reduced tangent is formed by a Schur complement
+// only when requested.
+void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain,
+                                  const Precision*                        old_state,
+                                  Precision*                              new_state,
+                                  ShellMaterialStressPK2&                 stress,
+                                  Mat5*                                   tangent) const {
+    (void) old_state;
+    (void) new_state;
+
+    Mat3 full_stress;
+    Mat6 full_tangent;
+    solve_shell_plane_stress(strain, full_stress, full_tangent);
 
     // Extract the retained shell stress components from volume ordering
     // [11,22,33,23,13,12] into [11,22,12,13,23].

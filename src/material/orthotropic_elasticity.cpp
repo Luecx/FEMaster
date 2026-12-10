@@ -110,7 +110,7 @@ Mat5 OrthotropicElasticity::shell_material_tangent() const {
  *
  * @return Constant six-by-six engineering-Voigt tangent.
  */
-Mat6 OrthotropicElasticity::volume_tangent() const {
+Mat6 OrthotropicElasticity::linear_volume_tangent() const {
     Mat6 compliance;
     compliance <<
         Precision(1) / E1, -nu12 / E1,         -nu13 / E1,         Precision(0),       Precision(0),       Precision(0),
@@ -139,7 +139,7 @@ void OrthotropicElasticity::evaluate(const VolumeStrain&              strain,
     (void) old_state;
     (void) new_state;
 
-    const Mat6 material_tangent = volume_tangent();
+    const Mat6 material_tangent = linear_volume_tangent();
     stress.voigt() = material_tangent * strain.voigt();
 
     if (tangent != nullptr) {

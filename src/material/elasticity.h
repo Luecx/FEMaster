@@ -105,6 +105,14 @@ struct Elasticity : public Castable {
                           VolumeStressPK2&                 stress,
                           Mat6*                            tangent = nullptr) const;
 
+    // Plane-stress thickness strain E33 at one shell material point. The default
+    // condenses the linear volume tangent; nonlinear laws override it.
+    [[nodiscard]] virtual Precision shell_thickness_strain(const ShellMaterialStrain& strain,
+                                                           const Precision*           old_state) const;
+
+    // Full linear three-dimensional tangent ordered as [11,22,33,23,13,12].
+    [[nodiscard]] virtual Mat6 linear_volume_tangent() const;
+
     // Finite-strain shell material response at one physical thickness point.
     // The five-component Green-Lagrange input returns work-conjugate PK2 stress
     // and, when requested, the consistently reduced tangent under S33 = 0.

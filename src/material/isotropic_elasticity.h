@@ -73,7 +73,7 @@ private:
     [[nodiscard]] Mat5 shell_material_tangent() const;
 
     // Build the full isotropic three-dimensional engineering-Voigt tangent.
-    [[nodiscard]] Mat6 volume_tangent() const;
+    [[nodiscard]] Mat6 linear_volume_tangent() const override;
 };
 
 } // namespace fem::material

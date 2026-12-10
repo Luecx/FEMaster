@@ -83,7 +83,7 @@ Mat5 IsotropicElasticity::shell_material_tangent() const {
  *
  * @return Constant six-by-six three-dimensional material tangent.
  */
-Mat6 IsotropicElasticity::volume_tangent() const {
+Mat6 IsotropicElasticity::linear_volume_tangent() const {
     const Precision scalar = youngs
         / ((Precision(1) + poisson) * (Precision(1) - Precision(2) * poisson));
     const Precision mu = Precision(1) - Precision(2) * poisson;
@@ -147,7 +147,7 @@ void IsotropicElasticity::evaluate(const VolumeStrain&              strain,
     (void) new_state;
 
     // The Saint-Venant-Kirchhoff response uses the same constant Hooke operator.
-    const Mat6 material_tangent = volume_tangent();
+    const Mat6 material_tangent = linear_volume_tangent();
     stress.voigt() = material_tangent * strain.voigt();
 
     if (tangent != nullptr) {

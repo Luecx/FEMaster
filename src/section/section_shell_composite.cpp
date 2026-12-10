@@ -19,6 +19,7 @@
 #include "section_shell_composite.h"
 
 #include "../core/logging.h"
+#include "../material/lamina_elasticity.h"
 #include "../material/strain/shell_material_strain.h"
 #include "../material/stress/shell_material_stress_cauchy.h"
 #include "../material/stress/shell_material_stress_pk2.h"
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <numeric>
 #include <utility>
 
@@ -480,6 +482,53 @@ Section::Ptr CompositeShellSection::instantiate(model::ElementRegion::Ptr region
     copy->region_      = std::move(region);
     copy->orientation_ = orientation_ ? orientation_->transformed(rotation, translation) : nullptr;
     return copy;
+}
+
+Precision CompositeShellSection::thickness(
+        const Vec3&                   position_reference,
+        const Mat3&                   shell_basis_global,
+        const ShellGeneralizedStrain& strain_shell,
+        const Precision*              old_material_state,
+        Index                         material_state_stride
+) const {
+    const Mat3 section_basis = orientation_
+        ? stress_basis(position_reference, shell_basis_global) : shell_basis_global;
+    const Mat2 axes = shell_basis_global.template block<3, 2>(0, 0).transpose()
+                    * section_basis.template block<3, 2>(0, 0);
+    Precision current = Precision(0);
+    Precision z_bottom = -Precision(0.5) * thickness_;
+    Index mp = 0;
+    for (const Layer& layer : layers_) {
+        // LAMINA carries no out-of-plane data; such layers keep their reference thickness.
+        if (layer.material->elasticity()->as<material::LaminaElasticity>()) {
+            static std::once_flag lamina_warning;
+            std::call_once(lamina_warning, [] {
+                logging::warning(false,
+                    "Shell thickness recovery: LAMINA layers keep their reference thickness");
+            });
+            current  += layer.thickness;
+            z_bottom += layer.thickness;
+            mp       += layer.points;
+            continue;
+        }
+
+        const Precision angle = layer.angle * Precision(std::acos(-1.0) / 180.0);
+        Mat2 rotation;
+        rotation << std::cos(angle), -std::sin(angle),
+                    std::sin(angle),  std::cos(angle);
+        const ShellGeneralizedStrain strain(
+            ShellGeneralizedStrain::transformation(axes * rotation) * strain_shell.values());
+        const Precision dz = layer.thickness / Precision(layer.points - 1);
+        for (Index point = 0; point < layer.points; ++point, ++mp) {
+            const Precision z = z_bottom + Precision(point) * dz;
+            const Precision w = (point == 0 || point == layer.points - 1
+                ? Precision(1) : (point % 2 ? Precision(4) : Precision(2))) * dz / Precision(3);
+            current += w * normal_stretch(strain, z, *layer.material->elasticity(),
+                                          old_material_state + mp * material_state_stride);
+        }
+        z_bottom += layer.thickness;
+    }
+    return current;
 }
 
 } // namespace fem

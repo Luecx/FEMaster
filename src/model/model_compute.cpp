@@ -141,6 +141,39 @@ Field Model::compute_peeq_nodal() {
 }
 
 /**
+ * Recovers the current shell thickness as an ELEMENT_NODAL field.
+ *
+ * Shell formulations evaluate the thickness at their integration points from
+ * the supplied exact state and committed material history and extrapolate it
+ * to their nodes. Non-shell elements retain NaN and do not enter nodal averages.
+ *
+ * @param displacement Global nodal displacement field of the evaluated state.
+ * @param temperature Optional nodal temperature field of the evaluated state.
+ * @return Scalar ELEMENT_NODAL field named SHELL_THICKNESS.
+ */
+Field Model::compute_thickness_element_nodal(const Field& displacement,
+                                             const Field* temperature) {
+    logging::error(_data->element_nodal_offsets != nullptr,
+        "element nodal offset field has not been initialized");
+
+    const Index element_count = static_cast<Index>(_data->elements.size());
+
+    Field element_thickness = _data->create_field_("ELEMENT_NODAL_SHELL_THICKNESS", FieldDomain::ELEMENT_NODAL, 1);
+
+    parallel::for_index(element_count, global_config.max_threads,
+        [&](Index elem_idx, Index /*worker*/) {
+            const auto& element = _data->elements[elem_idx];
+            if (!element) return;
+
+            if (auto sel = element->as<StructuralElement>()) {
+                sel->compute_thickness(element_thickness, displacement, temperature);
+            }
+        }, Index(8));
+
+    return element_thickness;
+}
+
+/**
  * Recovers element-nodal stress on the top and bottom shell faces.
  *
  * Shell recovery coordinates use the formulation-provided natural nodal points
