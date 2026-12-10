@@ -33,26 +33,6 @@ namespace fem::model {
 using math::normalized;
 
 template<Index N>
-Precision FRTShell<N>::thickness(Index ip, const Field& displacement,
-                                 const Field* temperature) const {
-    const auto& points = reference_data().ip_points;
-    logging::error(ip >= 0 && ip < static_cast<Index>(points.size()),
-        "FRTShell: invalid thickness integration point");
-    const auto& point = points[ip];
-    const EvaluationData data = init_evaluation(
-        current_state_from_displacement(displacement), temperature, true, true, false, false);
-    Vec8 strain = generalized_strain_at(data, Vec6N::Zero(), point.r, point.s);
-    strain -= thermal_generalized_strain(point, thermal_strain_at(temperature, point.r, point.s));
-    const auto& history = this->_model_data->material_state_old;
-    logging::error(history != nullptr, "FRTShell: thickness recovery requires initialized material state");
-    const Precision* old_state = &(*history)(this->mp_index(ip, 0), 0);
-    return shell_section()->thickness(reference_position(point.r, point.s),
-        reference_basis_global(point.r, point.s), ShellGeneralizedStrain(strain),
-        old_state, history->components);
-}
-
-
-template<Index N>
 Precision FRTShell<N>::thermal_strain_at(
     const Field* temperature_field,
     Precision    r,
@@ -453,11 +433,6 @@ void FRTShell<N>::compute_stress_strain(
  * retained as the scalar shell value for the in-plane point. Those maxima are
  * then extrapolated in natural midsurface coordinates to the shell nodes.
  *
- * Linear triangular recovery is used for S3 and S6 because their common cubic
- * triangle rule does not provide enough independent samples for a complete
- * quadratic field. S4 uses bilinear recovery and S8 uses the quadratic
- * serendipity basis supported by its 3 x 3 integration rule.
- *
  * A J2 material whose nonlinear state storage has not been initialized yet
  * contributes zero PEEQ. Non-J2 shell sections do not participate in the
  * model-wide PEEQ average.
@@ -485,9 +460,8 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
     }
     if (!has_j2) return false;
 
-    const RowMatrix ip_rst    = this->stress_strain_ip_rst();
-    const RowMatrix nodal_rst = this->stress_strain_nodal_rst();
-    RowMatrix ip_peeq         = RowMatrix::Zero(ip_rst.rows(), 1);
+    const RowMatrix ip_rst  = this->stress_strain_ip_rst();
+    RowMatrix       ip_peeq = RowMatrix::Zero(ip_rst.rows(), 1);
 
     // A virgin J2 shell has zero accumulated plastic strain before nonlinear
     // state storage has been expanded to the constitutive state width.
@@ -513,23 +487,92 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
         }
     }
 
-    // Reconstruct the reduced scalar field at the natural shell nodes. The
-    // operator depends only on topology and quadrature, so build it once per
-    // concrete FRT shell topology instead of refactorizing it for every element.
+    const RowMatrix nodal_peeq = extrapolate_ip_scalar(ip_peeq);
+    for (Index node = 0; node < N; ++node) {
+        peeq(offset + node, 0) = nodal_peeq(node, 0);
+    }
+
+    return true;
+}
+
+/**
+ * Recovers the current shell thickness at every in-plane integration point and
+ * extrapolates it to the natural shell nodes.
+ *
+ * Constitutive history exists only at the integration points, so the section
+ * thickness query is evaluated there with the committed through-thickness state
+ * and the mechanical generalized strain of the supplied exact configuration.
+ * Free thermal thickness expansion is not included.
+ *
+ * @param thickness Scalar ELEMENT_NODAL output field.
+ * @param displacement Global nodal displacement field of the evaluated state.
+ * @param temperature Optional nodal temperature field of the evaluated state.
+ * @return Always true for shell elements.
+ */
+template<Index N>
+bool FRTShell<N>::compute_thickness(Field&       thickness,
+                                    const Field& displacement,
+                                    const Field* temperature) {
+    logging::error(thickness.domain == FieldDomain::ELEMENT_NODAL && thickness.components == 1,
+        "FRTShell: thickness recovery requires scalar ELEMENT_NODAL output");
+
+    const auto& history = this->_model_data->material_state_old;
+    logging::error(history != nullptr,
+        "FRTShell: thickness recovery requires initialized material state");
+
+    const EvaluationData data = init_evaluation(
+        current_state_from_displacement(displacement), temperature, true, true, false, false);
+
+    const ShellSection* section = shell_section();
+    const auto&         points  = reference_data().ip_points;
+    RowMatrix           ip_thickness(static_cast<Index>(points.size()), 1);
+
+    for (Index ip = 0; ip < static_cast<Index>(points.size()); ++ip) {
+        const ReferencePoint& point = points[ip];
+
+        Vec8 strain = data.ip_strain[ip];
+        strain -= thermal_generalized_strain(point, thermal_strain_at(temperature, point.r, point.s));
+
+        const Precision* old_state = &(*history)(this->mp_index(ip, 0), 0);
+        ip_thickness(ip, 0) = section->thickness(reference_position(point.r, point.s),
+                                                 point.basis,
+                                                 ShellGeneralizedStrain(strain),
+                                                 old_state,
+                                                 history->components);
+    }
+
+    const RowMatrix nodal_thickness = extrapolate_ip_scalar(ip_thickness);
+    for (Index node = 0; node < N; ++node) {
+        thickness(this->elem_nodal_offset + node, 0) = nodal_thickness(node, 0);
+    }
+    return true;
+}
+
+/**
+ * Extrapolates one scalar value per in-plane integration point to the natural
+ * shell nodes.
+ *
+ * Linear triangular recovery is used for S3 and S6 because their common cubic
+ * triangle rule does not provide enough independent samples for a complete
+ * quadratic field. S4 uses bilinear recovery and S8 uses the quadratic
+ * serendipity basis supported by its 3 x 3 integration rule. The operator
+ * depends only on topology and quadrature and is built once per topology.
+ */
+template<Index N>
+RowMatrix FRTShell<N>::extrapolate_ip_scalar(const RowMatrix& ip_values) {
     using math::ExtrapolationBasis;
-    RowMatrix nodal_peeq;
 
     if constexpr (N == 3 || N == 6) {
         static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
             {ExtrapolationBasis::F1, ExtrapolationBasis::FR, ExtrapolationBasis::FS}
         );
-        nodal_peeq = E * ip_peeq;
+        return E * ip_values;
     } else if constexpr (N == 4) {
         static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
             {
                 ExtrapolationBasis::F1,
                 ExtrapolationBasis::FR,
@@ -537,11 +580,11 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
                 ExtrapolationBasis::FRS
             }
         );
-        nodal_peeq = E * ip_peeq;
+        return E * ip_values;
     } else {
         static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
             {
                 ExtrapolationBasis::F1,
                 ExtrapolationBasis::FR,
@@ -553,13 +596,8 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
                 ExtrapolationBasis::FSSR
             }
         );
-        nodal_peeq = E * ip_peeq;
+        return E * ip_values;
     }
-    for (Index node = 0; node < N; ++node) {
-        peeq(offset + node, 0) = nodal_peeq(node, 0);
-    }
-
-    return true;
 }
 
 /**

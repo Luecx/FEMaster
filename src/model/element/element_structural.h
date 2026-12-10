@@ -253,6 +253,17 @@ struct StructuralElement : ElementInterface {
         return false;
     }
 
+    // Recovers the current shell thickness into this element's disjoint
+    // ELEMENT_NODAL row range. Unsupported formulations return false and keep NaN.
+    virtual bool compute_thickness(Field&       thickness,
+                                   const Field& displacement,
+                                   const Field* temperature) {
+        (void) thickness;
+        (void) displacement;
+        (void) temperature;
+        return false;
+    }
+
     // Computes the scalar compliance contribution of this element and writes it
     // into the ELEMENT-domain row addressed by elem_id.
     //

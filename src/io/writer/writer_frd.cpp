@@ -476,6 +476,12 @@ const FRDField& frd_field(const std::string& field_name) {
             }
         },
         {
+            {"SHELLTHICKNESS"}, "STH",
+            {
+                FRDComponent::scalar("STH", 1)
+            }
+        },
+        {
             {"STRAIN", "TOTALSTRAIN", "TOSTRAIN"}, "TOSTRAIN",
             {
                 FRDComponent::tensor("EXX", 1, 1),

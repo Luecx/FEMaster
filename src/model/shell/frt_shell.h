@@ -641,10 +641,14 @@ struct FRTShell : ShellElement<N> {
         const Field*     base_displacement,
         const Field*     base_temperature
     ) override;
-    // Recover normal thickness at an in-plane integration point from an exact state.
-    [[nodiscard]] Precision thickness(Index ip, const Field& displacement,
-                                      const Field* temperature = nullptr) const;
     bool compute_peeq(Field& peeq) override;
+    bool compute_thickness(Field&       thickness,
+                           const Field& displacement,
+                           const Field* temperature) override;
+
+    // Extrapolate one scalar value per in-plane integration point to the
+    // natural shell nodes with the topology-specific recovery basis.
+    RowMatrix extrapolate_ip_scalar(const RowMatrix& ip_values);
     void compute_compliance(
         Field& displacement,
         Field& result

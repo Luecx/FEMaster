@@ -139,6 +139,7 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
             case OutputField::STRESS:
             case OutputField::STRAIN:
             case OutputField::PEEQ:
+            case OutputField::SHELL_THICKNESS:
             case OutputField::STRESS_TOP:
             case OutputField::STRESS_BOT:
             case OutputField::SECTION_FORCES:
@@ -174,6 +175,7 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
         case OutputField::STRESS:
         case OutputField::STRAIN:
         case OutputField::PEEQ:
+        case OutputField::SHELL_THICKNESS:
         case OutputField::STRESS_TOP:
         case OutputField::STRESS_BOT:
         case OutputField::SECTION_FORCES:
@@ -295,6 +297,14 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
                 return fields_.at(key).value();
             }
 
+            case OutputField::SHELL_THICKNESS: {
+                auto thickness = model_->compute_thickness_element_nodal(total, target_temperature);
+                if (before_compute_) before_compute_();
+                thickness -= model_->compute_thickness_element_nodal(base, base_temperature);
+                store(field, std::move(thickness));
+                return fields_.at(key).value();
+            }
+
             case OutputField::PEEQ: {
                 auto peeq = model_->compute_peeq_element_nodal();
                 peeq.set_zero();
@@ -389,6 +399,12 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
 
         case OutputField::PEEQ:
             store(field, model_->compute_peeq_element_nodal());
+            break;
+
+        case OutputField::SHELL_THICKNESS:
+            store(field, model_->compute_thickness_element_nodal(
+                compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE),
+                target_temperature));
             break;
 
         case OutputField::VOLUME:
