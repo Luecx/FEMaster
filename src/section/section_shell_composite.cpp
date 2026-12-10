@@ -19,6 +19,7 @@
 #include "section_shell_composite.h"
 
 #include "../core/logging.h"
+#include "../material/lamina_elasticity.h"
 #include "../material/strain/shell_material_strain.h"
 #include "../material/stress/shell_material_stress_cauchy.h"
 #include "../material/stress/shell_material_stress_pk2.h"
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <numeric>
 #include <utility>
 
@@ -497,6 +499,19 @@ Precision CompositeShellSection::thickness(
     Precision z_bottom = -Precision(0.5) * thickness_;
     Index mp = 0;
     for (const Layer& layer : layers_) {
+        // LAMINA carries no out-of-plane data; such layers keep their reference thickness.
+        if (layer.material->elasticity()->as<material::LaminaElasticity>()) {
+            static std::once_flag lamina_warning;
+            std::call_once(lamina_warning, [] {
+                logging::warning(false,
+                    "Shell thickness recovery: LAMINA layers keep their reference thickness");
+            });
+            current  += layer.thickness;
+            z_bottom += layer.thickness;
+            mp       += layer.points;
+            continue;
+        }
+
         const Precision angle = layer.angle * Precision(std::acos(-1.0) / 180.0);
         Mat2 rotation;
         rotation << std::cos(angle), -std::sin(angle),
