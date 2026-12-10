@@ -91,7 +91,7 @@ Mat5 GeneralisedIsotropicElasticity::shell_material_tangent() const {
  *
  * @return Constant six-by-six three-dimensional tangent.
  */
-Mat6 GeneralisedIsotropicElasticity::volume_tangent() const {
+Mat6 GeneralisedIsotropicElasticity::linear_volume_tangent() const {
     const Precision scalar = youngs
         / ((Precision(1) + poisson) * (Precision(1) - Precision(2) * poisson));
     const Precision c11 = (Precision(1) - poisson) * scalar;
@@ -149,7 +149,7 @@ void GeneralisedIsotropicElasticity::evaluate(const VolumeStrain&              s
     (void) old_state;
     (void) new_state;
 
-    const Mat6 material_tangent = volume_tangent();
+    const Mat6 material_tangent = linear_volume_tangent();
     stress.voigt() = material_tangent * strain.voigt();
 
     if (tangent != nullptr) {
