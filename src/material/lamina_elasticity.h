@@ -52,7 +52,7 @@ struct LaminaElasticity : Elasticity {
 
     // Finite-strain shell response returning PK2 components work-conjugate to
     // the five supplied Green-Lagrange strain components. State remains unchanged.
-    void evaluate(const ShellMaterialStrain&              strain,
+    void evaluate(const ShellMaterialStrainGreenLagrange& strain,
                   const Precision*                        old_state,
                   Precision*                              new_state,
                   ShellMaterialStressPK2&                 stress,

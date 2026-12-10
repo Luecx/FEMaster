@@ -34,9 +34,9 @@
 
 namespace fem {
 
-struct AxialStrain;
-struct VolumeStrain;
-struct ShellMaterialStrain;
+struct AxialStrainGreenLagrange;
+struct VolumeStrainGreenLagrange;
+struct ShellMaterialStrainGreenLagrange;
 
 struct AxialStressPK2;
 struct VolumeStressCauchy;
@@ -49,9 +49,9 @@ namespace material {
  * @brief Polymorphic interface for axial, solid, beam and shell elasticity.
  *
  * Axial, volume and shell constitutive evaluation uses Green-Lagrange strain
- * with work-conjugate second Piola-Kirchhoff stress. AxialStrain, VolumeStrain
- * and ShellMaterialStrain may also store increments or variations, but these
- * evaluate() overloads require total constitutive strain states. Linearized
+ * with work-conjugate second Piola-Kirchhoff stress. The Green-Lagrange strain
+ * types may also store increments or variations, but these evaluate()
+ * overloads require total constitutive strain states. Linearized
  * callers evaluate the base state and apply the returned dS/dE to increments.
  * Unsupported dimensional reductions are rejected by the corresponding base
  * `evaluate()` overload.
@@ -90,7 +90,7 @@ struct Elasticity : public Castable {
     // Finite-strain axial response in the reference material direction. Stress
     // is second Piola-Kirchhoff stress work-conjugate to Green-Lagrange strain;
     // the optional tangent is the consistent derivative dS/dE.
-    virtual void evaluate(const AxialStrain&              strain,
+    virtual void evaluate(const AxialStrainGreenLagrange& strain,
                           const Precision*                old_state,
                           Precision*                      new_state,
                           AxialStressPK2&                 stress,
@@ -99,7 +99,7 @@ struct Elasticity : public Castable {
     // Total-Lagrangian three-dimensional response in the reference material
     // basis. Green-Lagrange strain, PK2 stress and dS/dE remain work-conjugate;
     // the owning section handles transformations to and from global coordinates.
-    virtual void evaluate(const VolumeStrain&              strain,
+    virtual void evaluate(const VolumeStrainGreenLagrange& strain,
                           const Precision*                 old_state,
                           Precision*                       new_state,
                           VolumeStressPK2&                 stress,
@@ -108,7 +108,7 @@ struct Elasticity : public Castable {
     // Finite-strain shell material response at one physical thickness point.
     // The five-component Green-Lagrange input returns work-conjugate PK2 stress
     // and, when requested, the consistently reduced tangent under S33 = 0.
-    virtual void evaluate(const ShellMaterialStrain&              strain,
+    virtual void evaluate(const ShellMaterialStrainGreenLagrange& strain,
                           const Precision*                        old_state,
                           Precision*                              new_state,
                           ShellMaterialStressPK2&                 stress,

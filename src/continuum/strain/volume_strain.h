@@ -1,15 +1,20 @@
 /**
  * @file volume_strain.h
- * @brief Declares volume Green-Lagrange strain storage and transformations.
+ * @brief Declares the common storage of three-dimensional strain measures.
  *
- * The material kinematics subsystem stores E = 0.5 * (F^T F - I) and its
- * increments in a six-component engineering-shear Voigt vector. This file
- * defines component access, symmetric tensor conversion, basis transformations
- * and construction from a deformation gradient. Elements and sections supply
- * the kinematics and reference bases; material models evaluate work-conjugate
- * PK2 stress and own no strain storage or element kinematics.
+ * `VolumeStrain` stores a symmetric strain tensor in six-component Voigt form
+ * with engineering shear strains, i.e. the shear entries are twice the tensor
+ * components. This makes the strain vector work-conjugate to the physical-shear
+ * stress vector of `VolumeStress`. The concrete strain measure is carried by the
+ * derived types `VolumeStrainGreenLagrange` and `VolumeStrainHencky`, mirroring
+ * how `VolumeStressPK2` and `VolumeStressCauchy` extend `VolumeStress`.
+ *
+ * Component access, tensor conversion and orthonormal basis transformations are
+ * identical for all measures and therefore live here.
  *
  * @see volume_strain.cpp
+ * @see volume_strain_green_lagrange.h
+ * @see volume_strain_hencky.h
  *
  * @author Finn Eggers
  * @date 09.10.2026
@@ -24,16 +29,13 @@
 namespace fem {
 
 /**
- * @brief Symmetric Green-Lagrange strain expressed in a reference basis.
+ * @brief Common engineering-shear representation of a symmetric volume strain.
  *
  * The owned Voigt vector uses [E_xx, E_yy, E_zz, 2E_yz, 2E_xz, 2E_xy].
  * Tensor conversion and orthonormal basis transformations preserve this
  * engineering-shear convention and apply equally to total strains and their
- * increments or variations. The caller distinguishes these roles; nonlinear
- * material evaluation requires a total state, while its tangent maps dE to dS.
- * Linearization about F = I recovers infinitesimal strain. Default construction
- * gives zero components without material history or external storage ownership.
- * VolumeStressPK2 supplies the work-conjugate stress representation.
+ * increments or variations. The caller distinguishes these roles. Default
+ * construction gives zero components without material history.
  */
 struct VolumeStrain {
     // Voigt component order, using engineering shear strains
@@ -70,14 +72,11 @@ struct VolumeStrain {
     [[nodiscard]] VolumeStrain transformed(const cos::Basis& from_basis,
                                            const cos::Basis& to_basis) const;
 
-    // Computes E = 0.5 * (F^T F - I) in the reference configuration
-    static VolumeStrain from_deformation_gradient(const Mat3& deformation_gradient);
-
     // Builds the engineering-strain Voigt transformation matrix
     static Mat6 get_transformation_matrix(const cos::Basis& from_basis,
                                           const cos::Basis& to_basis);
 
-private:
+protected:
     // [E_xx, E_yy, E_zz, 2E_yz, 2E_xz, 2E_xy], or their increments/variations
     Vec6 voigt_{Vec6::Zero()};
 };

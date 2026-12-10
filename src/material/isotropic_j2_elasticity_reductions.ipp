@@ -36,15 +36,15 @@
  *                          the reduction. This is the exact finite-strain tangent.
  * @return Converged full three-dimensional stress.
  */
-VolumeStress solve_shell_plane_stress(const Vec5& shell_strain,
-                                      const State& committed,
-                                      State& converged_state,
-                                      Precision youngs,
-                                      Precision poisson,
-                                      Precision shear,
-                                      Precision bulk,
-                                      const YieldCurve& yield_curve,
-                                      Mat6& converged_tangent) {
+VolumeStressPK2 solve_shell_plane_stress(const Vec5& shell_strain,
+                                         const State& committed,
+                                         State& converged_state,
+                                         Precision youngs,
+                                         Precision poisson,
+                                         Precision shear,
+                                         Precision bulk,
+                                         const YieldCurve& yield_curve,
+                                         Mat6& converged_tangent) {
     // -------------------------------------------------------------------------
     // Elastic plane-stress estimate for the missing thickness strain.
     //
@@ -69,7 +69,7 @@ VolumeStress solve_shell_plane_stress(const Vec5& shell_strain,
         youngs, initial_yield_stress(yield_curve)
     );
 
-    VolumeStress stress;
+    VolumeStressPK2 stress;
     bool converged = false;
 
     for (Index iteration = 0; iteration < 30; ++iteration) {
@@ -82,7 +82,7 @@ VolumeStress solve_shell_plane_stress(const Vec5& shell_strain,
         // Volume ordering:
         //     [e11, e22, e33, gamma23, gamma13, gamma12].
         // ---------------------------------------------------------------------
-        VolumeStrain volume_strain;
+        VolumeStrainGreenLagrange volume_strain;
         volume_strain.voigt()(0) = shell_strain(0);
         volume_strain.voigt()(1) = shell_strain(1);
         volume_strain.voigt()(2) = e33;
@@ -96,10 +96,9 @@ VolumeStress solve_shell_plane_stress(const Vec5& shell_strain,
             //     C = I + 2 E.
             //
             // A positive-definite C is required for a physical deformation.
-            const Mat3 C = Mat3::Identity()
-                         + Precision(2) * volume_strain.tensor();
+            const RightCauchyGreen C = volume_strain.right_cauchy_green();
             Eigen::SelfAdjointEigenSolver<Mat3> solver(
-                Precision(0.5) * (C + C.transpose()),
+                C.tensor(),
                 Eigen::EigenvaluesOnly
             );
 
@@ -185,13 +184,12 @@ VolumeStress solve_shell_plane_stress(const Vec5& shell_strain,
             bool accepted = false;
 
             while (scale >= Precision(1e-8)) {
-                VolumeStrain candidate_strain = volume_strain;
+                VolumeStrainGreenLagrange candidate_strain = volume_strain;
                 candidate_strain.voigt()(2) = e33 + scale * delta;
 
-                const Mat3 candidate_C = Mat3::Identity()
-                                       + Precision(2) * candidate_strain.tensor();
+                const RightCauchyGreen candidate_C = candidate_strain.right_cauchy_green();
                 Eigen::SelfAdjointEigenSolver<Mat3> solver(
-                    Precision(0.5) * (candidate_C + candidate_C.transpose()),
+                    candidate_C.tensor(),
                     Eigen::EigenvaluesOnly
                 );
 
@@ -248,19 +246,19 @@ VolumeStress solve_shell_plane_stress(const Vec5& shell_strain,
  *                          the reduction. This is the exact finite-strain tangent.
  * @return Converged full three-dimensional stress.
  */
-VolumeStress solve_axial_stress(Precision axial_strain,
-                                const State& committed,
-                                State& converged_state,
-                                Precision youngs,
-                                Precision poisson,
-                                Precision shear,
-                                Precision bulk,
-                                const YieldCurve& yield_curve,
-                                Mat6& converged_tangent) {
+VolumeStressPK2 solve_axial_stress(Precision axial_strain,
+                                   const State& committed,
+                                   State& converged_state,
+                                   Precision youngs,
+                                   Precision poisson,
+                                   Precision shear,
+                                   Precision bulk,
+                                   const YieldCurve& yield_curve,
+                                   Mat6& converged_tangent) {
     // -------------------------------------------------------------------------
     // Elastic uniaxial-stress estimate for the two free transverse strains.
     // -------------------------------------------------------------------------
-    VolumeStrain volume_strain;
+    VolumeStrainGreenLagrange volume_strain;
     volume_strain.voigt().setZero();
     volume_strain.voigt()(0) = axial_strain;
     volume_strain.voigt()(1) = -poisson * axial_strain;
@@ -279,16 +277,15 @@ VolumeStress solve_axial_stress(Precision axial_strain,
         youngs, initial_yield_stress(yield_curve)
     );
 
-    VolumeStress stress;
+    VolumeStressPK2 stress;
     bool converged = false;
 
     for (Index iteration = 0; iteration < 30; ++iteration) {
         
             // Check the finite-strain kinematic domain C = I + 2 E > 0.
-            const Mat3 C = Mat3::Identity()
-                         + Precision(2) * volume_strain.tensor();
+            const RightCauchyGreen C = volume_strain.right_cauchy_green();
             Eigen::SelfAdjointEigenSolver<Mat3> solver(
-                Precision(0.5) * (C + C.transpose()),
+                C.tensor(),
                 Eigen::EigenvaluesOnly
             );
 
@@ -374,14 +371,13 @@ VolumeStress solve_axial_stress(Precision axial_strain,
             bool accepted = false;
 
             while (scale >= Precision(1e-8)) {
-                VolumeStrain candidate_strain = volume_strain;
+                VolumeStrainGreenLagrange candidate_strain = volume_strain;
                 candidate_strain.voigt()(1) += scale * delta(0);
                 candidate_strain.voigt()(2) += scale * delta(1);
 
-                const Mat3 candidate_C = Mat3::Identity()
-                                       + Precision(2) * candidate_strain.tensor();
+                const RightCauchyGreen candidate_C = candidate_strain.right_cauchy_green();
                 Eigen::SelfAdjointEigenSolver<Mat3> solver(
-                    Precision(0.5) * (candidate_C + candidate_C.transpose()),
+                    candidate_C.tensor(),
                     Eigen::EigenvaluesOnly
                 );
 

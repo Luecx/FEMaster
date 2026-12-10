@@ -20,6 +20,12 @@
 
 #include "elasticity.h"
 
+namespace fem {
+
+struct RightCauchyGreen;
+
+} // namespace fem
+
 namespace fem::material {
 
 /**
@@ -56,7 +62,7 @@ struct NeoHookeElasticity : Elasticity {
     // Finite axial response reduced from the full three-dimensional potential.
     // The local traction-free solve requires a full tangent internally; the
     // condensed axial tangent is returned only when requested.
-    void evaluate(const AxialStrain&              strain,
+    void evaluate(const AxialStrainGreenLagrange& strain,
                   const Precision*                old_state,
                   Precision*                      new_state,
                   AxialStressPK2&                 stress,
@@ -64,7 +70,7 @@ struct NeoHookeElasticity : Elasticity {
 
     // Full finite-strain response. Green-Lagrange strain is mapped to C = I+2E;
     // the expensive analytic tangent is assembled only when requested.
-    void evaluate(const VolumeStrain&              strain,
+    void evaluate(const VolumeStrainGreenLagrange& strain,
                   const Precision*                 old_state,
                   Precision*                       new_state,
                   VolumeStressPK2&                 stress,
@@ -72,7 +78,7 @@ struct NeoHookeElasticity : Elasticity {
 
     // Finite-strain shell response. The thickness metric is solved so S33 = 0;
     // the condensed tangent is copied to the caller only when requested.
-    void evaluate(const ShellMaterialStrain&              strain,
+    void evaluate(const ShellMaterialStrainGreenLagrange& strain,
                   const Precision*                        old_state,
                   Precision*                              new_state,
                   ShellMaterialStressPK2&                 stress,
@@ -81,9 +87,9 @@ struct NeoHookeElasticity : Elasticity {
 private:
     // Evaluate full PK2 stress from a positive-definite right Cauchy-Green
     // tensor. The analytic dS/dE matrix is assembled only for a non-null tangent.
-    void evaluate_full(const Mat3& right_cauchy_green,
-                       Mat3&       stress,
-                       Mat6*       tangent = nullptr) const;
+    void evaluate_full(const RightCauchyGreen& right_cauchy_green,
+                       VolumeStressPK2&        stress,
+                       Mat6*                   tangent = nullptr) const;
 };
 
 } // namespace fem::material

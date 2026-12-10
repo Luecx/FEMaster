@@ -64,7 +64,7 @@ Mat3 SolidSection::section_orientation_basis(const Vec3& position_reference) con
  */
 void SolidSection::evaluate(const Vec3&                      position_reference,
                             const Mat3&                      additional_rotation,
-                            const VolumeStrain&              strain_global,
+                            const VolumeStrainGreenLagrange& strain_global,
                             const Precision*                 old_state,
                             Precision*                       new_state,
                             VolumeStressPK2&                 stress_global,
@@ -99,7 +99,7 @@ void SolidSection::evaluate(const Vec3&                      position_reference,
  */
 void SolidSection::evaluate(const Vec3&                      position_reference,
                             const Mat3&                      additional_rotation,
-                            const VolumeStrain&              strain_global,
+                            const VolumeStrainGreenLagrange& strain_global,
                             const Precision*                 old_state,
                             Precision*                       new_state,
                             VolumeStressPK2&                 stress_global,
@@ -113,14 +113,14 @@ void SolidSection::evaluate(const Vec3&                      position_reference,
     const Mat3 material_basis =
         section_orientation_basis(position_reference) * additional_rotation;
     const Mat6 strain_transform =
-        VolumeStrain::get_transformation_matrix(Mat3::Identity(), material_basis);
+        VolumeStrainGreenLagrange::get_transformation_matrix(Mat3::Identity(), material_basis);
     const Mat6 stress_transform =
         VolumeStress::get_transformation_matrix(material_basis, Mat3::Identity());
 
     // Materialize the transformed strain vector before constructing the typed
     // Green-Lagrange strain. This selects the Vec6 constructor unambiguously.
     const Vec6 strain_material_values = strain_transform * strain_global.voigt();
-    const VolumeStrain strain_material(strain_material_values);
+    const VolumeStrainGreenLagrange strain_material(strain_material_values);
 
     // Forward tangent optionality into the material evaluation. The local tangent
     // object is touched only when global tangent output is requested.
@@ -187,7 +187,7 @@ std::array<Mat6, 3> SolidSection::tangent_rotation_derivatives(
     // Evaluate the local material tangent at zero strain. This sensitivity cannot
     // use a stress-only constitutive query because C_material is the differentiated
     // operator's central factor.
-    VolumeStrain zero_strain;
+    VolumeStrainGreenLagrange zero_strain;
     VolumeStressPK2            zero_stress;
     Mat6                       tangent_material;
 
@@ -209,7 +209,7 @@ std::array<Mat6, 3> SolidSection::tangent_rotation_derivatives(
 
     // Build the current strain and stress transformation operators.
     const Mat6 strain_transform =
-        VolumeStrain::get_transformation_matrix(Mat3::Identity(), material_basis);
+        VolumeStrainGreenLagrange::get_transformation_matrix(Mat3::Identity(), material_basis);
     const Mat6 stress_transform =
         VolumeStress::get_transformation_matrix(material_basis, Mat3::Identity());
 
@@ -222,12 +222,12 @@ std::array<Mat6, 3> SolidSection::tangent_rotation_derivatives(
             Vec6 unit = Vec6::Zero();
             unit(component) = Precision(1);
 
-            const Mat3 global_tensor = VolumeStrain(unit).tensor();
+            const Mat3 global_tensor = VolumeStrainGreenLagrange(unit).tensor();
             const Mat3 local_derivative =
                 material_basis_derivative.transpose() * global_tensor * material_basis
                 + material_basis.transpose() * global_tensor * material_basis_derivative;
 
-            derivative.col(component) = VolumeStrain(local_derivative).voigt();
+            derivative.col(component) = VolumeStrainGreenLagrange(local_derivative).voigt();
         }
 
         return derivative;

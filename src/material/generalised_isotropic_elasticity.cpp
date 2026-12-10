@@ -15,16 +15,16 @@
 
 #include "generalised_isotropic_elasticity.h"
 
+#include "../continuum/strain/axial_strain_green_lagrange.h"
+#include "../continuum/strain/shell_material_strain_green_lagrange.h"
+#include "../continuum/strain/volume_strain_green_lagrange.h"
+#include "../continuum/stress/axial_stress_cauchy.h"
+#include "../continuum/stress/axial_stress_pk2.h"
+#include "../continuum/stress/shell_material_stress_cauchy.h"
+#include "../continuum/stress/shell_material_stress_pk2.h"
+#include "../continuum/stress/volume_stress_cauchy.h"
+#include "../continuum/stress/volume_stress_pk2.h"
 #include "../core/logging.h"
-#include "strain/axial_strain.h"
-#include "strain/shell_material_strain.h"
-#include "strain/volume_strain.h"
-#include "stress/axial_stress_cauchy.h"
-#include "stress/axial_stress_pk2.h"
-#include "stress/shell_material_stress_cauchy.h"
-#include "stress/shell_material_stress_pk2.h"
-#include "stress/volume_stress_cauchy.h"
-#include "stress/volume_stress_pk2.h"
 
 namespace fem::material {
 
@@ -117,7 +117,7 @@ Mat6 GeneralisedIsotropicElasticity::volume_tangent() const {
  * @param stress Axial second Piola-Kirchhoff stress.
  * @param tangent Optional constant material derivative equal to Young's modulus.
  */
-void GeneralisedIsotropicElasticity::evaluate(const AxialStrain&              strain,
+void GeneralisedIsotropicElasticity::evaluate(const AxialStrainGreenLagrange& strain,
                                               const Precision*                old_state,
                                               Precision*                      new_state,
                                               AxialStressPK2&                 stress,
@@ -141,7 +141,7 @@ void GeneralisedIsotropicElasticity::evaluate(const AxialStrain&              st
  * @param stress Second Piola-Kirchhoff stress in material coordinates.
  * @param tangent Optional material derivative `dS/dE`.
  */
-void GeneralisedIsotropicElasticity::evaluate(const VolumeStrain&              strain,
+void GeneralisedIsotropicElasticity::evaluate(const VolumeStrainGreenLagrange& strain,
                                               const Precision*                 old_state,
                                               Precision*                       new_state,
                                               VolumeStressPK2&                 stress,
@@ -166,7 +166,7 @@ void GeneralisedIsotropicElasticity::evaluate(const VolumeStrain&              s
  * @param stress Shell second Piola-Kirchhoff stress.
  * @param tangent Optional reduced material derivative.
  */
-void GeneralisedIsotropicElasticity::evaluate(const ShellMaterialStrain&              strain,
+void GeneralisedIsotropicElasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
                                               const Precision*                        old_state,
                                               Precision*                              new_state,
                                               ShellMaterialStressPK2&                 stress,

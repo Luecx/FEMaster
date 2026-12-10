@@ -97,19 +97,19 @@ struct IsotropicJ2Elasticity : Elasticity {
     void  initialize_state(Precision* state) const override;
     Precision equivalent_plastic_strain(const Precision* state) const;
 
-    void evaluate(const AxialStrain&              strain,
+    void evaluate(const AxialStrainGreenLagrange& strain,
                   const Precision*                old_state,
                   Precision*                      new_state,
                   AxialStressPK2&                 stress,
                   Precision*                      tangent = nullptr) const override;
 
-    void evaluate(const VolumeStrain&              strain,
+    void evaluate(const VolumeStrainGreenLagrange& strain,
                   const Precision*                 old_state,
                   Precision*                       new_state,
                   VolumeStressPK2&                 stress,
                   Mat6*                            tangent = nullptr) const override;
 
-    void evaluate(const ShellMaterialStrain&              strain,
+    void evaluate(const ShellMaterialStrainGreenLagrange& strain,
                   const Precision*                        old_state,
                   Precision*                              new_state,
                   ShellMaterialStressPK2&                 stress,

@@ -18,10 +18,10 @@
 
 #include "frt_shell.h"
 
+#include "../../continuum/strain/volume_strain_green_lagrange.h"
+#include "../../continuum/stress/volume_stress_cauchy.h"
 #include "../../core/logging.h"
 #include "../../material/isotropic_j2_elasticity.h"
-#include "../../material/strain/volume_strain.h"
-#include "../../material/stress/volume_stress_cauchy.h"
 #include "../../math/extrapolate.h"
 #include "../../math/vec_util.h"
 
@@ -259,16 +259,16 @@ void FRTShell<N>::physical_stress_strain_at(
                             + z * generalized_strain.template segment<3>(curvature_start);
     const Vec2 shear_strain = generalized_strain.template segment<2>(shear_strain_start);
 
-    VolumeStrain strain_local;
-    strain_local[VolumeStrain::Component::XX]      = plane_strain(0);
-    strain_local[VolumeStrain::Component::YY]      = plane_strain(1);
-    strain_local[VolumeStrain::Component::GammaYZ] = shear_strain(1);
-    strain_local[VolumeStrain::Component::GammaXZ] = shear_strain(0);
-    strain_local[VolumeStrain::Component::GammaXY] = plane_strain(2);
+    VolumeStrainGreenLagrange strain_local;
+    strain_local[VolumeStrainGreenLagrange::Component::XX]      = plane_strain(0);
+    strain_local[VolumeStrainGreenLagrange::Component::YY]      = plane_strain(1);
+    strain_local[VolumeStrainGreenLagrange::Component::GammaYZ] = shear_strain(1);
+    strain_local[VolumeStrainGreenLagrange::Component::GammaXZ] = shear_strain(0);
+    strain_local[VolumeStrainGreenLagrange::Component::GammaXY] = plane_strain(2);
 
     const Mat3 reference_basis       = reference_basis_global(r, s);
     const Mat3 green_lagrange_global = reference_basis * strain_local.tensor() * reference_basis.transpose();
-    strain_out = VolumeStrain(green_lagrange_global).voigt();
+    strain_out = VolumeStrainGreenLagrange(green_lagrange_global).voigt();
 
     const Mat3 deformation_gradient_base = deformation_gradient_at(data.state, r, s, z);
     const Mat3 deformation_gradient_increment =

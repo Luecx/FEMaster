@@ -25,16 +25,17 @@
 
 #include "neo_hooke_elasticity.h"
 
+#include "../continuum/kinematics/right_cauchy_green.h"
+#include "../continuum/strain/axial_strain_green_lagrange.h"
+#include "../continuum/strain/shell_material_strain_green_lagrange.h"
+#include "../continuum/strain/volume_strain_green_lagrange.h"
+#include "../continuum/stress/axial_stress_cauchy.h"
+#include "../continuum/stress/axial_stress_pk2.h"
+#include "../continuum/stress/shell_material_stress_cauchy.h"
+#include "../continuum/stress/shell_material_stress_pk2.h"
+#include "../continuum/stress/volume_stress_cauchy.h"
+#include "../continuum/stress/volume_stress_pk2.h"
 #include "../core/logging.h"
-#include "strain/axial_strain.h"
-#include "strain/shell_material_strain.h"
-#include "strain/volume_strain.h"
-#include "stress/axial_stress_cauchy.h"
-#include "stress/axial_stress_pk2.h"
-#include "stress/shell_material_stress_cauchy.h"
-#include "stress/shell_material_stress_pk2.h"
-#include "stress/volume_stress_cauchy.h"
-#include "stress/volume_stress_pk2.h"
 
 #include <Eigen/LU>
 
@@ -98,7 +99,7 @@ NeoHookeElasticity::NeoHookeElasticity(Precision c10_in, Precision d1_in)
  * @param stress Axial second Piola-Kirchhoff stress.
  * @param tangent Optional consistent derivative `dS11/dE11`.
  */
-void NeoHookeElasticity::evaluate(const AxialStrain&              strain,
+void NeoHookeElasticity::evaluate(const AxialStrainGreenLagrange& strain,
                                   const Precision*                old_state,
                                   Precision*                      new_state,
                                   AxialStressPK2&                 stress,
@@ -118,8 +119,8 @@ void NeoHookeElasticity::evaluate(const AxialStrain&              strain,
     Precision log_x                  = -poisson * std::log(c);
     bool      plane_stress_converged = false;
 
-    Mat3 full_stress;
-    Mat6 full_tangent;
+    VolumeStressPK2 full_stress;
+    Mat6            full_tangent;
 
     // Solve S22 = S33 = 0. Isotropy makes both equations identical, so one local
     // scalar unknown is sufficient. The derivative with respect to log(x) is
@@ -130,14 +131,12 @@ void NeoHookeElasticity::evaluate(const AxialStrain&              strain,
     for (Index iteration = 0; iteration < 30; ++iteration) {
         const Precision x = std::exp(log_x);
 
-        Mat3 C  = Mat3::Zero();
-        C(0, 0) = c;
-        C(1, 1) = x;
-        C(2, 2) = x;
+        // Uniaxial metric with equal lateral contraction, C = diag(c, x, x)
+        const RightCauchyGreen C(Mat3(Vec3(c, x, x).asDiagonal()));
 
         evaluate_full(C, full_stress, &full_tangent);
 
-        const Precision residual = full_stress(1, 1);
+        const Precision residual = full_stress[VolumeStress::Component::YY];
         const Precision slope    = Precision(0.5) * x
                                  * (full_tangent(1, 1) + full_tangent(1, 2));
         const Precision delta    = -residual / slope;
@@ -154,19 +153,16 @@ void NeoHookeElasticity::evaluate(const AxialStrain&              strain,
     // still needed for the convergence check and for optional condensation.
     const Precision x = std::exp(log_x);
 
-    Mat3 C  = Mat3::Zero();
-    C(0, 0) = c;
-    C(1, 1) = x;
-    C(2, 2) = x;
+    const RightCauchyGreen C(Mat3(Vec3(c, x, x).asDiagonal()));
 
     evaluate_full(C, full_stress, &full_tangent);
 
     logging::error(plane_stress_converged
-                   && std::abs(full_stress(1, 1)) <= Precision(1e-10) * (mu + bulk),
+                   && std::abs(full_stress[VolumeStress::Component::YY]) <= Precision(1e-10) * (mu + bulk),
         "NEO_HOOKE: axial plane-stress iteration did not converge");
 
     // Return the converged axial PK2 stress in the reference material direction.
-    stress.value() = full_stress(0, 0);
+    stress.value() = full_stress[VolumeStress::Component::XX];
 
     if (tangent != nullptr) {
         // Condense the two traction-free lateral components:
@@ -200,7 +196,7 @@ void NeoHookeElasticity::evaluate(const AxialStrain&              strain,
  * @param stress Second Piola-Kirchhoff stress in the material basis.
  * @param tangent Optional consistent derivative `dS/dE`.
  */
-void NeoHookeElasticity::evaluate(const VolumeStrain&              strain,
+void NeoHookeElasticity::evaluate(const VolumeStrainGreenLagrange& strain,
                                   const Precision*                 old_state,
                                   Precision*                       new_state,
                                   VolumeStressPK2&                 stress,
@@ -209,12 +205,9 @@ void NeoHookeElasticity::evaluate(const VolumeStrain&              strain,
     (void) new_state;
 
     // Convert the work-conjugate Green-Lagrange strain to its metric tensor.
-    const Mat3 C = Mat3::Identity() + Precision(2) * strain.tensor();
+    const RightCauchyGreen C = strain.right_cauchy_green();
 
-    Mat3 full_stress;
-    evaluate_full(C, full_stress, tangent);
-
-    stress = VolumeStressPK2(full_stress);
+    evaluate_full(C, stress, tangent);
 }
 
 /**
@@ -240,7 +233,7 @@ void NeoHookeElasticity::evaluate(const VolumeStrain&              strain,
  * @param stress Plane-stress shell PK2 components.
  * @param tangent Optional condensed consistent shell tangent.
  */
-void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain,
+void NeoHookeElasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
                                   const Precision*                        old_state,
                                   Precision*                              new_state,
                                   ShellMaterialStressPK2&                 stress,
@@ -284,8 +277,8 @@ void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain
                                      * std::log(det_in_plane);
     bool      plane_stress_converged = false;
 
-    Mat3 full_stress;
-    Mat6 full_tangent;
+    VolumeStressPK2 full_stress;
+    Mat6            full_tangent;
 
     // Solve the traction-free thickness condition in a positive logarithmic
     // distance from the admissibility boundary. Since
@@ -298,9 +291,9 @@ void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain
         const Precision d = std::exp(log_d);
         C(2, 2)           = min_c33 + d;
 
-        evaluate_full(C, full_stress, &full_tangent);
+        evaluate_full(RightCauchyGreen(C), full_stress, &full_tangent);
 
-        const Precision residual = full_stress(2, 2);
+        const Precision residual = full_stress[VolumeStress::Component::ZZ];
         const Precision slope    = Precision(0.5) * d * full_tangent(2, 2);
         const Precision delta    = -residual / slope;
 
@@ -318,19 +311,19 @@ void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain
     const Precision c33 = min_c33 + d;
 
     C(2, 2) = c33;
-    evaluate_full(C, full_stress, &full_tangent);
+    evaluate_full(RightCauchyGreen(C), full_stress, &full_tangent);
 
     logging::error(plane_stress_converged
-                   && std::abs(full_stress(2, 2)) <= Precision(1e-10) * (mu + bulk),
+                   && std::abs(full_stress[VolumeStress::Component::ZZ]) <= Precision(1e-10) * (mu + bulk),
         "NEO_HOOKE: shell plane-stress thickness iteration did not converge");
 
     // Extract the retained shell stress components from volume ordering
     // [11,22,33,23,13,12] into [11,22,12,13,23].
-    stress.values() << full_stress(0, 0),
-                       full_stress(1, 1),
-                       full_stress(0, 1),
-                       full_stress(0, 2),
-                       full_stress(1, 2);
+    stress.values() << full_stress[VolumeStress::Component::XX],
+                       full_stress[VolumeStress::Component::YY],
+                       full_stress[VolumeStress::Component::XY],
+                       full_stress[VolumeStress::Component::XZ],
+                       full_stress[VolumeStress::Component::YZ];
 
     if (tangent != nullptr) {
         // Eliminate the thickness-normal strain by the Schur complement
@@ -369,28 +362,30 @@ void NeoHookeElasticity::evaluate(const ShellMaterialStrain&              strain
  * Shear basis variations contain one half in each symmetric tensor position.
  *
  * @param C Right Cauchy-Green tensor in the material basis.
- * @param stress Second Piola-Kirchhoff stress tensor.
+ * @param stress Second Piola-Kirchhoff stress in the material basis.
  * @param tangent Optional consistent material tangent `dS/dE`.
  */
-void NeoHookeElasticity::evaluate_full(const Mat3& C, Mat3& stress, Mat6* tangent) const {
+void NeoHookeElasticity::evaluate_full(const RightCauchyGreen& C,
+                                       VolumeStressPK2&        stress,
+                                       Mat6*                   tangent) const {
     // Validate the metric before inversion and square-root evaluation.
-    const Precision det_c = C.determinant();
+    const Precision det_c = C.tensor().determinant();
 
     logging::error(det_c > Precision(0),
         "NEO_HOOKE: non-positive right Cauchy-Green determinant");
 
     // Build the scalar invariants and reusable factors of the constitutive law.
-    const Precision J                = std::sqrt(det_c);
-    const Precision first_invariant  = C.trace();
+    const Precision J                = C.jacobian();
+    const Precision first_invariant  = C.tensor().trace();
     const Precision mean_invariant   = first_invariant / Precision(3);
     const Precision deviatoric_scale = Precision(2) * c10
                                      * std::pow(J, Precision(-2) / Precision(3));
     const Precision volumetric_scale = Precision(2) * J * (J - Precision(1)) / d1;
-    const Mat3      C_inv             = C.inverse();
+    const Mat3      C_inv            = C.inverse();
 
     // Evaluate the isochoric and volumetric PK2 stress contributions.
-    stress = deviatoric_scale * (Mat3::Identity() - mean_invariant * C_inv)
-           + volumetric_scale * C_inv;
+    stress = VolumeStressPK2(Mat3(deviatoric_scale * (Mat3::Identity() - mean_invariant * C_inv)
+                                + volumetric_scale * C_inv));
 
     // A stress-only constitutive query stops here. This is the relevant fast path
     // for residual-only global nonlinear assembly.
@@ -402,7 +397,7 @@ void NeoHookeElasticity::evaluate_full(const Mat3& C, Mat3& stress, Mat6* tangen
     // Green-Lagrange strain component.
     tangent->setZero();
     for (Index column = 0; column < 6; ++column) {
-        // Construct one unit Green-Lagrange strain variation. VolumeStrain uses
+        // Construct one unit Green-Lagrange strain variation. The Voigt vector uses
         // engineering shear components, so tensor shear entries are one half.
         Mat3 dE = Mat3::Zero();
 

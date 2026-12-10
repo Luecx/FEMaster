@@ -13,15 +13,15 @@
 
 #include "elasticity.h"
 
-#include "strain/axial_strain.h"
-#include "strain/shell_material_strain.h"
-#include "strain/volume_strain.h"
-#include "stress/axial_stress_cauchy.h"
-#include "stress/axial_stress_pk2.h"
-#include "stress/shell_material_stress_cauchy.h"
-#include "stress/shell_material_stress_pk2.h"
-#include "stress/volume_stress_cauchy.h"
-#include "stress/volume_stress_pk2.h"
+#include "../continuum/strain/axial_strain_green_lagrange.h"
+#include "../continuum/strain/shell_material_strain_green_lagrange.h"
+#include "../continuum/strain/volume_strain_green_lagrange.h"
+#include "../continuum/stress/axial_stress_cauchy.h"
+#include "../continuum/stress/axial_stress_pk2.h"
+#include "../continuum/stress/shell_material_stress_cauchy.h"
+#include "../continuum/stress/shell_material_stress_pk2.h"
+#include "../continuum/stress/volume_stress_cauchy.h"
+#include "../continuum/stress/volume_stress_pk2.h"
 
 namespace fem::material {
 
@@ -33,7 +33,7 @@ void Elasticity::initialize_state(Precision* state) const {
     (void) state;
 }
 
-void Elasticity::evaluate(const AxialStrain&              strain,
+void Elasticity::evaluate(const AxialStrainGreenLagrange& strain,
                           const Precision*                old_state,
                           Precision*                      new_state,
                           AxialStressPK2&                 stress,
@@ -48,7 +48,7 @@ void Elasticity::evaluate(const AxialStrain&              strain,
         "Elasticity model does not support Green-Lagrange axial evaluation");
 }
 
-void Elasticity::evaluate(const VolumeStrain&              strain,
+void Elasticity::evaluate(const VolumeStrainGreenLagrange& strain,
                           const Precision*                 old_state,
                           Precision*                       new_state,
                           VolumeStressPK2&                 stress,
@@ -63,7 +63,7 @@ void Elasticity::evaluate(const VolumeStrain&              strain,
         "Elasticity model does not support Green-Lagrange volume evaluation");
 }
 
-void Elasticity::evaluate(const ShellMaterialStrain&              strain,
+void Elasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
                           const Precision*                        old_state,
                           Precision*                              new_state,
                           ShellMaterialStressPK2&                 stress,

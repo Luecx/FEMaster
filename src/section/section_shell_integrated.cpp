@@ -22,10 +22,10 @@
 
 #include "section_shell_integrated.h"
 
+#include "../continuum/strain/shell_material_strain_green_lagrange.h"
+#include "../continuum/stress/shell_material_stress_cauchy.h"
+#include "../continuum/stress/shell_material_stress_pk2.h"
 #include "../core/logging.h"
-#include "../material/strain/shell_material_strain.h"
-#include "../material/stress/shell_material_stress_cauchy.h"
-#include "../material/stress/shell_material_stress_pk2.h"
 
 #include <Eigen/LU>
 
@@ -127,7 +127,7 @@ void IntegratedShellSection::evaluate(
     Mat8&                         tangent_shell
 ) const {
     using GeneralizedStrainComponent = ShellGeneralizedStrain::Component;
-    using MaterialStrainComponent    = ShellMaterialStrain::Component;
+    using MaterialStrainComponent    = ShellMaterialStrainGreenLagrange::Component;
     using MaterialStressComponent    = ShellMaterialStress::Component;
     using ResultantComponent         = ShellStressResultants::Component;
 
@@ -198,7 +198,7 @@ void IntegratedShellSection::evaluate(
 
         // Reconstruct the five local material strain components at the current
         // thickness coordinate.
-        ShellMaterialStrain material_strain;
+        ShellMaterialStrainGreenLagrange material_strain;
         material_strain[MXX] = strain_section[EXX] + z * strain_section[KXX];
         material_strain[MYY] = strain_section[EYY] + z * strain_section[KYY];
         material_strain[MXY] = strain_section[GXY] + z * strain_section[KXY];
@@ -315,7 +315,7 @@ VolumeStressCauchy IntegratedShellSection::recover_stress(
     const Mat3&                   deformation_gradient_increment
 ) const {
     using GeneralizedStrainComponent = ShellGeneralizedStrain::Component;
-    using MaterialStrainComponent    = ShellMaterialStrain::Component;
+    using MaterialStrainComponent    = ShellMaterialStrainGreenLagrange::Component;
     using MaterialStressComponent    = ShellMaterialStress::Component;
 
     constexpr GeneralizedStrainComponent EXX = GeneralizedStrainComponent::EpsilonXX;
@@ -353,14 +353,14 @@ VolumeStressCauchy IntegratedShellSection::recover_stress(
     const ShellGeneralizedStrain base_material      = strain_base.transformed(recovery_axes_in_shell);
     const ShellGeneralizedStrain increment_material = strain_increment.transformed(recovery_axes_in_shell);
 
-    ShellMaterialStrain material_strain_base;
+    ShellMaterialStrainGreenLagrange material_strain_base;
     material_strain_base[MXX] = base_material[EXX] + z * base_material[KXX];
     material_strain_base[MYY] = base_material[EYY] + z * base_material[KYY];
     material_strain_base[MXY] = base_material[GXY] + z * base_material[KXY];
     material_strain_base[MXZ] = base_material[GXZ];
     material_strain_base[MYZ] = base_material[GYZ];
 
-    ShellMaterialStrain material_strain_increment;
+    ShellMaterialStrainGreenLagrange material_strain_increment;
     material_strain_increment[MXX] = increment_material[EXX] + z * increment_material[KXX];
     material_strain_increment[MYY] = increment_material[EYY] + z * increment_material[KYY];
     material_strain_increment[MXY] = increment_material[GXY] + z * increment_material[KXY];

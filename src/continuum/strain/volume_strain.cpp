@@ -1,12 +1,11 @@
 /**
  * @file volume_strain.cpp
- * @brief Implements volume Green-Lagrange strain storage and transformations.
+ * @brief Implements the common storage of three-dimensional strain measures.
  *
- * This material kinematics implementation defines engineering-shear Voigt/tensor
- * conversion, reference-basis transformations and E = 0.5 * (F^T F - I).
- * The same linear conversions apply to strain increments and variations.
- * Elements and sections supply deformation gradients and bases; constitutive
- * evaluation and material history are outside this type's responsibility.
+ * This file defines the engineering-shear Voigt/tensor conversion and the
+ * orthonormal basis transformation shared by every volume strain measure. The
+ * same linear conversions apply to total strains, increments and variations.
+ * Measure-specific construction lives in the derived types.
  *
  * @see volume_strain.h
  *
@@ -23,16 +22,16 @@ VolumeStrain::VolumeStrain(const Vec6& voigt)
     : voigt_(voigt) {}
 
 /**
- * @brief Converts a symmetric Green-Lagrange tensor to engineering Voigt form.
+ * @brief Converts a symmetric strain tensor to engineering Voigt form.
  *
  * Stores the three normal entries and twice the yz, xz and xy tensor entries.
  * The supplied tensor represents a total strain or an increment/variation in
  * the caller's reference basis; symmetry is a caller precondition.
  *
- * @param tensor Symmetric Green-Lagrange tensor or its increment/variation.
+ * @param tensor Symmetric strain tensor or its increment/variation.
  */
 VolumeStrain::VolumeStrain(const Mat3& tensor) {
-    // Double shear entries so the strain vector pairs with physical PK2 shear stress.
+    // Double shear entries so the strain vector pairs with physical shear stress.
     voigt_ << tensor(0, 0),
               tensor(1, 1),
               tensor(2, 2),
@@ -63,7 +62,7 @@ Vec6& VolumeStrain::voigt() {
  * @brief Recovers the symmetric strain tensor in the stored reference basis.
  *
  * Normal components are unchanged; engineering shear components are halved.
- * Applies to total Green-Lagrange strains and their increments or variations.
+ * Applies to total strains and their increments or variations.
  *
  * @return Symmetric tensor without modifying the stored components.
  */
@@ -77,7 +76,7 @@ Mat3 VolumeStrain::tensor() const {
 }
 
 /**
- * @brief Expresses Green-Lagrange components in another reference basis.
+ * @brief Expresses the strain components in another reference basis.
  *
  * For R = Q_to^T Q_from, the tensor transforms as E_to = R E_from R^T.
  * The Voigt operator preserves engineering shear and also transforms increments.
@@ -129,24 +128,6 @@ Mat6 VolumeStrain::get_transformation_matrix(const cos::Basis& from_basis,
         Precision(2) * R11 * R31, Precision(2) * R12 * R32, Precision(2) * R13 * R33, R12 * R33 + R13 * R32, R11 * R33 + R13 * R31, R11 * R32 + R12 * R31,
         Precision(2) * R11 * R21, Precision(2) * R12 * R22, Precision(2) * R13 * R23, R12 * R23 + R13 * R22, R11 * R23 + R13 * R21, R11 * R22 + R12 * R21;
     return transformation;
-}
-
-/**
- * @brief Constructs Green-Lagrange strain from a deformation gradient.
- *
- * F maps reference line elements to the current configuration. The right
- * Cauchy-Green tensor C = F^T F therefore gives E = 0.5 * (C - I) in the
- * reference basis. The constructor converts its shear entries to engineering
- * components. Element kinematics remain responsible for validating F.
- *
- * @param deformation_gradient Deformation gradient in the supplied bases.
- * @return Total Green-Lagrange strain expressed in the reference basis.
- */
-VolumeStrain VolumeStrain::from_deformation_gradient(const Mat3& deformation_gradient) {
-    // Form the reference metric and subtract the undeformed metric.
-    const Mat3 strain_tensor = Precision(0.5)
-        * (deformation_gradient.transpose() * deformation_gradient - Mat3::Identity());
-    return VolumeStrain(strain_tensor);
 }
 
 } // namespace fem

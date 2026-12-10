@@ -27,11 +27,11 @@
 
 #include "section.h"
 
+#include "../continuum/strain/shell_generalized_strain.h"
+#include "../continuum/stress/shell_stress_resultants.h"
+#include "../continuum/stress/volume_stress_cauchy.h"
 #include "../core/types_eig.h"
 #include "../cos/coordinate_system.h"
-#include "../material/strain/shell_generalized_strain.h"
-#include "../material/stress/shell_stress_resultants.h"
-#include "../material/stress/volume_stress_cauchy.h"
 
 #include <memory>
 #include <string>

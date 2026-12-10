@@ -37,14 +37,16 @@
 
 #include "isotropic_j2_elasticity.h"
 
+#include "../continuum/kinematics/deformation_gradient.h"
+#include "../continuum/kinematics/right_cauchy_green.h"
+#include "../continuum/strain/axial_strain_green_lagrange.h"
+#include "../continuum/strain/shell_material_strain_green_lagrange.h"
+#include "../continuum/strain/volume_strain_green_lagrange.h"
+#include "../continuum/stress/axial_stress_pk2.h"
+#include "../continuum/stress/shell_material_stress_pk2.h"
+#include "../continuum/stress/volume_stress_mandel.h"
+#include "../continuum/stress/volume_stress_pk2.h"
 #include "../core/logging.h"
-#include "strain/axial_strain.h"
-#include "strain/shell_material_strain.h"
-#include "strain/volume_strain.h"
-#include "stress/axial_stress_pk2.h"
-#include "stress/shell_material_stress_pk2.h"
-#include "stress/volume_stress.h"
-#include "stress/volume_stress_pk2.h"
 
 #include <Eigen/Eigenvalues>
 #include <Eigen/LU>
@@ -237,7 +239,7 @@ void IsotropicJ2Elasticity::initialize_state(Precision* state) const {
  * @param stress Second Piola-Kirchhoff stress.
  * @param tangent Optional symmetric algorithmic approximation of `dS/dE`.
  */
-void IsotropicJ2Elasticity::evaluate(const VolumeStrain&              strain,
+void IsotropicJ2Elasticity::evaluate(const VolumeStrainGreenLagrange& strain,
                                      const Precision*                 old_state,
                                      Precision*                       new_state,
                                      VolumeStressPK2&                 stress,
@@ -267,7 +269,7 @@ void IsotropicJ2Elasticity::evaluate(const VolumeStrain&              strain,
         yield_points_
     );
 
-    stress = VolumeStressPK2(response.stress.voigt());
+    stress = response.stress;
 
     // The finite-strain algorithmic tangent is the expensive part of the response,
     // so construct it only when global assembly actually needs it.
@@ -304,7 +306,7 @@ void IsotropicJ2Elasticity::evaluate(const VolumeStrain&              strain,
  * @param stress Plane-stress shell PK2 stress.
  * @param tangent Optional condensed symmetric algorithmic shell tangent.
  */
-void IsotropicJ2Elasticity::evaluate(const ShellMaterialStrain&              strain,
+void IsotropicJ2Elasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
                                      const Precision*                        old_state,
                                      Precision*                              new_state,
                                      ShellMaterialStressPK2&                 stress,
@@ -324,7 +326,7 @@ void IsotropicJ2Elasticity::evaluate(const ShellMaterialStrain&              str
     State state{};
     Mat6  tangent_3d;
 
-    const VolumeStress stress_3d = solve_shell_plane_stress(
+    const VolumeStressPK2 stress_3d = solve_shell_plane_stress(
         strain.values(),
         committed,
         state,
@@ -401,7 +403,7 @@ void IsotropicJ2Elasticity::evaluate(const ShellMaterialStrain&              str
  * @param stress Axial second Piola-Kirchhoff stress.
  * @param tangent Optional algorithmic scalar derivative `dS11/dE11`.
  */
-void IsotropicJ2Elasticity::evaluate(const AxialStrain&              strain,
+void IsotropicJ2Elasticity::evaluate(const AxialStrainGreenLagrange& strain,
                                      const Precision*                old_state,
                                      Precision*                      new_state,
                                      AxialStressPK2&                 stress,
@@ -420,7 +422,7 @@ void IsotropicJ2Elasticity::evaluate(const AxialStrain&              strain,
     State state{};
     Mat6  tangent_3d;
 
-    const VolumeStress stress_3d = solve_axial_stress(
+    const VolumeStressPK2 stress_3d = solve_axial_stress(
         strain.value(),
         committed,
         state,

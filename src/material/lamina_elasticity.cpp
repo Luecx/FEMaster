@@ -14,10 +14,10 @@
 
 #include "lamina_elasticity.h"
 
+#include "../continuum/strain/shell_material_strain_green_lagrange.h"
+#include "../continuum/stress/shell_material_stress_cauchy.h"
+#include "../continuum/stress/shell_material_stress_pk2.h"
 #include "../core/logging.h"
-#include "strain/shell_material_strain.h"
-#include "stress/shell_material_stress_cauchy.h"
-#include "stress/shell_material_stress_pk2.h"
 
 namespace fem::material {
 
@@ -63,7 +63,7 @@ LaminaElasticity::LaminaElasticity(Precision E1,
  * @param stress Shell second Piola-Kirchhoff stress.
  * @param tangent Optional reduced material derivative.
  */
-void LaminaElasticity::evaluate(const ShellMaterialStrain&              strain,
+void LaminaElasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
                                 const Precision*                        old_state,
                                 Precision*                              new_state,
                                 ShellMaterialStressPK2&                 stress,
