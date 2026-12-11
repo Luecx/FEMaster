@@ -2,10 +2,9 @@
  * @file elasticity.cpp
  * @brief Implements default behavior of the elastic constitutive interface.
  *
- * The base implementation defines a stateless material-point layout, rejects
- * three-dimensional evaluation that a concrete model has not implemented, and
- * derives the plane-stress and uniaxial-stress responses of every model from
- * its three-dimensional response by static condensation.
+ * The base implementation defines a stateless material-point layout and
+ * derives plane-stress and uniaxial-stress responses from the model's
+ * three-dimensional response by static condensation.
  *
  * @see Elasticity
  *
@@ -35,31 +34,16 @@ void Elasticity::initialize_state(Precision* state) const {
 /**
  * @brief Evaluates the three-dimensional response with a symmetric tangent.
  */
-void Elasticity::evaluate(const GreenLagrangeStrain& strain,
+void Elasticity::evaluate_volume(const GreenLagrangeStrain& strain,
                           const Precision*           old_state,
                           Precision*                 new_state,
                           PK2Stress&                 stress,
                           Mat6*                      tangent) const {
-    evaluate_exact(strain, old_state, new_state, stress, tangent);
+    evaluate_impl(strain, old_state, new_state, stress, tangent);
 
     if (tangent != nullptr) {
         *tangent = (Precision(0.5) * (*tangent + tangent->transpose())).eval();
     }
-}
-
-void Elasticity::evaluate_exact(const GreenLagrangeStrain& strain,
-                          const Precision*           old_state,
-                          Precision*                 new_state,
-                          PK2Stress&                 stress,
-                          Mat6*                      tangent) const {
-    (void) strain;
-    (void) old_state;
-    (void) new_state;
-    (void) stress;
-    (void) tangent;
-
-    logging::error(false,
-        "Elasticity model does not support three-dimensional evaluation");
 }
 
 /**
@@ -68,7 +52,7 @@ void Elasticity::evaluate_exact(const GreenLagrangeStrain& strain,
  *
  * The thickness-normal strain E_zz is the only free component. It is solved
  * from S33 = 0 on the three-dimensional response, so every model with a
- * three-dimensional `evaluate_exact()` supports shells without further code.
+ * three-dimensional `evaluate_impl()` supports shells without further code.
  *
  * @param strain Prescribed Green-Lagrange strain; E_zz is the start value of the reduction.
  * @param old_state Committed material-point history row.
@@ -86,7 +70,7 @@ void Elasticity::evaluate_plane_stress(const GreenLagrangeStrain& strain,
         static_cast<Index>(Stress::Component::ZZ)
     };
 
-    evaluate_condensed(strain, old_state, new_state, stress, tangent, free_components);
+    evaluate_reduced(strain, old_state, new_state, stress, tangent, free_components);
 }
 
 /**
@@ -116,7 +100,7 @@ void Elasticity::evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
         static_cast<Index>(Stress::Component::XY)
     };
 
-    evaluate_condensed(strain, old_state, new_state, stress, tangent, free_components);
+    evaluate_reduced(strain, old_state, new_state, stress, tangent, free_components);
 }
 
 /**
@@ -164,7 +148,7 @@ void Elasticity::evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
  * @param tangent Optional condensed tangent dS/dE with zero rows and columns at the free components.
  * @param free_components Voigt indices of the stress-free strain components.
  */
-void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
+void Elasticity::evaluate_reduced(const GreenLagrangeStrain& strain,
                                     const Precision*           old_state,
                                     Precision*                 new_state,
                                     PK2Stress&                 stress,
@@ -188,7 +172,7 @@ void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
     // Evaluates the full response at a trial strain and gathers the free
     // stresses and the free tangent block. Returns the free-stress norm.
     const auto evaluate_trial = [&](const Vec6& trial_voigt) {
-        evaluate_exact(GreenLagrangeStrain(trial_voigt), old_state, new_state, stress, &full_tangent);
+        evaluate_impl(GreenLagrangeStrain(trial_voigt), old_state, new_state, stress, &full_tangent);
 
         const Vec6 stress_voigt = stress.voigt();
 

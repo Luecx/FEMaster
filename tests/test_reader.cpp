@@ -28,6 +28,7 @@
 #include "../src/loadcase/linear_harmonic.h"
 #include "../src/loadcase/nonlinear_static.h"
 #include "../src/material/orthotropic_elasticity.h"
+#include "../src/material/lamina_elasticity.h"
 #include "../src/continuum/strain/strain_green_lagrange.h"
 #include "../src/continuum/stress/stress_pk2.h"
 #include "../src/model/model.h"
@@ -876,6 +877,32 @@ TEST(Materials_Orthotropic, TransverseShellShearUsesXzThenYz) {
     EXPECT_NEAR(tangent(YZ, YZ), 23.0, 1e-12);
     EXPECT_NEAR(tangent(XZ, YZ), 0.0, 1e-12);
     EXPECT_NEAR(tangent(YZ, XZ), 0.0, 1e-12);
+}
+
+
+TEST(Materials_Lamina, OrthotropicExtensionRecoversPlaneStress) {
+    material::LaminaElasticity lamina(100.0, 200.0, 0.12, 12.0, 13.0, 23.0);
+    Vec6 values;
+    values << 0.02, -0.01, 0.03, 0.04, -0.03, 0.01;
+    const GreenLagrangeStrain strain(values);
+    PK2Stress stress;
+    Mat6 tangent;
+    Precision old_state = 0;
+    Precision new_state = 0;
+
+    lamina.evaluate_plane_stress(strain, &old_state, &new_state, stress, &tangent);
+
+    const Precision denom = 1.0 - 0.12 * 0.12 * 200.0 / 100.0;
+    Mat6 expected = Mat6::Zero();
+    expected(0, 0) = 100.0 / denom;
+    expected(0, 1) = expected(1, 0) = 0.12 * 200.0 / denom;
+    expected(1, 1) = 200.0 / denom;
+    expected(3, 3) = 23.0;
+    expected(4, 4) = 13.0;
+    expected(5, 5) = 12.0;
+
+    EXPECT_TRUE(tangent.isApprox(expected, 1e-12));
+    EXPECT_TRUE(stress.voigt().isApprox(expected * values, 1e-12));
 }
 
 

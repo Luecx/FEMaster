@@ -95,12 +95,13 @@ struct IsotropicJ2Elasticity : Elasticity {
     void  initialize_state(Precision* state) const override;
     Precision equivalent_plastic_strain(const Precision* state) const;
 
-protected:
-    void evaluate_exact(const GreenLagrangeStrain& strain,
-                  const Precision*           old_state,
-                  Precision*                 new_state,
-                  PK2Stress&                 stress,
-                  Mat6*                      tangent) const override;
+    void evaluate_impl(
+        const GreenLagrangeStrain& strain,
+        const Precision* old_state,
+        Precision* new_state,
+        PK2Stress& stress,
+        Mat6* tangent
+    ) const override;
 
 private:
     // Persistent state layout size

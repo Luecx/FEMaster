@@ -127,7 +127,7 @@ void SolidSection::evaluate(const Vec3&                position_reference,
     PK2Stress stress_material;
     Mat6      tangent_material;
 
-    elasticity->evaluate(
+    elasticity->evaluate_volume(
         strain_material,
         old_state,
         new_state,
@@ -191,7 +191,7 @@ std::array<Mat6, 3> SolidSection::tangent_rotation_derivatives(
     PK2Stress           zero_stress;
     Mat6                tangent_material;
 
-    elasticity->evaluate(
+    elasticity->evaluate_volume(
         zero_strain,
         old_state,
         new_state,

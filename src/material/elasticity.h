@@ -3,8 +3,8 @@
  * @brief Declares the common interface for elastic constitutive models.
  *
  * `Elasticity` separates element and section kinematics from constitutive
- * evaluation. Callers select the overload matching their strain measure and
- * dimensional reduction; implementations return the work-conjugate stress and,
+ * evaluation. Callers select the evaluation matching their stress state;
+ * implementations return the work-conjugate stress and,
  * when requested, the symmetric material tangent in the same basis.
  *
  * Every evaluation receives separate input and output state rows for the current
@@ -44,14 +44,12 @@ namespace material {
  * @brief Polymorphic interface for solid, shell and truss elasticity.
  *
  * Every constitutive evaluation uses three-dimensional Green-Lagrange strain
- * with work-conjugate second Piola-Kirchhoff stress. Solids call `evaluate()`
+ * with work-conjugate second Piola-Kirchhoff stress. Solids call `evaluate_volume()`
  * directly. Shells and trusses call `evaluate_plane_stress()` and
  * `evaluate_uniaxial_stress()`, which reduce the same three-dimensional
  * response by static condensation of the unconstrained strain components before
  * symmetrization. A
- * model therefore only has to implement `evaluate_exact()` to support all element
- * families; models that are only defined in a reduced state, such as a lamina,
- * override the corresponding reduction instead.
+ * model only implements `evaluate_impl()` to support all element families.
  *
  * Strain arguments must be total constitutive states. Linearized callers
  * evaluate the base state and apply the returned dS/dE to increments.
@@ -91,48 +89,56 @@ struct Elasticity : public Castable {
     // basis. Green-Lagrange strain, PK2 stress and dS/dE remain work-conjugate;
     // the owning section handles transformations to and from global coordinates.
     // The returned tangent is the symmetric part of the exact derivative.
-    void evaluate(const GreenLagrangeStrain& strain,
-                          const Precision*           old_state,
-                          Precision*                 new_state,
-                          PK2Stress&                 stress,
-                          Mat6*                      tangent = nullptr) const;
+    void evaluate_volume(
+        const GreenLagrangeStrain& strain,
+        const Precision* old_state,
+        Precision* new_state,
+        PK2Stress& stress,
+        Mat6* tangent = nullptr
+    ) const;
 
     // Plane-stress response S33 = 0 at a shell material point. All components
     // except E_zz are prescribed; E_zz of the input is the start value of the
     // reduction. The tangent is condensed, with zz row and column zero.
-    virtual void evaluate_plane_stress(const GreenLagrangeStrain& strain,
-                                       const Precision*           old_state,
-                                       Precision*                 new_state,
-                                       PK2Stress&                 stress,
-                                       Mat6*                      tangent = nullptr) const;
+    void evaluate_plane_stress(
+        const GreenLagrangeStrain& strain,
+        const Precision* old_state,
+        Precision* new_state,
+        PK2Stress& stress,
+        Mat6* tangent = nullptr
+    ) const;
 
     // Uniaxial-stress response at a truss material point. Only E_xx is
     // prescribed; all other components of the input are start values and all
     // stresses except S_xx vanish. The tangent is condensed to its xx entry.
-    virtual void evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
-                                          const Precision*           old_state,
-                                          Precision*                 new_state,
-                                          PK2Stress&                 stress,
-                                          Mat6*                      tangent = nullptr) const;
+    void evaluate_uniaxial_stress(
+        const GreenLagrangeStrain& strain,
+        const Precision* old_state,
+        Precision* new_state,
+        PK2Stress& stress,
+        Mat6* tangent = nullptr
+    ) const;
 
-protected:
     // Exact constitutive response and derivative, before any symmetrization.
-    // Models defined only in reduced stress states may leave this unimplemented.
-    virtual void evaluate_exact(const GreenLagrangeStrain& strain,
-                                const Precision*           old_state,
-                                Precision*                 new_state,
-                                PK2Stress&                 stress,
-                                Mat6*                      tangent) const;
+    virtual void evaluate_impl(
+        const GreenLagrangeStrain& strain,
+        const Precision* old_state,
+        Precision* new_state,
+        PK2Stress& stress,
+        Mat6* tangent
+    ) const = 0;
 
     // Solves S_free = 0 for the listed free Voigt components by Newton iteration
     // on the three-dimensional response and returns the statically condensed
     // stress and tangent. Free rows and columns of the tangent are zero.
-    void evaluate_condensed(const GreenLagrangeStrain& strain,
-                            const Precision*           old_state,
-                            Precision*                 new_state,
-                            PK2Stress&                 stress,
-                            Mat6*                      tangent,
-                            const std::vector<Index>&  free_components) const;
+    void evaluate_reduced(
+        const GreenLagrangeStrain& strain,
+        const Precision* old_state,
+        Precision* new_state,
+        PK2Stress& stress,
+        Mat6* tangent,
+        const std::vector<Index>& free_components
+    ) const;
 };
 
 using ElasticityPtr = Elasticity::Ptr;

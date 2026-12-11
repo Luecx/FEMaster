@@ -62,9 +62,9 @@ TEST(Material_J2, EvaluationAlwaysStartsFromCommittedState) {
     Mat6 tangent_b;
     Mat6 tangent_readonly;
 
-    j2.evaluate(strain, committed.data(), trial_a.data(), stress_a, &tangent_a);
-    j2.evaluate(strain, committed.data(), trial_b.data(), stress_b, &tangent_b);
-    j2.evaluate(strain, committed.data(), nullptr, stress_readonly, &tangent_readonly);
+    j2.evaluate_volume(strain, committed.data(), trial_a.data(), stress_a, &tangent_a);
+    j2.evaluate_volume(strain, committed.data(), trial_b.data(), stress_b, &tangent_b);
+    j2.evaluate_volume(strain, committed.data(), nullptr, stress_readonly, &tangent_readonly);
 
     // Constitutive calls must never modify committed history and repeated trial
     // evaluations from the same committed state must be deterministic.
@@ -104,7 +104,7 @@ TEST(Material_J2, NearIncompressibleYieldCheckUsesDeviatoricScale) {
     j2.initialize_state(committed.data());
 
     PK2Stress stress;
-    j2.evaluate(
+    j2.evaluate_volume(
         GreenLagrangeStrain(strain_values),
         committed.data(),
         trial.data(),
@@ -141,7 +141,7 @@ TEST(Material_J2, FiniteStrainPlasticTableUsesCauchyYieldStress) {
     strain_values(2) = Precision(0.04961);
 
     PK2Stress stress;
-    j2.evaluate(
+    j2.evaluate_volume(
         GreenLagrangeStrain(strain_values),
         committed.data(),
         trial.data(),
@@ -171,7 +171,7 @@ TEST(Material_J2, FiniteStrainTangentIsSymmetricApproximationOfReturnMap) {
 
     PK2Stress preload_stress;
     Mat6 preload_tangent;
-    j2.evaluate(
+    j2.evaluate_volume(
         GreenLagrangeStrain(preload_values),
         initial.data(),
         committed.data(),
@@ -189,7 +189,7 @@ TEST(Material_J2, FiniteStrainTangentIsSymmetricApproximationOfReturnMap) {
 
     PK2Stress stress;
     Mat6 tangent;
-    j2.evaluate(
+    j2.evaluate_volume(
         GreenLagrangeStrain(strain_values),
         committed.data(),
         nullptr,
@@ -210,14 +210,14 @@ TEST(Material_J2, FiniteStrainTangentIsSymmetricApproximationOfReturnMap) {
 
         PK2Stress stress_plus;
         PK2Stress stress_minus;
-        j2.evaluate(
+        j2.evaluate_volume(
             GreenLagrangeStrain(plus),
             committed.data(),
             nullptr,
             stress_plus,
             nullptr
         );
-        j2.evaluate(
+        j2.evaluate_volume(
             GreenLagrangeStrain(minus),
             committed.data(),
             nullptr,

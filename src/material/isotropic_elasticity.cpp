@@ -71,7 +71,7 @@ Mat6 IsotropicElasticity::volume_tangent() const {
  * @param stress Second Piola-Kirchhoff stress in material coordinates.
  * @param tangent Optional material derivative `dS/dE`.
  */
-void IsotropicElasticity::evaluate_exact(const GreenLagrangeStrain& strain,
+void IsotropicElasticity::evaluate_impl(const GreenLagrangeStrain& strain,
                                    const Precision*           old_state,
                                    Precision*                 new_state,
                                    PK2Stress&                 stress,
