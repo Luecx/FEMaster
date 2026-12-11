@@ -10,6 +10,8 @@
 
 #include "beam_stress_resultants.h"
 
+#include <Eigen/Geometry>
+
 namespace fem {
 
 // Stores the six resultants in the order defined by Component.

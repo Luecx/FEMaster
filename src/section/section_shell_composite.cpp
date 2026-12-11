@@ -283,10 +283,11 @@ CauchyStress CompositeShellSection::recover_stress(
     // Linear stress increment; the zero zz column ignores the unprescribed E_zz
     const PK2Stress stress_increment(Vec6(material_tangent * material_strain_increment.voigt()));
 
-    // Express both local PK2 stresses in the global basis, S_global = Q S Q^T,
-    // with the recovery basis Q holding the local axes as columns
-    const PK2Stress stress_base_global      = stress_base.transformed(recovery_basis_global, Mat3::Identity());
-    const PK2Stress stress_increment_global = stress_increment.transformed(recovery_basis_global, Mat3::Identity());
+    // Express both PK2 stresses from the layer axes in the global basis,
+    // S_global = Q S Q^T, with the layer basis Q (section axes rotated by the
+    // ply angle) holding the local axes as columns
+    const PK2Stress stress_base_global      = stress_base.transformed(layer_basis_global, Mat3::Identity());
+    const PK2Stress stress_increment_global = stress_increment.transformed(layer_basis_global, Mat3::Identity());
 
     const DeformationGradient deformation_base(deformation_gradient_base);
     const Precision           J0 = deformation_base.jacobian();
