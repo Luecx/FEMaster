@@ -22,8 +22,8 @@
 
 #include "section_shell_integrated.h"
 
-#include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/volume_stress_pk2.h"
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
 
 #include <Eigen/LU>
@@ -162,7 +162,7 @@ void IntegratedShellSection::evaluate(
 
         // Reconstruct the material-point strain at the current thickness
         // coordinate; E_zz follows from the plane-stress reduction.
-        const VolumeStrainGreenLagrange material_strain = strain_section.at_thickness(z);
+        const GreenLagrangeStrain material_strain = strain_section.at_thickness(z);
 
         // Resolve the material-point history rows without advancing a null output
         // pointer during state-neutral evaluations.
@@ -171,8 +171,8 @@ void IntegratedShellSection::evaluate(
             ? new_material_state + mp * material_state_stride
             : nullptr;
 
-        VolumeStressPK2 material_stress;
-        Mat6            material_tangent;
+        PK2Stress material_stress;
+        Mat6      material_tangent;
 
         // The section is always evaluated at an exact Green-Lagrange base state.
         // Linear continuation away from that state is handled by the shell element.
@@ -231,7 +231,7 @@ void IntegratedShellSection::evaluate(
  * produces Delta S = C0 Delta E. The PK2-to-Cauchy push-forward is then
  * differentiated with respect to both Delta S and Delta F.
  */
-VolumeStressCauchy IntegratedShellSection::recover_stress(
+CauchyStress IntegratedShellSection::recover_stress(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_base,
@@ -257,8 +257,8 @@ VolumeStressCauchy IntegratedShellSection::recover_stress(
     const ShellGeneralizedStrain increment_material = strain_increment.transformed(recovery_axes_in_shell);
 
     // Reconstruct base and increment material strain at the recovery thickness
-    const VolumeStrainGreenLagrange material_strain_base      = base_material.at_thickness(z);
-    const VolumeStrainGreenLagrange material_strain_increment = increment_material.at_thickness(z);
+    const GreenLagrangeStrain material_strain_base      = base_material.at_thickness(z);
+    const GreenLagrangeStrain material_strain_increment = increment_material.at_thickness(z);
 
     Index state_mp = 0;
     Precision state_distance = std::abs(z - Precision(0.5) * thickness_ * simpson_points[0]);
@@ -274,13 +274,13 @@ VolumeStressCauchy IntegratedShellSection::recover_stress(
 
     const Precision* old_state = old_material_state + state_mp * material_state_stride;
 
-    VolumeStressPK2 stress_base;
-    Mat6            material_tangent;
+    PK2Stress stress_base;
+    Mat6      material_tangent;
 
     elasticity->evaluate_plane_stress(material_strain_base, old_state, nullptr, stress_base, &material_tangent);
 
     // Linear stress increment; the zero zz column ignores the unprescribed E_zz
-    const VolumeStressPK2 stress_increment(Vec6(material_tangent * material_strain_increment.voigt()));
+    const PK2Stress stress_increment(Vec6(material_tangent * material_strain_increment.voigt()));
 
     const Mat3 second_pk_base_global =
         recovery_basis_global * stress_base.tensor() * recovery_basis_global.transpose();
@@ -301,7 +301,7 @@ VolumeStressCauchy IntegratedShellSection::recover_stress(
        - (deformation_gradient_base.inverse() * deformation_gradient_increment).trace() * sigma_base;
 
     const Mat3 sigma = sigma_base + sigma_increment;
-    return VolumeStressCauchy(sigma).transformed(Mat3::Identity(), output_basis_global);
+    return CauchyStress(sigma).transformed(Mat3::Identity(), output_basis_global);
 }
 
 // Copies the section for one compiled instance; the copy keeps the section id

@@ -35,8 +35,8 @@
 
 namespace fem {
 
-struct VolumeStrainGreenLagrange;
-struct VolumeStressPK2;
+struct GreenLagrangeStrain;
+struct PK2Stress;
 
 namespace material {
 
@@ -89,40 +89,40 @@ struct Elasticity : public Castable {
     // Total-Lagrangian three-dimensional response in the reference material
     // basis. Green-Lagrange strain, PK2 stress and dS/dE remain work-conjugate;
     // the owning section handles transformations to and from global coordinates.
-    virtual void evaluate(const VolumeStrainGreenLagrange& strain,
-                          const Precision*                 old_state,
-                          Precision*                       new_state,
-                          VolumeStressPK2&                 stress,
-                          Mat6*                            tangent = nullptr) const;
+    virtual void evaluate(const GreenLagrangeStrain& strain,
+                          const Precision*           old_state,
+                          Precision*                 new_state,
+                          PK2Stress&                 stress,
+                          Mat6*                      tangent = nullptr) const;
 
     // Plane-stress response S33 = 0 at a shell material point. All components
     // except E_zz are prescribed; E_zz of the input is the start value of the
     // reduction. The tangent is condensed, with zz row and column zero.
-    virtual void evaluate_plane_stress(const VolumeStrainGreenLagrange& strain,
-                                       const Precision*                 old_state,
-                                       Precision*                       new_state,
-                                       VolumeStressPK2&                 stress,
-                                       Mat6*                            tangent = nullptr) const;
+    virtual void evaluate_plane_stress(const GreenLagrangeStrain& strain,
+                                       const Precision*           old_state,
+                                       Precision*                 new_state,
+                                       PK2Stress&                 stress,
+                                       Mat6*                      tangent = nullptr) const;
 
     // Uniaxial-stress response at a truss material point. Only E_xx is
     // prescribed; all other components of the input are start values and all
     // stresses except S_xx vanish. The tangent is condensed to its xx entry.
-    virtual void evaluate_uniaxial_stress(const VolumeStrainGreenLagrange& strain,
-                                          const Precision*                 old_state,
-                                          Precision*                       new_state,
-                                          VolumeStressPK2&                 stress,
-                                          Mat6*                            tangent = nullptr) const;
+    virtual void evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
+                                          const Precision*           old_state,
+                                          Precision*                 new_state,
+                                          PK2Stress&                 stress,
+                                          Mat6*                      tangent = nullptr) const;
 
 protected:
     // Solves S_free = 0 for the listed free Voigt components by Newton iteration
     // on the three-dimensional response and returns the statically condensed
     // stress and tangent. Free rows and columns of the tangent are zero.
-    void evaluate_condensed(const VolumeStrainGreenLagrange& strain,
-                            const Precision*                 old_state,
-                            Precision*                       new_state,
-                            VolumeStressPK2&                 stress,
-                            Mat6*                            tangent,
-                            const std::vector<Index>&        free_components) const;
+    void evaluate_condensed(const GreenLagrangeStrain& strain,
+                            const Precision*           old_state,
+                            Precision*                 new_state,
+                            PK2Stress&                 stress,
+                            Mat6*                      tangent,
+                            const std::vector<Index>&  free_components) const;
 };
 
 using ElasticityPtr = Elasticity::Ptr;

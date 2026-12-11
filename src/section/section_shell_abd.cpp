@@ -195,7 +195,7 @@ void ABDShellSection::evaluate(
  * stress and PK2 increment are reconstructed directly. The nonlinear
  * PK2-to-Cauchy push-forward is differentiated analytically at F0.
  */
-VolumeStressCauchy ABDShellSection::recover_stress(
+CauchyStress ABDShellSection::recover_stress(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_base,
@@ -269,7 +269,7 @@ VolumeStressCauchy ABDShellSection::recover_stress(
        - (deformation_gradient_base.inverse() * deformation_gradient_increment).trace() * sigma_base;
 
     const Mat3 sigma = sigma_base + sigma_increment;
-    return VolumeStressCauchy(sigma).transformed(Mat3::Identity(), output_basis_global);
+    return CauchyStress(sigma).transformed(Mat3::Identity(), output_basis_global);
 }
 
 // Copies the section for one compiled instance; the copy keeps the section id

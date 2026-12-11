@@ -21,7 +21,7 @@
 
 namespace fem {
 
-struct VolumeStressPK2;
+struct PK2Stress;
 
 // Generalized shell forces and moments per unit reference length
 struct ShellStressResultants {
@@ -63,10 +63,10 @@ struct ShellStressResultants {
     [[nodiscard]] static Mat8          transformation(const Mat2& rotation);
 
     // Adds the weighted contribution of one material-point stress at thickness z
-    void accumulate(const VolumeStressPK2& stress,
-                    Precision              z,
-                    Precision              weight,
-                    Precision              shear_correction);
+    void accumulate(const PK2Stress& stress,
+                    Precision        z,
+                    Precision        weight,
+                    Precision        shear_correction);
 
     // Linear map from material Voigt stress at z to the resultant contribution
     [[nodiscard]] static StaticMatrix<8, 6> thickness_map(Precision z,

@@ -17,11 +17,11 @@
  * where a Voigt representation would only add conversions.
  *
  * @see cauchy_green.cpp
- * @see right_cauchy_green.h
- * @see left_cauchy_green.h
+ * @see cauchy_green_right.h
+ * @see cauchy_green_left.h
  *
  * @author Finn Eggers
- * @date 10.12.2026
+ * @date 11.12.2026
  */
 
 #pragma once

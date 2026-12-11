@@ -185,18 +185,18 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
 
     // Only the axial component is prescribed; the uniaxial-stress reduction of
     // the material determines all lateral and shear strains.
-    const VolumeStrainGreenLagrange mechanical_strain_base(
+    const GreenLagrangeStrain mechanical_strain_base(
         Vec6((strain_base - thermal_strain(base_temperature)) * Vec6::Unit(0)));
-    const VolumeStrainGreenLagrange mechanical_strain_target(
+    const GreenLagrangeStrain mechanical_strain_target(
         Vec6((strain_base - thermal_strain(target_temperature)) * Vec6::Unit(0)));
 
     // -------------------------------------------------------------------------
     // material model evaluation
     // -------------------------------------------------------------------------
 
-    VolumeStressPK2 stress_base;
-    VolumeStressPK2 stress_target_base;
-    Mat6            material_tangent = Mat6::Zero();
+    PK2Stress stress_base;
+    PK2Stress stress_target_base;
+    Mat6      material_tangent = Mat6::Zero();
 
     const Index      state_row = this->mp_index(0);
     const Precision* old_state =
@@ -264,8 +264,8 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     //
     // The product Delta lambda Delta S is second order and is deliberately
     // omitted.
-    const Precision stress_value = lambda0 * stress_target_base[VolumeStress::Component::XX]
-                                 + stress_base[VolumeStress::Component::XX] * delta_lambda
+    const Precision stress_value = lambda0 * stress_target_base[Stress::Component::XX]
+                                 + stress_base[Stress::Component::XX] * delta_lambda
                                  + lambda0 * stress_increment;
 
     return {strain_value, stress_value};

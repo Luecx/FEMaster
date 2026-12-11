@@ -291,11 +291,11 @@ MapMatrix T3::evaluate(
     //
     // Only the axial component is prescribed; the uniaxial-stress reduction of
     // the material determines all lateral and shear strains.
-    const VolumeStrainGreenLagrange mechanical_strain_base(
+    const GreenLagrangeStrain mechanical_strain_base(
         Vec6((strain_base - thermal_strain_base) * Vec6::Unit(0)));
 
-    VolumeStressPK2 stress_base;
-    Mat6            material_tangent = Mat6::Zero();
+    PK2Stress stress_base;
+    Mat6      material_tangent = Mat6::Zero();
 
     elasticity->evaluate_uniaxial_stress(
         mechanical_strain_base,
@@ -308,9 +308,9 @@ MapMatrix T3::evaluate(
     // same base geometry:
     //
     //     E_mech,T = E0 - E_th(T).
-    VolumeStressPK2 stress_target_base = stress_base;
+    PK2Stress       stress_target_base = stress_base;
     if ((with_force || with_geometric) && target_temperature != base_temperature) {
-        const VolumeStrainGreenLagrange mechanical_strain_target(
+        const GreenLagrangeStrain mechanical_strain_target(
             Vec6((strain_base - thermal_strain_target) * Vec6::Unit(0)));
 
         elasticity->evaluate_uniaxial_stress(
@@ -352,7 +352,7 @@ MapMatrix T3::evaluate(
         //
         //     K_G = A0 S0 / L0 I.
         const Mat3 material_block  = (A0 * material_tangent(0, 0) * stretch_base * stretch_base / L0) * (direction_base * direction_base.transpose());
-        const Mat3 geometric_block = (A0 * stress_base[VolumeStress::Component::XX] / L0) * Mat3::Identity();
+        const Mat3 geometric_block = (A0 * stress_base[Stress::Component::XX] / L0) * Mat3::Identity();
         const Mat3 tangent_block   = material_block + geometric_block;
 
         // Because
@@ -399,7 +399,7 @@ MapMatrix T3::evaluate(
         // geometric stiffness. The base stress S0 is already contained in the
         // complete tangent K_T(u0).
         const Precision stress_increment =
-            stress_target_base[VolumeStress::Component::XX] - stress_base[VolumeStress::Component::XX]
+            stress_target_base[Stress::Component::XX] - stress_base[Stress::Component::XX]
             + material_tangent(0, 0) * strain_increment;
         const Mat3 geometric_block       = (A0 * stress_increment / L0) * Mat3::Identity();
 
@@ -432,7 +432,7 @@ MapMatrix T3::evaluate(
         //
         // S0 already contains the thermal contribution because the material
         // response was evaluated from E_mech,0 = E0 - E_th.
-        const Vec3 axial_force = A0 * stretch_base * stress_target_base[VolumeStress::Component::XX] * direction_base;
+        const Vec3 axial_force = A0 * stretch_base * stress_target_base[Stress::Component::XX] * direction_base;
 
         force.template segment<3>(0) = -axial_force;
         force.template segment<3>(3) =  axial_force;

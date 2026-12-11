@@ -10,7 +10,7 @@
 
 #include "shell_stress_resultants.h"
 
-#include "volume_stress_pk2.h"
+#include "../stress/stress_pk2.h"
 
 namespace fem {
 
@@ -40,34 +40,25 @@ Vec2 ShellStressResultants::transverse_shear() const {
     return values_.template segment<2>(static_cast<Index>(Component::QX));
 }
 
-/**
- * Expresses the shell stress resultants in a rotated in-plane basis.
- *
- * The supplied two-by-two rotation maps current shell-basis components into the
- * target basis. Its columns contain the target in-plane basis vectors
- * expressed in the current basis.
- *
- * Membrane forces and bending moments use the physical-shear transformation for
- * symmetric in-plane stress tensors. The transverse shear forces transform as a
- * two-dimensional vector.
- *
- * @param rotation In-plane target basis vectors expressed in the current basis.
- * @return Stress resultants in the target basis.
- */
+// Expresses the shell stress resultants in a rotated in-plane basis.
+//
+// The columns of the rotation hold the target in-plane basis vectors a and b in
+// the current basis. N and M are symmetric in-plane tensors and transform as
+// N' = R^T N R; Q is an in-plane vector and transforms as Q' = R^T Q.
 ShellStressResultants ShellStressResultants::transformed(const Mat2& rotation) const {
     return ShellStressResultants(transformation(rotation) * values_);
 }
 
-/**
- * Builds the eight-component shell stress-resultant transformation.
- *
- * The matrix contains two identical three-by-three physical-stress blocks for
- * membrane forces and bending moments, followed by a two-by-two vector rotation
- * for the transverse shear forces.
- *
- * @param rotation In-plane target basis vectors expressed in the current basis.
- * @return Transformation matrix for `ShellStressResultants::values()`.
- */
+// Builds the eight-component shell stress-resultant transformation.
+//
+// For a symmetric in-plane tensor with target axes a, b the components are
+//
+//     N'_aa = a . N a = a1^2 N_xx + a2^2 N_yy + 2 a1 a2 N_xy,
+//     N'_bb = b . N b = b1^2 N_xx + b2^2 N_yy + 2 b1 b2 N_xy,
+//     N'_ab = a . N b = a1 b1 N_xx + a2 b2 N_yy + (a1 b2 + a2 b1) N_xy.
+//
+// The same 3x3 block rotates the moments; the transverse shear forces use the
+// vector rotation R^T.
 Mat8 ShellStressResultants::transformation(const Mat2& rotation) {
     const Precision a1 = rotation(0, 0);
     const Precision a2 = rotation(1, 0);
@@ -97,38 +88,39 @@ Mat8 ShellStressResultants::transformation(const Mat2& rotation) {
     return transformation;
 }
 
-/**
- * @brief Adds the contribution of one material point to the resultants.
- *
- * In-plane stresses add to the membrane forces and, weighted with z, to the
- * bending moments. Transverse shear stresses add to the shear forces scaled by
- * the section's shear correction. The thickness-normal stress does not enter.
- *
- * @param stress Material-point PK2 stress in the section basis.
- * @param z Thickness coordinate measured from the reference surface.
- * @param weight Thickness integration weight of the material point.
- * @param shear_correction Transverse shear correction factor of the section.
- */
-void ShellStressResultants::accumulate(const VolumeStressPK2& stress,
-                                       Precision              z,
-                                       Precision              weight,
-                                       Precision              shear_correction) {
+// Adds the contribution of one material point to the resultants.
+//
+// The resultants are thickness integrals of the material stress,
+//
+//     N_ab = int S_ab dz,    M_ab = int S_ab z dz,    Q_a = k int S_a3 dz,
+//
+// with in-plane indices a, b and the transverse shear correction k (5/6 for a
+// homogeneous plate, which corrects the constant shear strain of first-order
+// shear deformation theory against the parabolic exact distribution). A
+// quadrature with points z_q and weights w_q turns each integral into a sum,
+// and this function adds the term of one point. S_33 = 0 under plane stress
+// and does not enter.
+void ShellStressResultants::accumulate(const PK2Stress& stress,
+                                       Precision        z,
+                                       Precision        weight,
+                                       Precision        shear_correction) {
+    // R += w A(z) S_voigt with the resultant map A(z) of this thickness point
     values_.noalias() += weight * thickness_map(z, shear_correction) * stress.voigt();
 }
 
-/**
- * @brief Builds the linear map from material Voigt stress to resultants at z.
- *
- * Columns follow the volume Voigt order [xx, yy, zz, yz, xz, xy]; rows follow
- * `Component`. The zz column stays zero. Together with
- * `ShellGeneralizedStrain::thickness_map()` it assembles the section tangent
- *
- *     dR/dE_gen += w A(z) D B(z).
- *
- * @param z Thickness coordinate measured from the reference surface.
- * @param shear_correction Transverse shear correction factor of the section.
- * @return Eight-by-six map dR / dS_voigt for a unit weight.
- */
+// Linear map A(z) from material Voigt stress to the resultant integrand at z.
+//
+// Columns follow the Voigt order [xx, yy, zz, yz, xz, xy], rows follow
+// `Component`:
+//
+//     [N_xx, N_yy, N_xy] <- [S_xx, S_yy, S_xy]
+//     [M_xx, M_yy, M_xy] <- z [S_xx, S_yy, S_xy]
+//     [Q_x,  Q_y]        <- k [S_xz, S_yz]
+//
+// The zz column stays zero. A(z) is the transpose of the strain map B(z) of
+// `ShellGeneralizedStrain::thickness_map()` up to the shear correction, which
+// makes the integrated section tangent dR/dE_gen = sum_q w_q A(z_q) D B(z_q)
+// symmetric for symmetric material tangents D.
 StaticMatrix<8, 6> ShellStressResultants::thickness_map(Precision z,
                                                         Precision shear_correction) {
     constexpr Index NXX = static_cast<Index>(Component::NXX);
@@ -147,7 +139,7 @@ StaticMatrix<8, 6> ShellStressResultants::thickness_map(Precision z,
     map(NYY, 1) = Precision(1);
     map(NXY, 5) = Precision(1);
 
-    // Bending moments carry one additional factor z
+    // Bending moments carry the lever arm z about the reference surface
     map(MXX, 0) = z;
     map(MYY, 1) = z;
     map(MXY, 5) = z;

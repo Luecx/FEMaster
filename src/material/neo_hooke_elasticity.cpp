@@ -22,10 +22,10 @@
 
 #include "neo_hooke_elasticity.h"
 
-#include "../continuum/kinematics/right_cauchy_green.h"
-#include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/volume_stress_cauchy.h"
-#include "../continuum/stress/volume_stress_pk2.h"
+#include "../continuum/kinematics/cauchy_green_right.h"
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_cauchy.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
 
 #include <Eigen/LU>
@@ -81,11 +81,11 @@ NeoHookeElasticity::NeoHookeElasticity(Precision c10_in, Precision d1_in)
  * @param stress Second Piola-Kirchhoff stress in the material basis.
  * @param tangent Optional consistent derivative `dS/dE`.
  */
-void NeoHookeElasticity::evaluate(const VolumeStrainGreenLagrange& strain,
-                                  const Precision*                 old_state,
-                                  Precision*                       new_state,
-                                  VolumeStressPK2&                 stress,
-                                  Mat6*                            tangent) const {
+void NeoHookeElasticity::evaluate(const GreenLagrangeStrain& strain,
+                                  const Precision*           old_state,
+                                  Precision*                 new_state,
+                                  PK2Stress&                 stress,
+                                  Mat6*                      tangent) const {
     (void) old_state;
     (void) new_state;
 
@@ -117,7 +117,7 @@ void NeoHookeElasticity::evaluate(const VolumeStrainGreenLagrange& strain,
  * @param tangent Optional consistent material tangent `dS/dE`.
  */
 void NeoHookeElasticity::evaluate_full(const RightCauchyGreen& C,
-                                       VolumeStressPK2&        stress,
+                                       PK2Stress&              stress,
                                        Mat6*                   tangent) const {
     // Validate the metric before inversion and square-root evaluation.
     const Precision det_c = C.tensor().determinant();
@@ -135,7 +135,7 @@ void NeoHookeElasticity::evaluate_full(const RightCauchyGreen& C,
     const Mat3      C_inv            = C.inverse();
 
     // Evaluate the isochoric and volumetric PK2 stress contributions.
-    stress = VolumeStressPK2(Mat3(deviatoric_scale * (Mat3::Identity() - mean_invariant * C_inv)
+    stress = PK2Stress(Mat3(deviatoric_scale * (Mat3::Identity() - mean_invariant * C_inv)
                                 + volumetric_scale * C_inv));
 
     // A stress-only constitutive query stops here. This is the relevant fast path
@@ -194,7 +194,7 @@ void NeoHookeElasticity::evaluate_full(const RightCauchyGreen& C,
 
         // Store the physical-stress Voigt derivative corresponding to the current
         // engineering-strain basis direction.
-        tangent->col(column) = VolumeStressPK2(dS).voigt();
+        tangent->col(column) = PK2Stress(dS).voigt();
     }
 }
 

@@ -237,9 +237,10 @@ B31::Kinematics B31::kinematics(const Vec12& q, bool with_B) {
     Kinematics result;
 
     for (Index point = 0; point < N; ++point) {
+        // Translational strain Gamma = D^T x' - e_1; the rotational strain K is
+        // constant along the two-node element
         const Vec3 gamma = D[point].transpose() * centerline_derivative - e1_local;
-        result.point[point].strain.template head<3>() = gamma;
-        result.point[point].strain.template tail<3>() = curvature;
+        result.point[point].strain = BeamGeneralizedStrain(gamma, curvature);
 
         if (!with_B) continue;
 
@@ -331,30 +332,35 @@ StaticMatrix<6, 6> B31::constitutive_matrix() {
     return C;
 }
 
-Vec6 B31::thermal_strain(Index point, const Field* temperature) {
-    Vec6 strain = Vec6::Zero();
+// Free thermal section strain: only the axial strain epsilon = alpha (T - T0);
+// a uniform temperature over the section causes neither shear nor curvature.
+BeamGeneralizedStrain B31::thermal_strain(Index point, const Field* temperature) {
+    BeamGeneralizedStrain strain;
     if (!temperature) return strain;
 
     auto material = get_material();
     if (!material->has_thermal_expansion()) return strain;
 
     const Precision value = (*temperature)(node_ids[point], 0);
-    strain(0) =
+    strain[BeamGeneralizedStrain::Component::Epsilon] =
         material->get_thermal_expansion()
         * (value - material->get_thermal_zero_temperature());
     return strain;
 }
 
-std::array<Vec6, B31::N> B31::section_resultants(
+// Linear elastic section response on the mechanical part of the section strain,
+// [n, m] = C ([Gamma, K] - [Gamma, K]_thermal).
+std::array<BeamStressResultants, B31::N> B31::section_resultants(
     const Kinematics& state,
     const Field* temperature
 ) {
     const StaticMatrix<6, 6> C = constitutive_matrix();
-    std::array<Vec6, N> resultants;
+    std::array<BeamStressResultants, N> resultants;
 
     for (Index point = 0; point < N; ++point) {
-        resultants[point] =
-            C * (state.point[point].strain - thermal_strain(point, temperature));
+        const Vec6 mechanical_strain =
+            state.point[point].strain.values() - thermal_strain(point, temperature).values();
+        resultants[point] = BeamStressResultants(Vec6(C * mechanical_strain));
     }
     return resultants;
 }
@@ -370,7 +376,7 @@ B31::Vec12 B31::exact_internal_force(
     Vec12 force = Vec12::Zero();
     for (Index point = 0; point < N; ++point) {
         force.noalias() +=
-            weight * state.point[point].B.transpose() * resultants[point];
+            weight * state.point[point].B.transpose() * resultants[point].values();
     }
     return force;
 }
@@ -389,7 +395,7 @@ B31::Mat12 B31::material_tangent(const Kinematics& state) {
 
 B31::Mat12 B31::geometric_tangent_from_resultants(
     const Vec12& q,
-    const std::array<Vec6, N>& resultants
+    const std::array<BeamStressResultants, N>& resultants
 ) {
     const Precision L     = reference_length();
     const Precision weight = L / Precision(2);
@@ -586,12 +592,12 @@ B31::Mat12 B31::geometric_tangent_from_resultants(
                     + dD_b.transpose() * d_centerline[column_a]
                     + D[point].transpose() * d2_centerline;
 
-                Vec6 d2_strain = Vec6::Zero();
-                d2_strain.template head<3>() = d2_gamma;
-                d2_strain.template tail<3>() = d2_curvature;
+                // Second variation of the section strain, contracted with the
+                // resultants: K_geo,ab = sum w [n, m] . d2[Gamma, K] / dq_a dq_b
+                const BeamGeneralizedStrain d2_strain(d2_gamma, d2_curvature);
 
                 geometric(column_a, column_b) +=
-                    weight * resultants[point].dot(d2_strain);
+                    weight * resultants[point].values().dot(d2_strain.values());
             }
         }
     }
@@ -601,21 +607,23 @@ B31::Mat12 B31::geometric_tangent_from_resultants(
     return Precision(0.5) * (geometric + geometric.transpose());
 }
 
-std::array<Vec6, B31::N> B31::continued_resultants(
+// Affine continuation of the resultants from the base state,
+// [n, m] = [n, m](q0, T) + C B(q0) (q - q0).
+std::array<BeamStressResultants, B31::N> B31::continued_resultants(
     const Kinematics& base_state,
-    const std::array<Vec6, N>& base_resultants,
-    const std::array<Vec6, N>& target_temperature_resultants,
+    const std::array<BeamStressResultants, N>& base_resultants,
+    const std::array<BeamStressResultants, N>& target_temperature_resultants,
     const Vec12& delta
 ) {
     (void) base_resultants;
 
     const StaticMatrix<6, 6> C = constitutive_matrix();
-    std::array<Vec6, N> resultants;
+    std::array<BeamStressResultants, N> resultants;
 
     for (Index point = 0; point < N; ++point) {
-        resultants[point] =
-            target_temperature_resultants[point]
-            + C * (base_state.point[point].B * delta);
+        resultants[point] = BeamStressResultants(Vec6(
+            target_temperature_resultants[point].values()
+            + C * (base_state.point[point].B * delta)));
     }
     return resultants;
 }
@@ -674,9 +682,10 @@ MapMatrix B31::evaluate(
             target_temperature_resultants,
             delta);
 
-        std::array<Vec6, N> increment;
+        std::array<BeamStressResultants, N> increment;
         for (Index point = 0; point < N; ++point) {
-            increment[point] = continued[point] - base_resultants[point];
+            increment[point] = BeamStressResultants(Vec6(
+                continued[point].values() - base_resultants[point].values()));
         }
 
         MapMatrix mapped(geometric_tangent_buffer, num_dofs, num_dofs);
@@ -691,7 +700,7 @@ MapMatrix B31::evaluate(
             force.noalias() +=
                 weight
                 * base_state.point[point].B.transpose()
-                * target_temperature_resultants[point];
+                * target_temperature_resultants[point].values();
         }
 
         if (affine_force) {
@@ -746,9 +755,10 @@ StaticMatrix<12, 12> B31::stiffness_geom_impl(
         target_temperature_resultants,
         q);
 
-    std::array<Vec6, N> increment;
+    std::array<BeamStressResultants, N> increment;
     for (Index point = 0; point < N; ++point) {
-        increment[point] = continued[point] - base_resultants[point];
+        increment[point] = BeamStressResultants(Vec6(
+            continued[point].values() - base_resultants[point].values()));
     }
 
     return geometric_tangent_from_resultants(q0, increment);
@@ -814,17 +824,16 @@ RowMatrix B31::stress_strain_ip_rst() {
     return stress_strain_nodal_rst();
 }
 
-Vec6 B31::resultant_about_reference(const Vec6& shear_point_resultant) const {
+// Resultants are evaluated at the shear point; report their moments about the
+// section reference point with the lever r_sp - r_ref, m_ref = m_sp + lever x n.
+BeamStressResultants B31::resultant_about_reference(const BeamStressResultants& shear_point_resultant) const {
     const auto* profile = this->_section->template as<BeamSection>()->profile_.get();
     const Vec3 offset_ref_to_sp(
         Precision(0),
         profile->offset_y_ - profile->reference_y_,
         profile->offset_z_ - profile->reference_z_);
 
-    Vec6 result = shear_point_resultant;
-    result.template tail<3>() +=
-        offset_ref_to_sp.cross(result.template head<3>());
-    return result;
+    return shear_point_resultant.shifted(offset_ref_to_sp);
 }
 
 void B31::compute_stress_strain(
@@ -862,10 +871,10 @@ void B31::compute_stress_strain(
     for (Index row_local = 0; row_local < rst.rows(); ++row_local) {
         const Index point = row_local == 0 ? 0 : 1;
         const Index row = offset + row_local;
-        const Vec6 generalized_strain =
-            base_state.point[point].strain
-            + base_state.point[point].B * delta;
-        const Vec6 generalized_resultant =
+        const BeamGeneralizedStrain generalized_strain(Vec6(
+            base_state.point[point].strain.values()
+            + base_state.point[point].B * delta));
+        const BeamStressResultants generalized_resultant =
             resultant_about_reference(resultants[point]);
 
         if (strain) {
@@ -874,7 +883,7 @@ void B31::compute_stress_strain(
             }
             const Index count = std::min<Index>(strain->components, n_strain);
             for (Index component = 0; component < count; ++component) {
-                (*strain)(row, component) = generalized_strain(component);
+                (*strain)(row, component) = generalized_strain.values()(component);
             }
         }
 
@@ -884,7 +893,7 @@ void B31::compute_stress_strain(
             }
             const Index count = std::min<Index>(stress->components, n_strain);
             for (Index component = 0; component < count; ++component) {
-                (*stress)(row, component) = generalized_resultant(component);
+                (*stress)(row, component) = generalized_resultant.values()(component);
             }
         }
     }
@@ -913,22 +922,24 @@ bool B31::compute_section_forces(
         target_temperature_resultants,
         delta);
 
-    // Resultants are ordered [N, V2, V3, T, M2, M3]
+    // Section force n = [N, V2, V3] and moment m = [T, M2, M3]
     const Index offset = this->elem_nodal_offset;
     for (Index point = 0; point < N; ++point) {
-        const Vec6  value = resultant_about_reference(resultants[point]);
-        const Index row   = offset + point;
+        const BeamStressResultants value  = resultant_about_reference(resultants[point]);
+        const Vec3                 force  = value.forces();
+        const Vec3                 moment = value.moments();
+        const Index                row    = offset + point;
 
-        section_forces (row, 0) = value(0);
-        section_forces (row, 1) = value(1);
-        section_forces (row, 2) = value(2);
+        section_forces (row, 0) = force(0);
+        section_forces (row, 1) = force(1);
+        section_forces (row, 2) = force(2);
         section_forces (row, 3) = Precision(0);
         section_forces (row, 4) = Precision(0);
         section_forces (row, 5) = Precision(0);
 
-        section_moments(row, 0) = value(3);
-        section_moments(row, 1) = value(4);
-        section_moments(row, 2) = value(5);
+        section_moments(row, 0) = moment(0);
+        section_moments(row, 1) = moment(1);
+        section_moments(row, 2) = moment(2);
     }
 
     return true;

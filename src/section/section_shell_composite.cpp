@@ -18,8 +18,8 @@
 
 #include "section_shell_composite.h"
 
-#include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/volume_stress_pk2.h"
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
 
 #include <Eigen/LU>
@@ -170,15 +170,15 @@ void CompositeShellSection::evaluate(
 
             // Reconstruct the material-point strain in the layer axes; E_zz
             // follows from the plane-stress reduction.
-            const VolumeStrainGreenLagrange material_strain = strain_layer.at_thickness(z);
+            const GreenLagrangeStrain material_strain = strain_layer.at_thickness(z);
 
             const Precision* old_state = old_material_state + mp * material_state_stride;
             Precision* new_state = new_material_state
                 ? new_material_state + mp * material_state_stride
                 : nullptr;
 
-            VolumeStressPK2 material_stress;
-            Mat6            material_tangent;
+            PK2Stress material_stress;
+            Mat6      material_tangent;
 
             layer.material->elasticity()->evaluate_plane_stress(
                 material_strain,
@@ -214,7 +214,7 @@ void CompositeShellSection::evaluate(
  * push-forward is differentiated with respect to both Delta S and Delta F, as
  * for the homogeneous integrated section.
  */
-VolumeStressCauchy CompositeShellSection::recover_stress(
+CauchyStress CompositeShellSection::recover_stress(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_base,
@@ -271,16 +271,16 @@ VolumeStressCauchy CompositeShellSection::recover_stress(
     const ShellGeneralizedStrain increment_layer = strain_increment.transformed(layer_axes_in_shell);
 
     // Reconstruct base and increment material strain at the recovery thickness
-    const VolumeStrainGreenLagrange material_strain_base      = base_layer.at_thickness(z);
-    const VolumeStrainGreenLagrange material_strain_increment = increment_layer.at_thickness(z);
+    const GreenLagrangeStrain material_strain_base      = base_layer.at_thickness(z);
+    const GreenLagrangeStrain material_strain_increment = increment_layer.at_thickness(z);
 
-    VolumeStressPK2 stress_base;
-    Mat6            material_tangent;
+    PK2Stress stress_base;
+    Mat6      material_tangent;
 
     layer.material->elasticity()->evaluate_plane_stress(material_strain_base, old_state, nullptr, stress_base, &material_tangent);
 
     // Linear stress increment; the zero zz column ignores the unprescribed E_zz
-    const VolumeStressPK2 stress_increment(Vec6(material_tangent * material_strain_increment.voigt()));
+    const PK2Stress stress_increment(Vec6(material_tangent * material_strain_increment.voigt()));
 
     const Mat3 second_pk_base_global =
         layer_basis_global * stress_base.tensor() * layer_basis_global.transpose();
@@ -301,7 +301,7 @@ VolumeStressCauchy CompositeShellSection::recover_stress(
        - (deformation_gradient_base.inverse() * deformation_gradient_increment).trace() * sigma_base;
 
     const Mat3 sigma = sigma_base + sigma_increment;
-    return VolumeStressCauchy(sigma).transformed(Mat3::Identity(), output_basis_global);
+    return CauchyStress(sigma).transformed(Mat3::Identity(), output_basis_global);
 }
 
 material::Material::Ptr CompositeShellSection::material_at(Index mp) const {

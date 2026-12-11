@@ -54,11 +54,11 @@ struct LaminaElasticity : Elasticity {
     // Plane-stress response S33 = 0 defined directly by the lamina constants.
     // E_zz of the input is ignored; the zz row and column of the tangent are
     // zero. State remains unchanged.
-    void evaluate_plane_stress(const VolumeStrainGreenLagrange& strain,
-                               const Precision*                 old_state,
-                               Precision*                       new_state,
-                               VolumeStressPK2&                 stress,
-                               Mat6*                            tangent = nullptr) const override;
+    void evaluate_plane_stress(const GreenLagrangeStrain& strain,
+                               const Precision*           old_state,
+                               Precision*                 new_state,
+                               PK2Stress&                 stress,
+                               Mat6*                      tangent = nullptr) const override;
 };
 
 } // namespace fem::material

@@ -42,10 +42,10 @@ struct FinitePoint {
 
     // Elastic metric and PK2 stress in the intermediate configuration
     RightCauchyGreen     Ce;
-    VolumeStressPK2      Se;
+    PK2Stress            Se;
 
     // Mandel stress, its deviator, the J2 equivalent stress and flow direction
-    VolumeStressMandel   M;
+    MandelStress         M;
     Mat3                 m      = Mat3::Zero();
     Precision            q      = Precision(0);
     Mat3                 N      = Mat3::Zero();
@@ -61,7 +61,7 @@ struct FinitePoint {
  */
 struct FiniteResponse {
     // Converged reference PK2 stress
-    VolumeStressPK2     stress;
+    PK2Stress           stress;
 
     // Total metric and committed plastic history the return map started from
     RightCauchyGreen    C;
@@ -78,7 +78,7 @@ struct FiniteResponse {
  * @brief Directional derivative of PK2 stress and local return-map residual.
  */
 struct DirectionalResponse {
-    VolumeStress d_stress;
+    Stress d_stress;
     Vec6 d_residual = Vec6::Zero();
 };
 
@@ -211,7 +211,7 @@ FinitePoint finite_point(const RightCauchyGreen&    C,
     Mat3 elastic_stress = lame * Ee.trace() * Mat3::Identity()
                         + Precision(2) * shear * Ee;
     elastic_stress      = Precision(0.5) * (elastic_stress + elastic_stress.transpose());
-    point.Se            = VolumeStressPK2(elastic_stress);
+    point.Se            = PK2Stress(elastic_stress);
 
     // -------------------------------------------------------------------------
     // Mandel stress and associative J2 flow direction.
@@ -416,7 +416,7 @@ DirectionalResponse directional_response(const FinitePoint&         point,
     dstress = Precision(0.5) * (dstress + dstress.transpose());
 
     DirectionalResponse result;
-    result.d_stress = VolumeStress(dstress);
+    result.d_stress = Stress(dstress);
 
     if (!with_residual) {
         return result;
@@ -597,7 +597,7 @@ LocalLinearization local_linearization(const FinitePoint&         point,
  * @param yield_curve Piecewise-linear isotropic hardening law.
  * @return Converged finite-strain constitutive response.
  */
-FiniteResponse integrate_finite_strain(const VolumeStrainGreenLagrange& green_lagrange,
+FiniteResponse integrate_finite_strain(const GreenLagrangeStrain& green_lagrange,
                                        State& state,
                                        Precision shear,
                                        Precision bulk,
@@ -895,7 +895,7 @@ Mat6 tangent_finite_exact(const FiniteResponse& base,
     //     dC = 2 dE.
     // -------------------------------------------------------------------------
     for (Index column = 0; column < 6; ++column) {
-        const VolumeStrainGreenLagrange strain_direction(Vec6(Vec6::Unit(column)));
+        const GreenLagrangeStrain strain_direction(Vec6(Vec6::Unit(column)));
 
         const Mat3 dC = Precision(2) * strain_direction.tensor();
 

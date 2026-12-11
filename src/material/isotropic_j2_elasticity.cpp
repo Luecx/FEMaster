@@ -37,11 +37,11 @@
 
 #include "isotropic_j2_elasticity.h"
 
+#include "../continuum/kinematics/cauchy_green_right.h"
 #include "../continuum/kinematics/deformation_gradient.h"
-#include "../continuum/kinematics/right_cauchy_green.h"
-#include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/volume_stress_mandel.h"
-#include "../continuum/stress/volume_stress_pk2.h"
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_mandel.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
 
 #include <Eigen/Eigenvalues>
@@ -234,11 +234,11 @@ void IsotropicJ2Elasticity::initialize_state(Precision* state) const {
  * @param stress Second Piola-Kirchhoff stress.
  * @param tangent Optional symmetric algorithmic approximation of `dS/dE`.
  */
-void IsotropicJ2Elasticity::evaluate(const VolumeStrainGreenLagrange& strain,
-                                     const Precision*                 old_state,
-                                     Precision*                       new_state,
-                                     VolumeStressPK2&                 stress,
-                                     Mat6*                            tangent) const {
+void IsotropicJ2Elasticity::evaluate(const GreenLagrangeStrain& strain,
+                                     const Precision*           old_state,
+                                     Precision*                 new_state,
+                                     PK2Stress&                 stress,
+                                     Mat6*                      tangent) const {
     // Reconstruct a private working state directly from the committed row.
     State state{
         old_state[0],

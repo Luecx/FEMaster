@@ -18,8 +18,8 @@
 
 #include "frt_shell.h"
 
-#include "../../continuum/strain/volume_strain_green_lagrange.h"
-#include "../../continuum/stress/volume_stress_cauchy.h"
+#include "../../continuum/strain/strain_green_lagrange.h"
+#include "../../continuum/stress/stress_cauchy.h"
 #include "../../core/logging.h"
 #include "../../material/isotropic_j2_elasticity.h"
 #include "../../math/extrapolate.h"
@@ -252,11 +252,11 @@ void FRTShell<N>::physical_stress_strain_at(
     const Precision z = Precision(0.5) * h * zeta;
 
     // Reconstruct the material-point strain at the requested thickness coordinate
-    const VolumeStrainGreenLagrange strain_local = ShellGeneralizedStrain(generalized_strain).at_thickness(z);
+    const GreenLagrangeStrain strain_local = ShellGeneralizedStrain(generalized_strain).at_thickness(z);
 
     const Mat3 reference_basis       = reference_basis_global(r, s);
     const Mat3 green_lagrange_global = reference_basis * strain_local.tensor() * reference_basis.transpose();
-    strain_out = VolumeStrainGreenLagrange(green_lagrange_global).voigt();
+    strain_out = GreenLagrangeStrain(green_lagrange_global).voigt();
 
     const Mat3 deformation_gradient_base = deformation_gradient_at(data.state, r, s, z);
     const Mat3 deformation_gradient_increment =
@@ -284,7 +284,7 @@ void FRTShell<N>::physical_stress_strain_at(
     // Recover the response to the displacement increment at the base
     // temperature. It contributes to both the unchanged-temperature and the
     // general thermomechanical continuation.
-    const VolumeStressCauchy base_perturbed = this->get_section()->recover_stress(
+    const CauchyStress base_perturbed = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
         ShellGeneralizedStrain(generalized_base),
@@ -307,7 +307,7 @@ void FRTShell<N>::physical_stress_strain_at(
     generalized_target -= thermal_generalized_strain(
         point, thermal_strain_at(target_temperature, r, s));
 
-    const VolumeStressCauchy target_stress = this->get_section()->recover_stress(
+    const CauchyStress target_stress = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
         ShellGeneralizedStrain(generalized_target),
@@ -319,7 +319,7 @@ void FRTShell<N>::physical_stress_strain_at(
         zero_deformation_increment
     );
 
-    const VolumeStressCauchy base_stress = this->get_section()->recover_stress(
+    const CauchyStress base_stress = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
         ShellGeneralizedStrain(generalized_base),

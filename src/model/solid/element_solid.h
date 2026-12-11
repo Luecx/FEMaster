@@ -18,9 +18,9 @@
 #pragma once
 
 #include "../../continuum/kinematics/deformation_gradient.h"
-#include "../../continuum/strain/volume_strain_green_lagrange.h"
-#include "../../continuum/stress/volume_stress_cauchy.h"
-#include "../../continuum/stress/volume_stress_pk2.h"
+#include "../../continuum/strain/strain_green_lagrange.h"
+#include "../../continuum/stress/stress_cauchy.h"
+#include "../../continuum/stress/stress_pk2.h"
 #include "../element/element_structural.h"
 #include "../element/element_thermal.h"
 #include "../geometry/surface/surface.h"
@@ -114,14 +114,14 @@ public:
     // A null tangent skips constitutive tangent construction when supported
     // by the material, including residual-only assembly and recovery.
     void evaluate_material(
-        Precision                        r,
-        Precision                        s,
-        Precision                        t,
-        const VolumeStrainGreenLagrange& global_strain,
-        const Precision*                 old_state,
-        Precision*                       new_state,
-        VolumeStressPK2&                 global_stress,
-        Mat6*                            global_tangent);
+        Precision                  r,
+        Precision                  s,
+        Precision                  t,
+        const GreenLagrangeStrain& global_strain,
+        const Precision*           old_state,
+        Precision*                 new_state,
+        PK2Stress&                 global_stress,
+        Mat6*                      global_tangent);
 
     // Interpolate element-local nodal values at natural coordinates. The data
     // rows use the same ordering as the topology shape functions.

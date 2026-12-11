@@ -3,22 +3,22 @@
  * @brief Declares the typed deformation gradient F = dx/dX.
  *
  * The deformation gradient is the central kinematic quantity of the continuum
- * library. It maps reference line elements onto the current (or intermediate)
- * configuration and is the only object through which stresses and strains are
+ * library. It maps reference line elements dX onto current line elements
+ * dx = F dX and is the only object through which stresses and strains are
  * pushed forward or pulled back between configurations. The same type is used
- * for the total gradient F as well as for the factors Fe and Fp of a
- * multiplicative split F = Fe Fp.
+ * for the total gradient F, for the factors Fe and Fp of a multiplicative split
+ * F = Fe Fp, and for the stretch tensors U and V of the polar decomposition.
  *
  * F is a general, non-symmetric second-order tensor and is therefore stored as a
  * full three-by-three matrix. Derived metrics and strain measures are obtained
  * through the conversion members declared here.
  *
  * @see deformation_gradient.cpp
- * @see right_cauchy_green.h
- * @see left_cauchy_green.h
+ * @see cauchy_green_right.h
+ * @see cauchy_green_left.h
  *
  * @author Finn Eggers
- * @date 10.12.2026
+ * @date 11.12.2026
  */
 
 #pragma once
@@ -30,8 +30,8 @@ namespace fem {
 
 struct RightCauchyGreen;
 struct LeftCauchyGreen;
-struct VolumeStrainGreenLagrange;
-struct VolumeStrainHencky;
+struct GreenLagrangeStrain;
+struct HenckyStrain;
 
 /**
  * @brief General deformation gradient F mapping reference to current line elements.
@@ -49,30 +49,30 @@ struct DeformationGradient {
     explicit DeformationGradient(const Mat3& tensor);
 
     // Returns the stored tensor F by constant or mutable access
-    [[nodiscard]] const Mat3& tensor() const;
+    [[nodiscard]] const Mat3& tensor()                                            const;
     [[nodiscard]] Mat3&       tensor();
 
     // Returns the volume ratio J = det(F)
-    [[nodiscard]] Precision                 jacobian()                                    const;
+    [[nodiscard]] Precision           jacobian()                                  const;
 
     // Returns the inverse F^-1, which maps current back to reference line elements
-    [[nodiscard]] Mat3                      inverse()                                     const;
+    [[nodiscard]] Mat3                inverse()                                   const;
 
     // Returns the material metric C = F^T F
-    [[nodiscard]] RightCauchyGreen          right_cauchy_green()                          const;
+    [[nodiscard]] RightCauchyGreen    right_cauchy_green()                        const;
 
     // Returns the spatial metric b = F F^T
-    [[nodiscard]] LeftCauchyGreen           left_cauchy_green()                           const;
+    [[nodiscard]] LeftCauchyGreen     left_cauchy_green()                         const;
 
     // Returns E = 0.5 * (F^T F - I) in the reference basis
-    [[nodiscard]] VolumeStrainGreenLagrange green_lagrange()                              const;
+    [[nodiscard]] GreenLagrangeStrain green_lagrange()                            const;
 
     // Returns the material logarithmic strain H = 0.5 * ln(F^T F)
-    [[nodiscard]] VolumeStrainHencky        hencky()                                      const;
+    [[nodiscard]] HenckyStrain        hencky()                                    const;
 
     // Multiplicative split F = Fe Fp; the supplied factor must be invertible
-    [[nodiscard]] DeformationGradient       elastic_part(const DeformationGradient& Fp)   const;
-    [[nodiscard]] DeformationGradient       plastic_part(const DeformationGradient& Fe)   const;
+    [[nodiscard]] DeformationGradient elastic_part(const DeformationGradient& Fp) const;
+    [[nodiscard]] DeformationGradient plastic_part(const DeformationGradient& Fe) const;
 
 private:
     // Full deformation gradient F

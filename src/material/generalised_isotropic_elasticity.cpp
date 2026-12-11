@@ -15,9 +15,9 @@
 
 #include "generalised_isotropic_elasticity.h"
 
-#include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/volume_stress_cauchy.h"
-#include "../continuum/stress/volume_stress_pk2.h"
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_cauchy.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
 
 namespace fem::material {
@@ -82,16 +82,16 @@ Mat6 GeneralisedIsotropicElasticity::volume_tangent() const {
  * @param stress Second Piola-Kirchhoff stress in material coordinates.
  * @param tangent Optional material derivative `dS/dE`.
  */
-void GeneralisedIsotropicElasticity::evaluate(const VolumeStrainGreenLagrange& strain,
-                                              const Precision*                 old_state,
-                                              Precision*                       new_state,
-                                              VolumeStressPK2&                 stress,
-                                              Mat6*                            tangent) const {
+void GeneralisedIsotropicElasticity::evaluate(const GreenLagrangeStrain& strain,
+                                              const Precision*           old_state,
+                                              Precision*                 new_state,
+                                              PK2Stress&                 stress,
+                                              Mat6*                      tangent) const {
     (void) old_state;
     (void) new_state;
 
     const Mat6 material_tangent = volume_tangent();
-    stress = VolumeStressPK2(Vec6(material_tangent * strain.voigt()));
+    stress = PK2Stress(Vec6(material_tangent * strain.voigt()));
 
     if (tangent != nullptr) {
         *tangent = material_tangent;

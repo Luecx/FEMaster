@@ -27,9 +27,9 @@
 
 #include "section.h"
 
-#include "../continuum/strain/shell_generalized_strain.h"
-#include "../continuum/stress/shell_stress_resultants.h"
-#include "../continuum/stress/volume_stress_cauchy.h"
+#include "../continuum/generalized/shell_generalized_strain.h"
+#include "../continuum/generalized/shell_stress_resultants.h"
+#include "../continuum/stress/stress_cauchy.h"
 #include "../core/types_eig.h"
 #include "../cos/coordinate_system.h"
 
@@ -90,7 +90,7 @@ struct ShellSection : Section {
     // one affine perturbation. strain_increment is the mechanical generalized
     // strain increment from the base state and deformation_gradient_increment
     // is the matching first variation of F. Constitutive history remains read-only.
-    [[nodiscard]] virtual VolumeStressCauchy recover_stress(
+    [[nodiscard]] virtual CauchyStress       recover_stress(
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_base,

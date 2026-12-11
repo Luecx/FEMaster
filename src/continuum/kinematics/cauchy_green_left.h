@@ -1,17 +1,17 @@
 /**
- * @file left_cauchy_green.h
+ * @file cauchy_green_left.h
  * @brief Declares the left Cauchy-Green tensor b = F F^T.
  *
  * b is the spatial counterpart of C. It acts on current line elements and is the
  * natural input of spatially formulated hyperelastic models, for example
- * Neo-Hooke written in terms of b and J. It shares eigenvalues and invariants
- * with C, which are provided by the common `CauchyGreen` base.
+ * Neo-Hooke written in terms of b and J. It shares eigenvalues, invariants and
+ * the volume ratio with C, which are provided by the common `CauchyGreen` base.
  *
- * @see left_cauchy_green.cpp
+ * @see cauchy_green_left.cpp
  * @see cauchy_green.h
  *
  * @author Finn Eggers
- * @date 10.12.2026
+ * @date 11.12.2026
  */
 
 #pragma once

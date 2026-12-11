@@ -55,17 +55,17 @@ struct NeoHookeElasticity : Elasticity {
 
     // Full finite-strain response. Green-Lagrange strain is mapped to C = I+2E;
     // the expensive analytic tangent is assembled only when requested.
-    void evaluate(const VolumeStrainGreenLagrange& strain,
+    void evaluate(const GreenLagrangeStrain&       strain,
                   const Precision*                 old_state,
                   Precision*                       new_state,
-                  VolumeStressPK2&                 stress,
+                  PK2Stress&                       stress,
                   Mat6*                            tangent = nullptr) const override;
 
 private:
     // Evaluate full PK2 stress from a positive-definite right Cauchy-Green
     // tensor. The analytic dS/dE matrix is assembled only for a non-null tangent.
     void evaluate_full(const RightCauchyGreen& right_cauchy_green,
-                       VolumeStressPK2&        stress,
+                       PK2Stress&              stress,
                        Mat6*                   tangent = nullptr) const;
 };
 

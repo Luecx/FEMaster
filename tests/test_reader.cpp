@@ -28,8 +28,8 @@
 #include "../src/loadcase/linear_harmonic.h"
 #include "../src/loadcase/nonlinear_static.h"
 #include "../src/material/orthotropic_elasticity.h"
-#include "../src/continuum/strain/volume_strain_green_lagrange.h"
-#include "../src/continuum/stress/volume_stress_pk2.h"
+#include "../src/continuum/strain/strain_green_lagrange.h"
+#include "../src/continuum/stress/stress_pk2.h"
 #include "../src/model/model.h"
 #include "../src/section/section_solid.h"
 #include "../src/model/solid/c3d5.h"
@@ -862,15 +862,15 @@ TEST(Materials_Orthotropic, TransverseShellShearUsesXzThenYz) {
         12.0, 13.0, 23.0
     );
 
-    VolumeStrainGreenLagrange strain;
-    VolumeStressPK2           stress;
-    Mat6                      tangent;
+    GreenLagrangeStrain strain;
+    PK2Stress           stress;
+    Mat6                tangent;
     Precision old_state = Precision(0);
     Precision new_state = Precision(0);
     ortho.evaluate_plane_stress(strain, &old_state, &new_state, stress, &tangent);
 
-    constexpr Index YZ = static_cast<Index>(VolumeStress::Component::YZ);
-    constexpr Index XZ = static_cast<Index>(VolumeStress::Component::XZ);
+    constexpr Index YZ = static_cast<Index>(Stress::Component::YZ);
+    constexpr Index XZ = static_cast<Index>(Stress::Component::XZ);
 
     EXPECT_NEAR(tangent(XZ, XZ), 13.0, 1e-12);
     EXPECT_NEAR(tangent(YZ, YZ), 23.0, 1e-12);

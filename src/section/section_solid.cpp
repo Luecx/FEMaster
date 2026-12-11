@@ -62,13 +62,13 @@ Mat3 SolidSection::section_orientation_basis(const Vec3& position_reference) con
  * @param stress_global PK2 stress in global reference coordinates.
  * @param tangent_global Consistent global tangent `dS/dE`.
  */
-void SolidSection::evaluate(const Vec3&                      position_reference,
-                            const Mat3&                      additional_rotation,
-                            const VolumeStrainGreenLagrange& strain_global,
-                            const Precision*                 old_state,
-                            Precision*                       new_state,
-                            VolumeStressPK2&                 stress_global,
-                            Mat6&                            tangent_global) const {
+void SolidSection::evaluate(const Vec3&                position_reference,
+                            const Mat3&                additional_rotation,
+                            const GreenLagrangeStrain& strain_global,
+                            const Precision*           old_state,
+                            Precision*                 new_state,
+                            PK2Stress&                 stress_global,
+                            Mat6&                      tangent_global) const {
     evaluate(
         position_reference,
         additional_rotation,
@@ -97,13 +97,13 @@ void SolidSection::evaluate(const Vec3&                      position_reference,
  * @param stress_global PK2 stress returned in global reference coordinates.
  * @param tangent_global Optional consistent global material tangent `dS/dE`.
  */
-void SolidSection::evaluate(const Vec3&                      position_reference,
-                            const Mat3&                      additional_rotation,
-                            const VolumeStrainGreenLagrange& strain_global,
-                            const Precision*                 old_state,
-                            Precision*                       new_state,
-                            VolumeStressPK2&                 stress_global,
-                            Mat6*                            tangent_global) const {
+void SolidSection::evaluate(const Vec3&                position_reference,
+                            const Mat3&                additional_rotation,
+                            const GreenLagrangeStrain& strain_global,
+                            const Precision*           old_state,
+                            Precision*                 new_state,
+                            PK2Stress&                 stress_global,
+                            Mat6*                      tangent_global) const {
     // Validate the exact finite-strain constitutive pair before transformation.
     logging::error(material_ && material_->has_elasticity(),
         "SolidSection requires a material with elasticity");
@@ -113,19 +113,19 @@ void SolidSection::evaluate(const Vec3&                      position_reference,
     const Mat3 material_basis =
         section_orientation_basis(position_reference) * additional_rotation;
     const Mat6 strain_transform =
-        VolumeStrainGreenLagrange::get_transformation_matrix(Mat3::Identity(), material_basis);
+        GreenLagrangeStrain::get_transformation_matrix(Mat3::Identity(), material_basis);
     const Mat6 stress_transform =
-        VolumeStress::get_transformation_matrix(material_basis, Mat3::Identity());
+        Stress::get_transformation_matrix(material_basis, Mat3::Identity());
 
     // Materialize the transformed strain vector before constructing the typed
     // Green-Lagrange strain. This selects the Vec6 constructor unambiguously.
     const Vec6 strain_material_values = strain_transform * strain_global.voigt();
-    const VolumeStrainGreenLagrange strain_material(strain_material_values);
+    const GreenLagrangeStrain strain_material(strain_material_values);
 
     // Forward tangent optionality into the material evaluation. The local tangent
     // object is touched only when global tangent output is requested.
-    VolumeStressPK2 stress_material;
-    Mat6            tangent_material;
+    PK2Stress stress_material;
+    Mat6      tangent_material;
 
     elasticity->evaluate(
         strain_material,
@@ -139,7 +139,7 @@ void SolidSection::evaluate(const Vec3&                      position_reference,
     // The explicit Vec6 temporary avoids ambiguous conversion of an unevaluated
     // Eigen product to either the tensor or Voigt stress constructor.
     const Vec6 stress_global_values = stress_transform * stress_material.voigt();
-    stress_global = VolumeStressPK2(stress_global_values);
+    stress_global = PK2Stress(stress_global_values);
 
     if (tangent_global != nullptr) {
         *tangent_global = stress_transform * tangent_material * strain_transform;
@@ -187,9 +187,9 @@ std::array<Mat6, 3> SolidSection::tangent_rotation_derivatives(
     // Evaluate the local material tangent at zero strain. This sensitivity cannot
     // use a stress-only constitutive query because C_material is the differentiated
     // operator's central factor.
-    VolumeStrainGreenLagrange zero_strain;
-    VolumeStressPK2            zero_stress;
-    Mat6                       tangent_material;
+    GreenLagrangeStrain zero_strain;
+    PK2Stress           zero_stress;
+    Mat6                tangent_material;
 
     elasticity->evaluate(
         zero_strain,
@@ -209,9 +209,9 @@ std::array<Mat6, 3> SolidSection::tangent_rotation_derivatives(
 
     // Build the current strain and stress transformation operators.
     const Mat6 strain_transform =
-        VolumeStrainGreenLagrange::get_transformation_matrix(Mat3::Identity(), material_basis);
+        GreenLagrangeStrain::get_transformation_matrix(Mat3::Identity(), material_basis);
     const Mat6 stress_transform =
-        VolumeStress::get_transformation_matrix(material_basis, Mat3::Identity());
+        Stress::get_transformation_matrix(material_basis, Mat3::Identity());
 
     // Differentiate T_strain column-by-column by transforming one unit global
     // engineering strain tensor through Q^T E Q.
@@ -222,12 +222,12 @@ std::array<Mat6, 3> SolidSection::tangent_rotation_derivatives(
             Vec6 unit = Vec6::Zero();
             unit(component) = Precision(1);
 
-            const Mat3 global_tensor = VolumeStrainGreenLagrange(unit).tensor();
+            const Mat3 global_tensor = GreenLagrangeStrain(unit).tensor();
             const Mat3 local_derivative =
                 material_basis_derivative.transpose() * global_tensor * material_basis
                 + material_basis.transpose() * global_tensor * material_basis_derivative;
 
-            derivative.col(component) = VolumeStrainGreenLagrange(local_derivative).voigt();
+            derivative.col(component) = GreenLagrangeStrain(local_derivative).voigt();
         }
 
         return derivative;
@@ -242,12 +242,12 @@ std::array<Mat6, 3> SolidSection::tangent_rotation_derivatives(
             Vec6 unit = Vec6::Zero();
             unit(component) = Precision(1);
 
-            const Mat3 local_tensor = VolumeStress(unit).tensor();
+            const Mat3 local_tensor = Stress(unit).tensor();
             const Mat3 global_derivative =
                 material_basis_derivative * local_tensor * material_basis.transpose()
                 + material_basis * local_tensor * material_basis_derivative.transpose();
 
-            derivative.col(component) = VolumeStress(global_derivative).voigt();
+            derivative.col(component) = Stress(global_derivative).voigt();
         }
 
         return derivative;

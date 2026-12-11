@@ -1,33 +1,34 @@
 /**
  * @file deformation_gradient.cpp
- * @brief Implements the typed deformation gradient and its derived metrics.
+ * @brief Implements the typed deformation gradient and its derived quantities.
  *
- * All conversions are written out with the continuum-mechanics formula next to
- * the code, so the kinematic chain from F to metrics and strains can be read
- * without consulting the header.
+ * Every conversion is written out with its continuum-mechanics formula, so the
+ * kinematic chain from F to metrics, strains and multiplicative factors can be
+ * read without consulting the header.
  *
  * @see deformation_gradient.h
  *
  * @author Finn Eggers
- * @date 10.12.2026
+ * @date 11.12.2026
  */
 
 #include "deformation_gradient.h"
 
-#include "left_cauchy_green.h"
-#include "right_cauchy_green.h"
-#include "../strain/volume_strain_green_lagrange.h"
-#include "../strain/volume_strain_hencky.h"
+#include "cauchy_green_left.h"
+#include "cauchy_green_right.h"
+#include "../strain/strain_green_lagrange.h"
+#include "../strain/strain_hencky.h"
 
 #include <Eigen/LU>
 
 namespace fem {
 
-// Store the supplied gradient as given; admissibility is checked by the caller
+// Stores the supplied gradient as given. Admissibility (det F > 0) is checked
+// by the caller that formed F, because only it knows the element or point.
 DeformationGradient::DeformationGradient(const Mat3& tensor)
     : tensor_(tensor) {}
 
-// Expose the full tensor for linearizations that operate on raw matrices
+// Exposes the full tensor for linearizations that operate on raw matrices.
 const Mat3& DeformationGradient::tensor() const {
     return tensor_;
 }
@@ -36,94 +37,82 @@ Mat3& DeformationGradient::tensor() {
     return tensor_;
 }
 
-/**
- * @brief Returns the local volume ratio J = det(F).
- *
- * J relates current to reference volume elements, dv = J dV. Physically
- * admissible deformations require J > 0.
- *
- * @return Determinant of the deformation gradient.
- */
+// Local volume ratio J = det(F).
+//
+// A reference volume element dV maps onto the current volume element
+//
+//     dv = J dV,
+//
+// so J > 0 is required for every physically admissible deformation, J = 1
+// marks an isochoric deformation and J < 1 a compression.
 Precision DeformationGradient::jacobian() const {
     return tensor_.determinant();
 }
 
-/**
- * @brief Returns the inverse deformation gradient F^-1.
- *
- * The inverse is returned as a plain tensor rather than as a deformation
- * gradient, because it maps in the opposite direction (current to reference)
- * and is only ever used as an operator inside push-forward and pull-back
- * formulas.
- *
- * @return Inverse of the stored tensor.
- */
+// Inverse deformation gradient F^-1.
+//
+// F maps reference onto current line elements, dx = F dX, so the inverse maps
+// them back, dX = F^-1 dx. It is returned as a plain tensor instead of a
+// deformation gradient because it is only used as an operator inside
+// push-forward and pull-back formulas, never as a deformation state.
 Mat3 DeformationGradient::inverse() const {
     return tensor_.inverse();
 }
 
-/**
- * @brief Builds the right Cauchy-Green tensor C = F^T F.
- *
- * C is the metric of the current configuration expressed on reference line
- * elements. It is symmetric and positive definite for admissible F and is
- * independent of rigid rotations applied after the deformation.
- *
- * @return Material metric C in the reference basis.
- */
+// Right Cauchy-Green tensor C = F^T F.
+//
+// The squared current length of a reference line element follows as
+//
+//     |dx|^2 = dx . dx = dX . (F^T F) dX = dX . C dX,
+//
+// so C is the metric of the current configuration expressed on reference line
+// elements. With the polar decomposition F = R U the rotation cancels,
+// C = U^T R^T R U = U^2, so C is unaffected by rigid rotations applied after the
+// deformation. C is symmetric and positive definite for admissible F.
 RightCauchyGreen DeformationGradient::right_cauchy_green() const {
-    // Pull the current metric back onto reference line elements
-    return RightCauchyGreen(tensor_.transpose() * tensor_);
+    // Contract both factors over the current index: C_IJ = F_kI F_kJ
+    return RightCauchyGreen(Mat3(tensor_.transpose() * tensor_));
 }
 
-/**
- * @brief Builds the left Cauchy-Green tensor b = F F^T.
- *
- * b is the spatial counterpart of C. It shares its eigenvalues with C, but its
- * eigenvectors are the rotated principal directions in the current configuration.
- *
- * @return Spatial metric b in the current basis.
- */
+// Left Cauchy-Green tensor b = F F^T.
+//
+// b is the spatial counterpart of C. With F = V R it equals b = V^2, so it
+// carries the same principal stretches as C, but its eigenvectors are the
+// principal directions rotated into the current configuration.
 LeftCauchyGreen DeformationGradient::left_cauchy_green() const {
-    // Push the reference metric forward onto current line elements
-    return LeftCauchyGreen(tensor_ * tensor_.transpose());
+    // Contract both factors over the reference index: b_ij = F_iK F_jK
+    return LeftCauchyGreen(Mat3(tensor_ * tensor_.transpose()));
 }
 
 // Green-Lagrange strain follows from the material metric, E = 0.5 * (C - I)
-VolumeStrainGreenLagrange DeformationGradient::green_lagrange() const { return right_cauchy_green().green_lagrange(); }
+GreenLagrangeStrain DeformationGradient::green_lagrange() const { return right_cauchy_green().green_lagrange(); }
 
 // Hencky strain follows from the material metric, H = 0.5 * ln(C) = ln(U)
-VolumeStrainHencky DeformationGradient::hencky() const { return right_cauchy_green().hencky(); }
+HenckyStrain DeformationGradient::hencky() const { return right_cauchy_green().hencky(); }
 
-/**
- * @brief Recovers the elastic factor of the multiplicative split.
- *
- *     F = Fe Fp    =>    Fe = F Fp^-1
- *
- * Fe maps the intermediate (stress-free) configuration onto the current
- * configuration. The plastic factor must be invertible.
- *
- * @param Fp Plastic deformation gradient of the split.
- * @return Elastic deformation gradient Fe.
- */
+// Elastic factor of the multiplicative split F = Fe Fp.
+//
+// Fp maps the reference configuration onto the stress-free intermediate
+// configuration, Fe maps the intermediate onto the current configuration.
+// Multiplying the split with Fp^-1 from the right isolates the elastic part,
+//
+//     F Fp^-1 = Fe Fp Fp^-1 = Fe.
+//
+// The plastic factor must be invertible.
 DeformationGradient DeformationGradient::elastic_part(const DeformationGradient& Fp) const {
-    // Remove the plastic mapping from the right
+    // Remove the plastic mapping from the right: Fe = F Fp^-1
     return DeformationGradient(Mat3(tensor_ * Fp.inverse()));
 }
 
-/**
- * @brief Recovers the plastic factor of the multiplicative split.
- *
- *     F = Fe Fp    =>    Fp = Fe^-1 F
- *
- * Fp maps the reference configuration onto the intermediate configuration.
- * The elastic factor must be invertible.
- *
- * @param Fe Elastic deformation gradient of the split.
- * @return Plastic deformation gradient Fp.
- */
+// Plastic factor of the multiplicative split F = Fe Fp.
+//
+// Multiplying the split with Fe^-1 from the left isolates the plastic part,
+//
+//     Fe^-1 F = Fe^-1 Fe Fp = Fp.
+//
+// The elastic factor must be invertible.
 DeformationGradient DeformationGradient::plastic_part(const DeformationGradient& Fe) const {
-    // Remove the elastic mapping from the left
+    // Remove the elastic mapping from the left: Fp = Fe^-1 F
     return DeformationGradient(Mat3(Fe.inverse() * tensor_));
 }
 

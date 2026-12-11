@@ -24,7 +24,7 @@
 
 namespace fem {
 
-struct VolumeStrainGreenLagrange;
+struct GreenLagrangeStrain;
 
 // Section-level membrane, bending and transverse-shear strain state
 struct ShellGeneralizedStrain {
@@ -66,7 +66,7 @@ struct ShellGeneralizedStrain {
     [[nodiscard]] static Mat8            transformation(const Mat2& rotation);
 
     // Reconstructs the material-point Green-Lagrange strain at thickness coordinate z
-    [[nodiscard]] VolumeStrainGreenLagrange at_thickness(Precision z) const;
+    [[nodiscard]] GreenLagrangeStrain at_thickness(Precision z) const;
 
     // Linear map from generalized components to material Voigt strain at z
     [[nodiscard]] static StaticMatrix<6, 8> thickness_map(Precision z);

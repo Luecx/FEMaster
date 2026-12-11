@@ -15,8 +15,8 @@
 
 #include "lamina_elasticity.h"
 
-#include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/volume_stress_pk2.h"
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
 
 namespace fem::material {
@@ -68,19 +68,19 @@ LaminaElasticity::LaminaElasticity(Precision E1,
  * @param stress Second Piola-Kirchhoff stress with S33 = 0.
  * @param tangent Optional condensed material derivative.
  */
-void LaminaElasticity::evaluate_plane_stress(const VolumeStrainGreenLagrange& strain,
-                                             const Precision*                 old_state,
-                                             Precision*                       new_state,
-                                             VolumeStressPK2&                 stress,
-                                             Mat6*                            tangent) const {
+void LaminaElasticity::evaluate_plane_stress(const GreenLagrangeStrain& strain,
+                                             const Precision*           old_state,
+                                             Precision*                 new_state,
+                                             PK2Stress&                 stress,
+                                             Mat6*                      tangent) const {
     (void) old_state;
     (void) new_state;
 
-    constexpr Index XX = static_cast<Index>(VolumeStress::Component::XX);
-    constexpr Index YY = static_cast<Index>(VolumeStress::Component::YY);
-    constexpr Index YZ = static_cast<Index>(VolumeStress::Component::YZ);
-    constexpr Index XZ = static_cast<Index>(VolumeStress::Component::XZ);
-    constexpr Index XY = static_cast<Index>(VolumeStress::Component::XY);
+    constexpr Index XX = static_cast<Index>(Stress::Component::XX);
+    constexpr Index YY = static_cast<Index>(Stress::Component::YY);
+    constexpr Index YZ = static_cast<Index>(Stress::Component::YZ);
+    constexpr Index XZ = static_cast<Index>(Stress::Component::XZ);
+    constexpr Index XY = static_cast<Index>(Stress::Component::XY);
 
     // Reciprocal Poisson ratio and plane-stress denominator
     const Precision nu21  = nu12 * E2 / E1;
@@ -96,7 +96,7 @@ void LaminaElasticity::evaluate_plane_stress(const VolumeStrainGreenLagrange& st
     material_tangent(XZ, XZ) = G13;
     material_tangent(YZ, YZ) = G23;
 
-    stress = VolumeStressPK2(Vec6(material_tangent * strain.voigt()));
+    stress = PK2Stress(Vec6(material_tangent * strain.voigt()));
 
     if (tangent != nullptr) {
         *tangent = material_tangent;
