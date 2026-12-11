@@ -81,11 +81,13 @@ NeoHookeElasticity::NeoHookeElasticity(Precision c10_in, Precision d1_in)
  * @param stress Second Piola-Kirchhoff stress in the material basis.
  * @param tangent Optional consistent derivative `dS/dE`.
  */
-void NeoHookeElasticity::evaluate_impl(const GreenLagrangeStrain& strain,
-                                  const Precision*           old_state,
-                                  Precision*                 new_state,
-                                  PK2Stress&                 stress,
-                                  Mat6*                      tangent) const {
+void NeoHookeElasticity::evaluate_impl(
+    const GreenLagrangeStrain& strain,
+    const Precision* old_state,
+    Precision* new_state,
+    PK2Stress& stress,
+    Mat6* tangent
+) const {
     (void) old_state;
     (void) new_state;
 

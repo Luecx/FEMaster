@@ -47,5 +47,4 @@ LaminaElasticity::LaminaElasticity(
         "LaminaElasticity: nu12^2 E2/E1 must be smaller than 1");
 }
 
-
 } // namespace fem::material

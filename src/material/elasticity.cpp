@@ -34,11 +34,13 @@ void Elasticity::initialize_state(Precision* state) const {
 /**
  * @brief Evaluates the three-dimensional response with a symmetric tangent.
  */
-void Elasticity::evaluate_volume(const GreenLagrangeStrain& strain,
-                          const Precision*           old_state,
-                          Precision*                 new_state,
-                          PK2Stress&                 stress,
-                          Mat6*                      tangent) const {
+void Elasticity::evaluate_volume(
+    const GreenLagrangeStrain& strain,
+    const Precision* old_state,
+    Precision* new_state,
+    PK2Stress& stress,
+    Mat6* tangent
+) const {
     evaluate_impl(strain, old_state, new_state, stress, tangent);
 
     if (tangent != nullptr) {
@@ -60,11 +62,13 @@ void Elasticity::evaluate_volume(const GreenLagrangeStrain& strain,
  * @param stress Output PK2 stress with S_33 = 0.
  * @param tangent Optional condensed tangent dS/dE with zero zz row and column.
  */
-void Elasticity::evaluate_plane_stress(const GreenLagrangeStrain& strain,
-                                       const Precision*           old_state,
-                                       Precision*                 new_state,
-                                       PK2Stress&                 stress,
-                                       Mat6*                      tangent) const {
+void Elasticity::evaluate_plane_stress(
+    const GreenLagrangeStrain& strain,
+    const Precision* old_state,
+    Precision* new_state,
+    PK2Stress& stress,
+    Mat6* tangent
+) const {
     // Only the thickness-normal strain is free under plane stress
     static const std::vector<Index> free_components = {
         static_cast<Index>(Stress::Component::ZZ)
@@ -86,11 +90,13 @@ void Elasticity::evaluate_plane_stress(const GreenLagrangeStrain& strain,
  * @param stress Output PK2 stress with S_xx as the only non-zero component.
  * @param tangent Optional condensed tangent dS/dE with only the xx entry non-zero.
  */
-void Elasticity::evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
-                                          const Precision*           old_state,
-                                          Precision*                 new_state,
-                                          PK2Stress&                 stress,
-                                          Mat6*                      tangent) const {
+void Elasticity::evaluate_uniaxial_stress(
+    const GreenLagrangeStrain& strain,
+    const Precision* old_state,
+    Precision* new_state,
+    PK2Stress& stress,
+    Mat6* tangent
+) const {
     // Every component except the axial normal strain is free
     static const std::vector<Index> free_components = {
         static_cast<Index>(Stress::Component::YY),
@@ -148,12 +154,14 @@ void Elasticity::evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
  * @param tangent Optional condensed tangent dS/dE with zero rows and columns at the free components.
  * @param free_components Voigt indices of the stress-free strain components.
  */
-void Elasticity::evaluate_reduced(const GreenLagrangeStrain& strain,
-                                    const Precision*           old_state,
-                                    Precision*                 new_state,
-                                    PK2Stress&                 stress,
-                                    Mat6*                      tangent,
-                                    const std::vector<Index>&  free_components) const {
+void Elasticity::evaluate_reduced(
+    const GreenLagrangeStrain& strain,
+    const Precision* old_state,
+    Precision* new_state,
+    PK2Stress& stress,
+    Mat6* tangent,
+    const std::vector<Index>& free_components
+) const {
     // ---------------------------------------------------------------------
     // Iteration controls and work arrays of the free components
     // ---------------------------------------------------------------------
@@ -163,7 +171,21 @@ void Elasticity::evaluate_reduced(const GreenLagrangeStrain& strain,
     constexpr Index     max_halvings   = 20;
     constexpr Precision tolerance      = Precision(1e-10);
 
+    // Public reductions accept arbitrary distinct Voigt indices.
+    bool free_mask[6] = {};
+    for (Index component : free_components) {
+        logging::error(component >= 0 && component < 6,
+            "Elasticity: invalid free stress component");
+        logging::error(!free_mask[component],
+            "Elasticity: duplicate free stress component");
+        free_mask[component] = true;
+    }
+
     const Index free_count = static_cast<Index>(free_components.size());
+    if (free_count == 0) {
+        evaluate_volume(strain, old_state, new_state, stress, tangent);
+        return;
+    }
 
     Mat6          full_tangent;
     DynamicVector free_stress (free_count);
@@ -211,7 +233,7 @@ void Elasticity::evaluate_reduced(const GreenLagrangeStrain& strain,
             // Start one unit above the bound: C33 = lower + 1, E33 = lower / 2.
             const Precision lower = shear.dot(llt.solve(shear));
             strain_voigt(free_components[0]) = Precision(0.5) * lower;
-        } else if (free_count == 5) {
+        } else if (free_count == 5 && !free_mask[static_cast<Index>(Stress::Component::XX)]) {
             // Uniaxial stress: a diagonal metric with unit lateral entries
             // is admissible whenever the prescribed axial metric is positive.
             for (Index component : free_components) {

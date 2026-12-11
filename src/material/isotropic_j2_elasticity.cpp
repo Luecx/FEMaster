@@ -233,11 +233,13 @@ void IsotropicJ2Elasticity::initialize_state(Precision* state) const {
  * @param stress Second Piola-Kirchhoff stress.
  * @param tangent Optional exact algorithmic derivative `dS/dE`.
  */
-void IsotropicJ2Elasticity::evaluate_impl(const GreenLagrangeStrain& strain,
-                                     const Precision*           old_state,
-                                     Precision*                 new_state,
-                                     PK2Stress&                 stress,
-                                     Mat6*                      tangent) const {
+void IsotropicJ2Elasticity::evaluate_impl(
+    const GreenLagrangeStrain& strain,
+    const Precision* old_state,
+    Precision* new_state,
+    PK2Stress& stress,
+    Mat6* tangent
+) const {
     // Reconstruct a private working state directly from the committed row.
     State state{
         old_state[0],
