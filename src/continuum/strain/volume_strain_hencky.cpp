@@ -78,12 +78,28 @@ RightCauchyGreen VolumeStrainHencky::right_cauchy_green() const {
     return RightCauchyGreen(metric);
 }
 
-// Remove the spherical part of the logarithmic strain tensor.
+/**
+ * @brief Returns the deviatoric (isochoric) part of the Hencky strain.
+ *
+ *     dev(H) = H - tr(H) / 3 I
+ *
+ * Because tr(H) = ln(J), the split H = dev(H) + ln(J) / 3 I separates the
+ * isochoric and volumetric deformation exactly, not only to first order.
+ *
+ * @return Trace-free logarithmic strain.
+ */
 VolumeStrainHencky VolumeStrainHencky::deviator() const {
+    // Remove the spherical part from the diagonal
     return VolumeStrainHencky(Mat3(tensor() - (volumetric() / Precision(3)) * Mat3::Identity()));
 }
 
-// The trace of the logarithmic strain equals ln(J).
+/**
+ * @brief Returns the volumetric logarithmic strain.
+ *
+ *     tr(H) = 0.5 * ln(det C) = ln(J)
+ *
+ * @return Logarithm of the volume ratio.
+ */
 Precision VolumeStrainHencky::volumetric() const {
     return tensor().trace();
 }

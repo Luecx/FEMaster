@@ -648,29 +648,7 @@ FiniteResponse integrate_finite_strain(const VolumeStrainGreenLagrange& green_la
     // Isotropic plasticity does not depend on plastic rotation, so the symmetric
     // positive-definite square root is a valid and convenient representative.
     // -------------------------------------------------------------------------
-    Eigen::SelfAdjointEigenSolver<Mat3> cp_solver(Cp_old.tensor());
-    logging::error(cp_solver.info() == Eigen::Success,
-        "J2: eigendecomposition failed for committed plastic metric");
-
-    const Vec3 cp_eigenvalues = cp_solver.eigenvalues();
-    const Precision cp_scale = std::max(
-        Precision(1), cp_eigenvalues.cwiseAbs().maxCoeff()
-    );
-    logging::error(cp_eigenvalues.minCoeff()
-                   > Precision(100) * std::numeric_limits<Precision>::epsilon() * cp_scale,
-        "J2: committed plastic metric is not positive definite");
-
-    Vec3 sqrt_cp_eigenvalues;
-    sqrt_cp_eigenvalues(0) = std::sqrt(cp_eigenvalues(0));
-    sqrt_cp_eigenvalues(1) = std::sqrt(cp_eigenvalues(1));
-    sqrt_cp_eigenvalues(2) = std::sqrt(cp_eigenvalues(2));
-
-    Mat3 plastic_stretch = cp_solver.eigenvectors()
-                         * sqrt_cp_eigenvalues.asDiagonal()
-                         * cp_solver.eigenvectors().transpose();
-    plastic_stretch      = Precision(0.5)
-                         * (plastic_stretch + plastic_stretch.transpose());
-    result.Fp_old        = DeformationGradient(plastic_stretch);
+    result.Fp_old = Cp_old.stretch();
 
     // -------------------------------------------------------------------------
     // Evaluate the elastic trial state x = 0.

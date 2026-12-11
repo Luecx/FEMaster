@@ -92,18 +92,38 @@ LeftCauchyGreen DeformationGradient::left_cauchy_green() const {
 // Green-Lagrange strain follows from the material metric, E = 0.5 * (C - I)
 VolumeStrainGreenLagrange DeformationGradient::green_lagrange() const { return right_cauchy_green().green_lagrange(); }
 
-// Material logarithmic strain H = ln(U)
-VolumeStrainHencky DeformationGradient::hencky() const {
-    return right_cauchy_green().hencky();
-}
+// Hencky strain follows from the material metric, H = 0.5 * ln(C) = ln(U)
+VolumeStrainHencky DeformationGradient::hencky() const { return right_cauchy_green().hencky(); }
 
-// Recover Fe from F = Fe Fp
+/**
+ * @brief Recovers the elastic factor of the multiplicative split.
+ *
+ *     F = Fe Fp    =>    Fe = F Fp^-1
+ *
+ * Fe maps the intermediate (stress-free) configuration onto the current
+ * configuration. The plastic factor must be invertible.
+ *
+ * @param Fp Plastic deformation gradient of the split.
+ * @return Elastic deformation gradient Fe.
+ */
 DeformationGradient DeformationGradient::elastic_part(const DeformationGradient& Fp) const {
+    // Remove the plastic mapping from the right
     return DeformationGradient(Mat3(tensor_ * Fp.inverse()));
 }
 
-// Recover Fp from F = Fe Fp
+/**
+ * @brief Recovers the plastic factor of the multiplicative split.
+ *
+ *     F = Fe Fp    =>    Fp = Fe^-1 F
+ *
+ * Fp maps the reference configuration onto the intermediate configuration.
+ * The elastic factor must be invertible.
+ *
+ * @param Fe Elastic deformation gradient of the split.
+ * @return Plastic deformation gradient Fp.
+ */
 DeformationGradient DeformationGradient::plastic_part(const DeformationGradient& Fe) const {
+    // Remove the elastic mapping from the left
     return DeformationGradient(Mat3(Fe.inverse() * tensor_));
 }
 

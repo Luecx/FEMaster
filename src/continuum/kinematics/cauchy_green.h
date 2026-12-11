@@ -31,6 +31,8 @@
 
 namespace fem {
 
+struct DeformationGradient;
+
 /**
  * @brief Common storage and invariants of the Cauchy-Green deformation tensors.
  *
@@ -49,16 +51,16 @@ struct CauchyGreen {
     [[nodiscard]] Mat3&       tensor();
 
     // Returns the volume ratio J = sqrt(det)
-    [[nodiscard]] Precision   jacobian()   const;
+    [[nodiscard]] Precision           jacobian()   const;
 
     // Returns the inverse metric
-    [[nodiscard]] Mat3        inverse()    const;
+    [[nodiscard]] Mat3                inverse()    const;
 
     // Returns the principal invariants [I1, I2, I3]
-    [[nodiscard]] Vec3        invariants() const;
+    [[nodiscard]] Vec3                invariants() const;
 
     // Returns the positive-definite square root: U = sqrt(C) or V = sqrt(b)
-    [[nodiscard]] Mat3 stretch() const;
+    [[nodiscard]] DeformationGradient stretch()    const;
 
 protected:
     // Symmetric metric tensor

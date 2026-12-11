@@ -10,12 +10,15 @@
 
 #include "cauchy_green.h"
 
+#include "deformation_gradient.h"
 #include "../../core/logging.h"
 
-#include <Eigen/LU>
 #include <Eigen/Eigenvalues>
+#include <Eigen/LU>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace fem {
 
@@ -73,18 +76,45 @@ Vec3 CauchyGreen::invariants() const {
     return Vec3(first, second, third);
 }
 
-// Evaluate the principal square root of the symmetric positive-definite metric.
-Mat3 CauchyGreen::stretch() const {
+/**
+ * @brief Returns the symmetric positive-definite square root of the metric.
+ *
+ *     C = U^2,    b = V^2
+ *
+ * U and V are the right and left stretch tensors of the polar decomposition
+ * F = R U = V R. Both are deformation gradients themselves, which is why the
+ * result is returned as `DeformationGradient`. The root is evaluated
+ * spectrally:
+ *
+ *     C = Q diag(c_i) Q^T    =>    U = Q diag(sqrt(c_i)) Q^T
+ *
+ * Positive definiteness is checked relative to the largest principal value, so
+ * nearly singular metrics are rejected before the root loses accuracy.
+ *
+ * @return Stretch tensor U for C, or V for b.
+ */
+DeformationGradient CauchyGreen::stretch() const {
+    // Decompose the symmetric metric into principal values and directions
     Eigen::SelfAdjointEigenSolver<Mat3> solver(tensor_);
     logging::error(solver.info() == Eigen::Success,
         "CauchyGreen: eigendecomposition failed during stretch evaluation");
-    logging::error(solver.eigenvalues().minCoeff() > Precision(0),
+
+    // Every principal value must be clearly positive relative to the metric scale
+    const Vec3      eigenvalues = solver.eigenvalues();
+    const Precision scale       = std::max(Precision(1), eigenvalues.cwiseAbs().maxCoeff());
+    logging::error(eigenvalues.minCoeff()
+                   > Precision(100) * std::numeric_limits<Precision>::epsilon() * scale,
         "CauchyGreen: metric is not positive definite");
 
-    const Mat3 stretch = solver.eigenvectors()
-                       * solver.eigenvalues().cwiseSqrt().asDiagonal()
-                       * solver.eigenvectors().transpose();
-    return Precision(0.5) * (stretch + stretch.transpose());
+    // Rotate the principal stretches back into the basis of the metric
+    Mat3 stretch = solver.eigenvectors()
+                 * eigenvalues.cwiseSqrt().asDiagonal()
+                 * solver.eigenvectors().transpose();
+
+    // Remove round-off asymmetry introduced by the spectral reconstruction
+    stretch = Precision(0.5) * (stretch + stretch.transpose());
+
+    return DeformationGradient(stretch);
 }
 
 } // namespace fem

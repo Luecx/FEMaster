@@ -53,26 +53,26 @@ struct DeformationGradient {
     [[nodiscard]] Mat3&       tensor();
 
     // Returns the volume ratio J = det(F)
-    [[nodiscard]] Precision                 jacobian()           const;
+    [[nodiscard]] Precision                 jacobian()                                    const;
 
     // Returns the inverse F^-1, which maps current back to reference line elements
-    [[nodiscard]] Mat3                      inverse()            const;
+    [[nodiscard]] Mat3                      inverse()                                     const;
 
     // Returns the material metric C = F^T F
-    [[nodiscard]] RightCauchyGreen          right_cauchy_green() const;
+    [[nodiscard]] RightCauchyGreen          right_cauchy_green()                          const;
 
     // Returns the spatial metric b = F F^T
-    [[nodiscard]] LeftCauchyGreen           left_cauchy_green()  const;
+    [[nodiscard]] LeftCauchyGreen           left_cauchy_green()                           const;
 
     // Returns E = 0.5 * (F^T F - I) in the reference basis
-    [[nodiscard]] VolumeStrainGreenLagrange green_lagrange()     const;
+    [[nodiscard]] VolumeStrainGreenLagrange green_lagrange()                              const;
 
     // Returns the material logarithmic strain H = 0.5 * ln(F^T F)
-    [[nodiscard]] VolumeStrainHencky hencky() const;
+    [[nodiscard]] VolumeStrainHencky        hencky()                                      const;
 
-    // Multiplicative split F = Fe Fp; supplied factor must be invertible
-    [[nodiscard]] DeformationGradient elastic_part(const DeformationGradient& Fp) const;
-    [[nodiscard]] DeformationGradient plastic_part(const DeformationGradient& Fe) const;
+    // Multiplicative split F = Fe Fp; the supplied factor must be invertible
+    [[nodiscard]] DeformationGradient       elastic_part(const DeformationGradient& Fp)   const;
+    [[nodiscard]] DeformationGradient       plastic_part(const DeformationGradient& Fe)   const;
 
 private:
     // Full deformation gradient F

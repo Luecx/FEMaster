@@ -46,10 +46,10 @@ struct VolumeStrainHencky : VolumeStrain {
                                                  const cos::Basis& to_basis) const;
 
     // Returns the trace-free logarithmic strain
-    [[nodiscard]] VolumeStrainHencky deviator() const;
+    [[nodiscard]] VolumeStrainHencky deviator()           const;
 
     // Returns the volumetric logarithmic strain tr(H) = ln(J)
-    [[nodiscard]] Precision volumetric() const;
+    [[nodiscard]] Precision          volumetric()         const;
 
     // Returns the material metric C = exp(2 H)
     [[nodiscard]] RightCauchyGreen   right_cauchy_green() const;
