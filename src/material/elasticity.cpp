@@ -156,7 +156,7 @@ void Elasticity::evaluate_reduced(
 
     // Repair an inadmissible starting metric by modifying only free strains.
     Vec6 E = strain.voigt();
-    if (!strain.is_admissible()) {
+    if (!strain.is_valid()) {
         if constexpr (N == 1) {
             // With C = [B b; b^T C33], positive definiteness requires
             // B > 0 and C33 > b^T B^-1 b. Choose C33 = 1 + b^T B^-1 b.
@@ -173,7 +173,7 @@ void Elasticity::evaluate_reduced(
             E.tail<5>().setZero();
         }
 
-        logging::error(GreenLagrangeStrain(E).is_admissible(),
+        logging::error(GreenLagrangeStrain(E).is_valid(),
             "Elasticity: no admissible initial metric for stress reduction");
     }
 
@@ -228,7 +228,7 @@ void Elasticity::evaluate_reduced(
     // metric C = I + 2E before evaluating the material law.
     const bool converged = solver.solve(
         q, evaluate,
-        [&](const Vector& q) { return strain_at(q).is_admissible(); }
+        [&](const Vector& q) { return strain_at(q).is_valid(); }
     );
 
     // Do not return an unconverged constitutive response.
