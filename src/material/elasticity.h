@@ -131,13 +131,14 @@ struct Elasticity : public Castable {
     // A is the 1x6 plane-stress or 5x6 uniaxial-stress selection matrix.
     // Its rows are orthonormal coordinate selectors; free rows and columns
     // of the returned tangent are zero.
+    template<int N>
     void evaluate_reduced(
         const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
         PK2Stress& stress,
         Mat6* tangent,
-        const SemiStaticMatrix<6>& A
+        const StaticMatrix<N, 6>& A
     ) const;
 };
 

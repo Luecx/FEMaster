@@ -14,12 +14,17 @@
 
 #include "elasticity.h"
 
+#include "../math/newton_solver.h"
+
 #include "../continuum/kinematics/cauchy_green_right.h"
 #include "../continuum/strain/strain_green_lagrange.h"
 #include "../continuum/stress/stress_pk2.h"
 
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
+
+#include <cmath>
+#include <limits>
 
 namespace fem::material {
 
@@ -69,7 +74,7 @@ void Elasticity::evaluate_plane_stress(
     PK2Stress& stress,
     Mat6* tangent
 ) const {
-    static const SemiStaticMatrix<6> A = (StaticMatrix<1, 6>() <<
+    static const StaticMatrix<1, 6> A = (StaticMatrix<1, 6>() <<
         0, 0, 1, 0, 0, 0
     ).finished();
 
@@ -96,7 +101,7 @@ void Elasticity::evaluate_uniaxial_stress(
     PK2Stress& stress,
     Mat6* tangent
 ) const {
-    static const SemiStaticMatrix<6> A = (StaticMatrix<5, 6>() <<
+    static const StaticMatrix<5, 6> A = (StaticMatrix<5, 6>() <<
         0, 1, 0, 0, 0, 0,
         0, 0, 1, 0, 0, 0,
         0, 0, 0, 1, 0, 0,
@@ -129,17 +134,18 @@ void Elasticity::evaluate_uniaxial_stress(
  * @param tangent Optional condensed and symmetrized material tangent.
  * @param A Plane-stress (1x6) or uniaxial-stress (5x6) coordinate selection matrix.
  */
+template<int N>
 void Elasticity::evaluate_reduced(
     const GreenLagrangeStrain& strain,
     const Precision* old_state,
     Precision* new_state,
     PK2Stress& stress,
     Mat6* tangent,
-    const SemiStaticMatrix<6>& A
+    const StaticMatrix<N, 6>& A
 ) const {
-    constexpr Index max_iterations = 50;
-    constexpr Index max_halvings = 20;
-    constexpr Precision tolerance = Precision(1e-10);
+    static_assert(N == 1 || N == 5);
+    using Vector = StaticVector<N>;
+    using Matrix = StaticMatrix<N, N>;
 
     Vec6 E = strain.voigt();
     Mat6 D;
@@ -159,7 +165,7 @@ void Elasticity::evaluate_reduced(
             return;
         }
 
-        if (A.rows() == 1) {
+        if constexpr (N == 1) {
             // Plane stress: repair C33 using the in-plane Schur complement.
             const Mat3 C = GreenLagrangeStrain(E).right_cauchy_green().tensor();
             const Mat2 B = C.topLeftCorner<2, 2>();
@@ -180,60 +186,71 @@ void Elasticity::evaluate_reduced(
             "Elasticity: no admissible initial metric for stress reduction");
     };
 
-    const auto evaluate = [&](const Vec6& values) -> DynamicVector {
+    initialize();
+    const Vec6 E_prescribed = P * E;
+    Vector q = A * E;
+    Precision scale = 1;
+
+    const auto evaluate = [&](const Vector& q, Vector& r, Matrix& J) {
+        const Vec6 values = E_prescribed + A.transpose() * q;
+
+        logging::error(admissible(values),
+            "Elasticity: inadmissible metric in stress reduction");
+
         evaluate_impl(
             GreenLagrangeStrain(values),
             old_state, new_state, stress, &D
         );
 
-        return A * stress.voigt();
+        r = A * stress.voigt();
+        J = A * D * A.transpose();
+        scale = J.diagonal().cwiseAbs().maxCoeff();
+        logging::error(scale > Precision(0) && std::isfinite(scale),
+            "Elasticity: invalid reduced tangent scale");
     };
 
-    const auto converged = [&](const DynamicVector& r) {
-        const DynamicMatrix Dff = A * D * A.transpose();
-        const Precision scale = Dff.diagonal().cwiseAbs().maxCoeff();
-        return r.norm() <= tolerance * scale;
-    };
+    const auto evaluate_residual = [&](const Vector& q, Vector& r) {
+        const Vec6 values = E_prescribed + A.transpose() * q;
 
-    const auto line_search = [&](const Vec6& dE, DynamicVector& r) {
-        Precision alpha = 1;
-
-        for (Index i = 0; i < max_halvings; ++i, alpha *= Precision(0.5)) {
-            const Vec6 trial = E + alpha * dE;
-
-            if (!admissible(trial)) {
-                continue;
-            }
-
-            const DynamicVector r_trial = evaluate(trial);
-
-            if (r_trial.norm() < r.norm() || converged(r_trial)) {
-                E = trial;
-                r = r_trial;
-                return;
-            }
+        if (!admissible(values)) {
+            r.setConstant(std::numeric_limits<Precision>::infinity());
+            return;
         }
 
-        logging::error(false,
-            "Elasticity: stress reduction found no admissible descent step");
+        // Trial evaluations must not overwrite the accepted material history.
+        PK2Stress trial_stress;
+        evaluate_impl(
+            GreenLagrangeStrain(values),
+            old_state, nullptr, trial_stress, nullptr
+        );
+
+        r = A * trial_stress.voigt();
     };
 
     // ---------------------------------------------------------------------
     // Newton iteration
     // ---------------------------------------------------------------------
 
-    initialize();
-    DynamicVector r = evaluate(E);
+    math::NewtonSolver<Vector, Matrix> solver;
+    solver.maximum_iterations = 51;
+    solver.residual_tolerance = Precision(1e-10);
+    solver.maximum_line_search_iterations = 20;
+    solver.early_failure_detection = false;
 
-    for (Index i = 0; i < max_iterations && !converged(r); ++i) {
-        const Vec6 dE = -A.transpose()
-            * (A * D * A.transpose()).partialPivLu().solve(r);
+    const bool converged = solver.solve(
+        q,
+        evaluate,
+        [](const Matrix& J, const Vector& r) -> Vector {
+            return -J.partialPivLu().solve(r);
+        },
+        [&](const Vector& r) { return r.norm() / scale; },
+        [](const Vector&, const Vector&) { return Precision(0); },
+        {},
+        evaluate_residual
+    );
 
-        line_search(dE, r);
-    }
-
-    logging::error(converged(r),
-        "Elasticity: stress reduction did not converge within ", max_iterations, " iterations");
+    logging::error(converged,
+        "Elasticity: stress reduction failed: ", solver.failure_reason());
 
     // ---------------------------------------------------------------------
     // Static condensation
@@ -249,5 +266,15 @@ void Elasticity::evaluate_reduced(
         *tangent = (P * (*tangent) * P).eval();
     }
 }
+
+template void Elasticity::evaluate_reduced<1>(
+    const GreenLagrangeStrain&, const Precision*, Precision*, PK2Stress&, Mat6*,
+    const StaticMatrix<1, 6>&
+) const;
+
+template void Elasticity::evaluate_reduced<5>(
+    const GreenLagrangeStrain&, const Precision*, Precision*, PK2Stress&, Mat6*,
+    const StaticMatrix<5, 6>&
+) const;
 
 } // namespace fem::material

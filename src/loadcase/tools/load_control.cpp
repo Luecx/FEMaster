@@ -172,7 +172,7 @@ bool LoadControl::solve(
             while (true) {
                 configure_newton_();
 
-                NewtonSolver::EvaluateResidual newton_evaluate_residual;
+                math::NewtonSolver<>::EvaluateResidual newton_evaluate_residual;
                 if (evaluate_residual) {
                     newton_evaluate_residual =
                         [&](const DynamicVector& current_q,

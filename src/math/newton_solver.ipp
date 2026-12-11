@@ -1,5 +1,5 @@
 /**
- * @file newton_solver.cpp
+ * @file newton_solver.ipp
  * @brief Implements the generic callback-based Newton solver.
  *
  * The implementation performs residual and tangent evaluation, solution of the
@@ -22,17 +22,13 @@
  * @date 26.07.2026
  */
 
-#include "newton_solver.h"
-
-#include "../../core/logging.h"
+#include "../core/logging.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace fem {
-namespace loadcase {
-namespace tools {
+namespace fem::math {
 
 /**
  * Solves a nonlinear algebraic system using Newton iterations.
@@ -100,8 +96,9 @@ namespace tools {
  * @return `true` when both convergence tolerances are satisfied, otherwise
  *         `false`.
  */
-bool NewtonSolver::solve(
-    DynamicVector&           x,
+template<typename VectorType, typename MatrixType>
+bool NewtonSolver<VectorType, MatrixType>::solve(
+    VectorType&           x,
     const Evaluate&          evaluate,
     const LinearSolve&       linear_solve,
     const Norm&              residual_norm,
@@ -161,8 +158,8 @@ bool NewtonSolver::solve(
 
     // Reuse the residual and tangent objects across Newton iterations to allow
     // the supplied evaluation callback to reuse their allocated storage
-    DynamicVector residual{};
-    SparseMatrix  tangent{};
+    VectorType residual{};
+    MatrixType  tangent{};
 
     // Perform at most the configured number of Newton iterations
     for (Index iteration = 1; iteration <= maximum_iterations; ++iteration) {
@@ -245,7 +242,7 @@ bool NewtonSolver::solve(
 
         // Solve the caller-defined linearized Newton system
         solve_timer.start();
-        const DynamicVector full_correction = linear_solve(tangent, residual);
+        const VectorType full_correction = linear_solve(tangent, residual);
         solve_timer.stop();
 
         logging::error(!check_finite || full_correction.allFinite(),
@@ -254,7 +251,7 @@ bool NewtonSolver::solve(
         // Without line search, the complete Newton correction is accepted
         // immediately
         Precision     accepted_step_length   = Precision(1);
-        DynamicVector accepted_correction    = full_correction;
+        VectorType accepted_correction    = full_correction;
         bool          step_accepted          = !line_search_enabled;
         Index         line_search_iterations = 0;
 
@@ -271,8 +268,8 @@ bool NewtonSolver::solve(
             // Trial acceptance only needs the residual norm. A tangent object
             // is kept for the backwards-compatible path where no residual-only
             // callback has been supplied by the nonlinear strategy.
-            DynamicVector trial_residual{};
-            SparseMatrix  trial_tangent{};
+            VectorType trial_residual{};
+            MatrixType  trial_tangent{};
 
             // Indicates whether an external transactional trial state has been
             // opened and still requires commit or rollback
@@ -308,7 +305,7 @@ bool NewtonSolver::solve(
              * the infinite trial norm is returned.
              */
             const auto evaluate_trial = [&](Precision step_length) {
-                const DynamicVector trial_state = x + step_length * full_correction;
+                const VectorType trial_state = x + step_length * full_correction;
 
                 try {
                     // Open a fresh trial transaction before evaluating the
@@ -471,7 +468,8 @@ bool NewtonSolver::solve(
  *
  * @return Number of completed Newton iterations.
  */
-Index NewtonSolver::iterations() const {
+template<typename VectorType, typename MatrixType>
+Index NewtonSolver<VectorType, MatrixType>::iterations() const {
     return iterations_;
 }
 
@@ -483,7 +481,8 @@ Index NewtonSolver::iterations() const {
  *
  * @return Last accepted line-search step length.
  */
-Precision NewtonSolver::last_step_length() const {
+template<typename VectorType, typename MatrixType>
+Precision NewtonSolver<VectorType, MatrixType>::last_step_length() const {
     return last_step_length_;
 }
 
@@ -496,7 +495,8 @@ Precision NewtonSolver::last_step_length() const {
  *
  * @return Null-terminated failure-reason identifier.
  */
-const char* NewtonSolver::failure_reason() const {
+template<typename VectorType, typename MatrixType>
+const char* NewtonSolver<VectorType, MatrixType>::failure_reason() const {
     if (failed_by_divergence_) {
         return "DIVERGENCE";
     }
@@ -526,7 +526,8 @@ const char* NewtonSolver::failure_reason() const {
  * Configuration values and callback objects remain unchanged so the solver can
  * be reused with the same numerical settings.
  */
-void NewtonSolver::reset_state_() {
+template<typename VectorType, typename MatrixType>
+void NewtonSolver<VectorType, MatrixType>::reset_state_() {
     // Reset iteration and convergence diagnostics
     iterations_ = 0;
 
@@ -555,7 +556,8 @@ void NewtonSolver::reset_state_() {
  * Stores the previously evaluated residual norm before the current norm is
  * assigned.
  */
-void NewtonSolver::update_residual_history_() {
+template<typename VectorType, typename MatrixType>
+void NewtonSolver<VectorType, MatrixType>::update_residual_history_() {
     previous_residual_norm_ = last_residual_norm_;
 }
 
@@ -581,7 +583,8 @@ void NewtonSolver::update_residual_history_() {
  * has failed to decrease by at least the configured amount across the whole
  * sequence.
  */
-void NewtonSolver::update_failure_state_() {
+template<typename VectorType, typename MatrixType>
+void NewtonSolver<VectorType, MatrixType>::update_failure_state_() {
     const Precision epsilon = std::numeric_limits<Precision>::epsilon();
 
     // CalculiX-inspired convergence-rate forecast.
@@ -655,7 +658,8 @@ void NewtonSolver::update_failure_state_() {
  * or one tiny correction while still cutting increments that are demonstrably
  * wasting nonlinear iterations.
  */
-bool NewtonSolver::should_stop_early_() {
+template<typename VectorType, typename MatrixType>
+bool NewtonSolver<VectorType, MatrixType>::should_stop_early_() {
     if (!early_failure_detection) {
         return false;
     }
@@ -711,6 +715,4 @@ bool NewtonSolver::should_stop_early_() {
     return false;
 }
 
-} // namespace tools
-} // namespace loadcase
-} // namespace fem
+} // namespace fem::math

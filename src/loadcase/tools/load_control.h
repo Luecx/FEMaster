@@ -23,7 +23,7 @@
 
 #pragma once
 
-#include "newton_solver.h"
+#include "../../math/newton_solver.h"
 #include "nonlinear_increment_manager.h"
 
 #include <functional>
@@ -129,7 +129,7 @@ public:
     )>;
 
     // Transaction callback for stateful nonlinear subsystems
-    using TrialCallback = NewtonSolver::TrialCallback;
+    using TrialCallback = math::NewtonSolver<>::TrialCallback;
 
     // Optional post-convergence update for discontinuous nonlinear state. It
     // returns true when the active set is already consistent with the converged
@@ -162,7 +162,7 @@ public:
 
 private:
     // Problem-independent Newton iteration machinery
-    NewtonSolver newton_;
+    math::NewtonSolver<> newton_;
 
 public:
     // Construction

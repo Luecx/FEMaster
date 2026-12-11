@@ -33,14 +33,12 @@
 
 #pragma once
 
-#include "../../core/timer.h"
-#include "../../core/types_eig.h"
+#include "../core/timer.h"
+#include "../core/types_eig.h"
 
 #include <functional>
 
-namespace fem {
-namespace loadcase {
-namespace tools {
+namespace fem::math {
 
 /**
  * @brief Generic Newton solver for nonlinear algebraic systems.
@@ -96,43 +94,44 @@ namespace tools {
  * A solver object may be reused for multiple nonlinear solves. Diagnostic and
  * failure state is reset at the beginning of every call to `solve`.
  */
+template<typename VectorType = DynamicVector, typename MatrixType = SparseMatrix>
 class NewtonSolver {
 public:
     // Residual and tangent evaluation at the supplied nonlinear state. The
     // callback must overwrite both output objects with the system associated
     // with the current state vector.
     using Evaluate = std::function<void(
-        const DynamicVector& x,
-        DynamicVector&       residual,
-        SparseMatrix&        tangent
+        const VectorType& x,
+        VectorType&       residual,
+        MatrixType&        tangent
     )>;
 
     // Residual-only evaluation at a supplied nonlinear trial state. Line search
     // uses this optional callback when available because trial acceptance only
     // depends on the residual norm, not on a freshly assembled tangent.
     using EvaluateResidual = std::function<void(
-        const DynamicVector& x,
-        DynamicVector&       residual
+        const VectorType& x,
+        VectorType&       residual
     )>;
 
     // Linearized-system solution. The callback returns the correction applied
     // directly to the current state through x += dx.
-    using LinearSolve = std::function<DynamicVector(
-        const SparseMatrix&  tangent,
-        const DynamicVector& residual
+    using LinearSolve = std::function<VectorType(
+        const MatrixType&  tangent,
+        const VectorType& residual
     )>;
 
     // Problem-specific residual convergence measure
     using Norm = std::function<Precision(
-        const DynamicVector& vector
+        const VectorType& vector
     )>;
 
     // Problem-specific correction convergence measure. The current state is
     // supplied in addition to the accepted correction so relative displacement
     // or solution norms can be evaluated.
     using CorrectionNorm = std::function<Precision(
-        const DynamicVector& x,
-        const DynamicVector& dx
+        const VectorType& x,
+        const VectorType& dx
     )>;
 
     // Per-iteration reporting callback. When convergence is detected before a
@@ -199,7 +198,7 @@ public:
     // converged solution on success and the last accepted Newton state on
     // failure.
     bool solve(
-        DynamicVector&           x,
+        VectorType&           x,
         const Evaluate&          evaluate,
         const LinearSolve&       linear_solve,
         const Norm&              residual_norm,
@@ -252,6 +251,6 @@ private:
     bool should_stop_early_();
 };
 
-} // namespace tools
-} // namespace loadcase
-} // namespace fem
+} // namespace fem::math
+
+#include "newton_solver.ipp"

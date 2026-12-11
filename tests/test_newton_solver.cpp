@@ -1,4 +1,6 @@
-#include "../src/loadcase/tools/newton_solver.h"
+#include "../src/math/newton_solver.h"
+
+#include <Eigen/LU>
 
 #include <gtest/gtest.h>
 
@@ -7,7 +9,7 @@
 #include <vector>
 
 using namespace fem;
-using namespace fem::loadcase::tools;
+using NewtonSolver = fem::math::NewtonSolver<>;
 
 namespace {
 
@@ -297,4 +299,28 @@ TEST(NewtonSolverFailureDetection, CutsRepeatedStrongLineSearchDampingWithoutPro
     EXPECT_FALSE(converged);
     EXPECT_EQ(solver.iterations(), 4);
     EXPECT_STREQ(solver.failure_reason(), "LINE_SEARCH_STAGNATION");
+}
+
+
+TEST(NewtonSolverDense, SolvesFixedSizeNonlinearSystem) {
+    math::NewtonSolver<Vec2, Mat2> solver;
+    solver.residual_tolerance = Precision(1e-10);
+    solver.correction_tolerance = Precision(1e-10);
+
+    Vec2 x(1.0, 1.0);
+    const auto evaluate = [](const Vec2& x, Vec2& r, Mat2& J) {
+        r << x(0) * x(0) - 4.0, x(1) - 3.0;
+        J << 2.0 * x(0), 0.0, 0.0, 1.0;
+    };
+    const auto linear_solve = [](const Mat2& J, const Vec2& r) -> Vec2 {
+        return -J.partialPivLu().solve(r);
+    };
+
+    ASSERT_TRUE(solver.solve(
+        x, evaluate, linear_solve,
+        [](const Vec2& r) { return r.norm(); },
+        [](const Vec2&, const Vec2& dx) { return dx.norm(); }
+    ));
+    EXPECT_NEAR(x(0), 2.0, 1e-10);
+    EXPECT_NEAR(x(1), 3.0, 1e-10);
 }
