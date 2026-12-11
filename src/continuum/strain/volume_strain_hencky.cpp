@@ -78,4 +78,14 @@ RightCauchyGreen VolumeStrainHencky::right_cauchy_green() const {
     return RightCauchyGreen(metric);
 }
 
+// Remove the spherical part of the logarithmic strain tensor.
+VolumeStrainHencky VolumeStrainHencky::deviator() const {
+    return VolumeStrainHencky(Mat3(tensor() - (volumetric() / Precision(3)) * Mat3::Identity()));
+}
+
+// The trace of the logarithmic strain equals ln(J).
+Precision VolumeStrainHencky::volumetric() const {
+    return tensor().trace();
+}
+
 } // namespace fem

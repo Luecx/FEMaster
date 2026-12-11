@@ -57,6 +57,9 @@ struct CauchyGreen {
     // Returns the principal invariants [I1, I2, I3]
     [[nodiscard]] Vec3        invariants() const;
 
+    // Returns the positive-definite square root: U = sqrt(C) or V = sqrt(b)
+    [[nodiscard]] Mat3 stretch() const;
+
 protected:
     // Symmetric metric tensor
     Mat3 tensor_{Mat3::Identity()};

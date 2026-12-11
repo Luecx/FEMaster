@@ -17,6 +17,7 @@
 #include "left_cauchy_green.h"
 #include "right_cauchy_green.h"
 #include "../strain/volume_strain_green_lagrange.h"
+#include "../strain/volume_strain_hencky.h"
 
 #include <Eigen/LU>
 
@@ -90,5 +91,20 @@ LeftCauchyGreen DeformationGradient::left_cauchy_green() const {
 
 // Green-Lagrange strain follows from the material metric, E = 0.5 * (C - I)
 VolumeStrainGreenLagrange DeformationGradient::green_lagrange() const { return right_cauchy_green().green_lagrange(); }
+
+// Material logarithmic strain H = ln(U)
+VolumeStrainHencky DeformationGradient::hencky() const {
+    return right_cauchy_green().hencky();
+}
+
+// Recover Fe from F = Fe Fp
+DeformationGradient DeformationGradient::elastic_part(const DeformationGradient& Fp) const {
+    return DeformationGradient(Mat3(tensor_ * Fp.inverse()));
+}
+
+// Recover Fp from F = Fe Fp
+DeformationGradient DeformationGradient::plastic_part(const DeformationGradient& Fe) const {
+    return DeformationGradient(Mat3(Fe.inverse() * tensor_));
+}
 
 } // namespace fem

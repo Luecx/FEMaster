@@ -31,6 +31,7 @@ namespace fem {
 struct RightCauchyGreen;
 struct LeftCauchyGreen;
 struct VolumeStrainGreenLagrange;
+struct VolumeStrainHencky;
 
 /**
  * @brief General deformation gradient F mapping reference to current line elements.
@@ -65,6 +66,13 @@ struct DeformationGradient {
 
     // Returns E = 0.5 * (F^T F - I) in the reference basis
     [[nodiscard]] VolumeStrainGreenLagrange green_lagrange()     const;
+
+    // Returns the material logarithmic strain H = 0.5 * ln(F^T F)
+    [[nodiscard]] VolumeStrainHencky hencky() const;
+
+    // Multiplicative split F = Fe Fp; supplied factor must be invertible
+    [[nodiscard]] DeformationGradient elastic_part(const DeformationGradient& Fp) const;
+    [[nodiscard]] DeformationGradient plastic_part(const DeformationGradient& Fe) const;
 
 private:
     // Full deformation gradient F

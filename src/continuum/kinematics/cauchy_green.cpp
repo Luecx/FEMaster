@@ -10,7 +10,10 @@
 
 #include "cauchy_green.h"
 
+#include "../../core/logging.h"
+
 #include <Eigen/LU>
+#include <Eigen/Eigenvalues>
 
 #include <cmath>
 
@@ -68,6 +71,20 @@ Vec3 CauchyGreen::invariants() const {
     const Precision third  = tensor_.determinant();
 
     return Vec3(first, second, third);
+}
+
+// Evaluate the principal square root of the symmetric positive-definite metric.
+Mat3 CauchyGreen::stretch() const {
+    Eigen::SelfAdjointEigenSolver<Mat3> solver(tensor_);
+    logging::error(solver.info() == Eigen::Success,
+        "CauchyGreen: eigendecomposition failed during stretch evaluation");
+    logging::error(solver.eigenvalues().minCoeff() > Precision(0),
+        "CauchyGreen: metric is not positive definite");
+
+    const Mat3 stretch = solver.eigenvectors()
+                       * solver.eigenvalues().cwiseSqrt().asDiagonal()
+                       * solver.eigenvectors().transpose();
+    return Precision(0.5) * (stretch + stretch.transpose());
 }
 
 } // namespace fem
