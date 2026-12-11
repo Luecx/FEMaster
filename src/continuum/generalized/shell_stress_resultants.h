@@ -23,7 +23,16 @@ namespace fem {
 
 struct PK2Stress;
 
-// Generalized shell forces and moments per unit reference length
+/**
+ * @brief Generalized forces and moments of a shell section per unit length.
+ *
+ * Holds membrane forces N, bending moments M and transverse shear forces Q in
+ * the local shell basis. They are the thickness integrals of the material
+ * stress and work-conjugate to `ShellGeneralizedStrain`. Integrated sections
+ * build them point by point with `accumulate()`, and `thickness_map()` is the
+ * matching stress factor of the section tangent. The type also stores
+ * resultant increments.
+ */
 struct ShellStressResultants {
     // Component order used by the internal eight-entry vector
     enum class Component : Index {

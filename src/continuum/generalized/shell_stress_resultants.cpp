@@ -40,25 +40,35 @@ Vec2 ShellStressResultants::transverse_shear() const {
     return values_.template segment<2>(static_cast<Index>(Component::QX));
 }
 
-// Expresses the shell stress resultants in a rotated in-plane basis.
-//
-// The columns of the rotation hold the target in-plane basis vectors a and b in
-// the current basis. N and M are symmetric in-plane tensors and transform as
-// N' = R^T N R; Q is an in-plane vector and transforms as Q' = R^T Q.
+/**
+ * @brief Expresses the shell stress resultants in a rotated in-plane basis.
+ *
+ * The columns of the rotation hold the target in-plane basis vectors a and b in
+ * the current basis. N and M are symmetric in-plane tensors and transform as
+ * N' = R^T N R; Q is an in-plane vector and transforms as Q' = R^T Q.
+ *
+ * @param rotation In-plane rotation whose columns hold the target basis vectors expressed in the current basis.
+ * @return Resultants expressed in the target in-plane basis.
+ */
 ShellStressResultants ShellStressResultants::transformed(const Mat2& rotation) const {
     return ShellStressResultants(transformation(rotation) * values_);
 }
 
-// Builds the eight-component shell stress-resultant transformation.
-//
-// For a symmetric in-plane tensor with target axes a, b the components are
-//
-//     N'_aa = a . N a = a1^2 N_xx + a2^2 N_yy + 2 a1 a2 N_xy,
-//     N'_bb = b . N b = b1^2 N_xx + b2^2 N_yy + 2 b1 b2 N_xy,
-//     N'_ab = a . N b = a1 b1 N_xx + a2 b2 N_yy + (a1 b2 + a2 b1) N_xy.
-//
-// The same 3x3 block rotates the moments; the transverse shear forces use the
-// vector rotation R^T.
+/**
+ * @brief Builds the eight-component shell stress-resultant transformation.
+ *
+ * For a symmetric in-plane tensor with target axes a, b the components are
+ *
+ *     N'_aa = a . N a = a1^2 N_xx + a2^2 N_yy + 2 a1 a2 N_xy,
+ *     N'_bb = b . N b = b1^2 N_xx + b2^2 N_yy + 2 b1 b2 N_xy,
+ *     N'_ab = a . N b = a1 b1 N_xx + a2 b2 N_yy + (a1 b2 + a2 b1) N_xy.
+ *
+ * The same 3x3 block rotates the moments; the transverse shear forces use the
+ * vector rotation R^T.
+ *
+ * @param rotation In-plane rotation whose columns hold the target basis vectors expressed in the current basis.
+ * @return Eight-by-eight component transformation.
+ */
 Mat8 ShellStressResultants::transformation(const Mat2& rotation) {
     const Precision a1 = rotation(0, 0);
     const Precision a2 = rotation(1, 0);
@@ -88,18 +98,25 @@ Mat8 ShellStressResultants::transformation(const Mat2& rotation) {
     return transformation;
 }
 
-// Adds the contribution of one material point to the resultants.
-//
-// The resultants are thickness integrals of the material stress,
-//
-//     N_ab = int S_ab dz,    M_ab = int S_ab z dz,    Q_a = k int S_a3 dz,
-//
-// with in-plane indices a, b and the transverse shear correction k (5/6 for a
-// homogeneous plate, which corrects the constant shear strain of first-order
-// shear deformation theory against the parabolic exact distribution). A
-// quadrature with points z_q and weights w_q turns each integral into a sum,
-// and this function adds the term of one point. S_33 = 0 under plane stress
-// and does not enter.
+/**
+ * @brief Adds the contribution of one material point to the resultants.
+ *
+ * The resultants are thickness integrals of the material stress,
+ *
+ *     N_ab = int S_ab dz,    M_ab = int S_ab z dz,    Q_a = k int S_a3 dz,
+ *
+ * with in-plane indices a, b and the transverse shear correction k (5/6 for a
+ * homogeneous plate, which corrects the constant shear strain of first-order
+ * shear deformation theory against the parabolic exact distribution). A
+ * quadrature with points z_q and weights w_q turns each integral into a sum,
+ * and this function adds the term of one point. S_33 = 0 under plane stress
+ * and does not enter.
+ *
+ * @param stress Material-point PK2 stress in the section basis.
+ * @param z Thickness coordinate measured from the shell reference surface.
+ * @param weight Thickness integration weight of the material point.
+ * @param shear_correction Transverse shear correction factor k of the section.
+ */
 void ShellStressResultants::accumulate(const PK2Stress& stress,
                                        Precision        z,
                                        Precision        weight,
@@ -108,19 +125,26 @@ void ShellStressResultants::accumulate(const PK2Stress& stress,
     values_.noalias() += weight * thickness_map(z, shear_correction) * stress.voigt();
 }
 
-// Linear map A(z) from material Voigt stress to the resultant integrand at z.
-//
-// Columns follow the Voigt order [xx, yy, zz, yz, xz, xy], rows follow
-// `Component`:
-//
-//     [N_xx, N_yy, N_xy] <- [S_xx, S_yy, S_xy]
-//     [M_xx, M_yy, M_xy] <- z [S_xx, S_yy, S_xy]
-//     [Q_x,  Q_y]        <- k [S_xz, S_yz]
-//
-// The zz column stays zero. A(z) is the transpose of the strain map B(z) of
-// `ShellGeneralizedStrain::thickness_map()` up to the shear correction, which
-// makes the integrated section tangent dR/dE_gen = sum_q w_q A(z_q) D B(z_q)
-// symmetric for symmetric material tangents D.
+/**
+ * @brief Linear map A(z) from material Voigt stress to the resultant
+ * integrand at z.
+ *
+ * Columns follow the Voigt order [xx, yy, zz, yz, xz, xy], rows follow
+ * `Component`:
+ *
+ *     [N_xx, N_yy, N_xy] <- [S_xx, S_yy, S_xy]
+ *     [M_xx, M_yy, M_xy] <- z [S_xx, S_yy, S_xy]
+ *     [Q_x,  Q_y]        <- k [S_xz, S_yz]
+ *
+ * The zz column stays zero. A(z) is the transpose of the strain map B(z) of
+ * `ShellGeneralizedStrain::thickness_map()` up to the shear correction, which
+ * makes the integrated section tangent dR/dE_gen = sum_q w_q A(z_q) D B(z_q)
+ * symmetric for symmetric material tangents D.
+ *
+ * @param z Thickness coordinate measured from the shell reference surface.
+ * @param shear_correction Transverse shear correction factor k of the section.
+ * @return Eight-by-six map A(z) = dR / dS_voigt for a unit weight.
+ */
 StaticMatrix<8, 6> ShellStressResultants::thickness_map(Precision z,
                                                         Precision shear_correction) {
     constexpr Index NXX = static_cast<Index>(Component::NXX);

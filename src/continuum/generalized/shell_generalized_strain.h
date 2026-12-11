@@ -26,7 +26,19 @@ namespace fem {
 
 struct GreenLagrangeStrain;
 
-// Section-level membrane, bending and transverse-shear strain state
+/**
+ * @brief Generalized strain state of a Reissner-Mindlin shell section.
+ *
+ * Holds the membrane strains eps, curvatures kappa and transverse shear
+ * strains gamma of the reference surface in the local shell basis, with
+ * engineering shear in both in-plane tensors. The state is produced by shell
+ * element kinematics and consumed by `ShellSection`, which returns the
+ * work-conjugate `ShellStressResultants`.
+ *
+ * Integrated sections reconstruct the material-point strain through the
+ * thickness with `at_thickness()`; `thickness_map()` provides the same linear
+ * map for the section tangent. The type also stores increments or variations.
+ */
 struct ShellGeneralizedStrain {
     // Component order used by the internal eight-entry vector
     enum class Component : Index {

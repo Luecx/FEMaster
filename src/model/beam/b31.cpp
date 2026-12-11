@@ -332,8 +332,21 @@ StaticMatrix<6, 6> B31::constitutive_matrix() {
     return C;
 }
 
-// Free thermal section strain: only the axial strain epsilon = alpha (T - T0);
-// a uniform temperature over the section causes neither shear nor curvature.
+/**
+ * @brief Evaluates the free thermal section strain at one element point.
+ *
+ * A temperature that is uniform over the cross-section only stretches the
+ * beam axis. With the expansion coefficient alpha and the stress-free
+ * reference temperature T0 the free section strain is
+ *
+ *     epsilon = alpha (T - T0),    gamma_2 = gamma_3 = 0,    K = 0.
+ *
+ * Without temperature field or thermal expansion the strain is zero.
+ *
+ * @param point Node and integration point index along the element.
+ * @param temperature Optional nodal temperature field; null means no thermal strain.
+ * @return Free thermal section strain in the section frame.
+ */
 BeamGeneralizedStrain B31::thermal_strain(Index point, const Field* temperature) {
     BeamGeneralizedStrain strain;
     if (!temperature) return strain;
@@ -348,8 +361,21 @@ BeamGeneralizedStrain B31::thermal_strain(Index point, const Field* temperature)
     return strain;
 }
 
-// Linear elastic section response on the mechanical part of the section strain,
-// [n, m] = C ([Gamma, K] - [Gamma, K]_thermal).
+/**
+ * @brief Evaluates the linear elastic section resultants at every element point.
+ *
+ * The resultants act on the mechanical part of the section strain, i.e. the
+ * total strain minus the free thermal strain:
+ *
+ *     [n, m] = C ([Gamma, K] - [Gamma, K]_thermal).
+ *
+ * C is the section stiffness about the shear point, so the moments in the
+ * result are taken about the shear point as well.
+ *
+ * @param state Kinematic state holding the section strains of all points.
+ * @param temperature Optional nodal temperature field; null means no thermal strain.
+ * @return Section resultants at every point, moments about the shear point.
+ */
 std::array<BeamStressResultants, B31::N> B31::section_resultants(
     const Kinematics& state,
     const Field* temperature
@@ -607,8 +633,24 @@ B31::Mat12 B31::geometric_tangent_from_resultants(
     return Precision(0.5) * (geometric + geometric.transpose());
 }
 
-// Affine continuation of the resultants from the base state,
-// [n, m] = [n, m](q0, T) + C B(q0) (q - q0).
+/**
+ * @brief Continues the section resultants affinely from the base state.
+ *
+ * Linearizing the section strain about the base configuration q0 gives
+ * d[Gamma, K] = B(q0) (q - q0), so the resultants continue as
+ *
+ *     [n, m](q) = [n, m](q0, T_target) + C B(q0) (q - q0).
+ *
+ * The temperature change enters only through the target-temperature
+ * resultants at q0; the displacement increment enters linearly.
+ *
+ * @param base_state Kinematic state at the linearization point q0.
+ * @param base_resultants Resultants at q0; unused, the continuation starts at the
+ *        target-temperature resultants.
+ * @param target_temperature_resultants Resultants at q0 with the target temperature.
+ * @param delta Element displacement increment q - q0 in local element coordinates.
+ * @return Continued section resultants at every point.
+ */
 std::array<BeamStressResultants, B31::N> B31::continued_resultants(
     const Kinematics& base_state,
     const std::array<BeamStressResultants, N>& base_resultants,
@@ -824,8 +866,20 @@ RowMatrix B31::stress_strain_ip_rst() {
     return stress_strain_nodal_rst();
 }
 
-// Resultants are evaluated at the shear point; report their moments about the
-// section reference point with the lever r_sp - r_ref, m_ref = m_sp + lever x n.
+/**
+ * @brief Reports shear-point resultants about the section reference point.
+ *
+ * The section response is evaluated about the shear point. Output refers to
+ * the section reference point, so the moments are shifted with the lever
+ * r_sp - r_ref from the reference point to the shear point:
+ *
+ *     m_ref = m_sp + (r_sp - r_ref) x n.
+ *
+ * The section force is unchanged.
+ *
+ * @param shear_point_resultant Resultants whose moments are taken about the shear point.
+ * @return Resultants with moments about the section reference point.
+ */
 BeamStressResultants B31::resultant_about_reference(const BeamStressResultants& shear_point_resultant) const {
     const auto* profile = this->_section->template as<BeamSection>()->profile_.get();
     const Vec3 offset_ref_to_sp(

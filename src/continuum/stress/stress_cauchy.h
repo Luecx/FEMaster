@@ -23,7 +23,14 @@ struct DeformationGradient;
 struct KirchhoffStress;
 struct PK2Stress;
 
-// Spatial true stress defined in the current configuration
+/**
+ * @brief Cauchy (true) stress in the current configuration.
+ *
+ * sigma is force per current area and symmetric by the balance of angular
+ * momentum. It is the output stress measure of FEMaster and is obtained from
+ * PK2 stress by push-forward. Conversions to Kirchhoff and PK2 stress require
+ * the deformation gradient of the current state.
+ */
 struct CauchyStress : Stress {
     // Constructs a zero Cauchy stress
     CauchyStress() = default;

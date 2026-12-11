@@ -31,7 +31,17 @@
 
 namespace fem {
 
-// Common tensor storage of a three-dimensional stress measure
+/**
+ * @brief Common tensor storage of every stress measure.
+ *
+ * Owns the full three-by-three stress tensor, which is the only stored
+ * representation. Provides named component access, the read-only
+ * physical-shear Voigt view, basis rotation and the Voigt transformation
+ * matrix for tangents. The base makes no symmetry assumption: symmetric
+ * measures symmetrize in their constructors, while `MandelStress` keeps a
+ * non-symmetric tensor and hides the symmetric-only accessors. Default
+ * construction gives the zero stress; the type owns no material history.
+ */
 struct Stress {
     // Voigt component order using physical shear stresses
     enum class Component : Index {

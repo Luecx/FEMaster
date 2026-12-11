@@ -23,7 +23,15 @@ namespace fem {
 struct GreenLagrangeStrain;
 struct HenckyStrain;
 
-// Material metric C = F^T F defined in the reference configuration
+/**
+ * @brief Right Cauchy-Green tensor C = F^T F in the reference configuration.
+ *
+ * C is the metric of the deformed body expressed on reference line elements,
+ * invariant under rigid rotations after the deformation. It is the natural
+ * input of material models formulated in the reference configuration and
+ * converts to both material strain measures, Green-Lagrange and Hencky strain.
+ * Storage, J, invariants and the stretch U = sqrt(C) come from `CauchyGreen`.
+ */
 struct RightCauchyGreen : CauchyGreen {
     // Constructs the identity metric of the undeformed state
     RightCauchyGreen() = default;

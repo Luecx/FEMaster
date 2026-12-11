@@ -17,15 +17,19 @@
 
 namespace fem {
 
-// Builds the symmetric tensor from an engineering-shear Voigt vector.
-//
-// Engineering shear strains are the change of the right angle between two
-// initially orthogonal material fibres, gamma_ij = 2 E_ij for i != j. The tensor
-// entries are therefore half the Voigt shear components:
-//
-//          | E_xx          0.5 gamma_xy  0.5 gamma_xz |
-//     E =  | 0.5 gamma_xy  E_yy          0.5 gamma_yz |
-//          | 0.5 gamma_xz  0.5 gamma_yz  E_zz         |
+/**
+ * @brief Builds the symmetric tensor from an engineering-shear Voigt vector.
+ *
+ * Engineering shear strains are the change of the right angle between two
+ * initially orthogonal material fibres, gamma_ij = 2 E_ij for i != j. The tensor
+ * entries are therefore half the Voigt shear components:
+ *
+ *          | E_xx          0.5 gamma_xy  0.5 gamma_xz |
+ *     E =  | 0.5 gamma_xy  E_yy          0.5 gamma_yz |
+ *          | 0.5 gamma_xz  0.5 gamma_yz  E_zz         |
+ *
+ * @param voigt Strain components ordered as [xx, yy, zz, gamma_yz, gamma_xz, gamma_xy].
+ */
 Strain::Strain(const Vec6& voigt) {
     // Halve the engineering shear strains to obtain tensor components
     const Precision half_yz = Precision(0.5) * voigt(3);
@@ -38,11 +42,15 @@ Strain::Strain(const Vec6& voigt) {
                half_xz,  half_yz,  voigt(2);
 }
 
-// Stores the symmetric part of the supplied tensor.
-//
-// Every strain measure of the library is symmetric, sym(E) = 0.5 * (E + E^T).
-// Products such as F^T F are symmetric analytically, so the average only
-// removes round-off asymmetry and leaves exact input unchanged.
+/**
+ * @brief Stores the symmetric part of the supplied tensor.
+ *
+ * Every strain measure of the library is symmetric, sym(E) = 0.5 * (E + E^T).
+ * Products such as F^T F are symmetric analytically, so the average only
+ * removes round-off asymmetry and leaves exact input unchanged.
+ *
+ * @param tensor Strain tensor; its symmetric part is stored.
+ */
 Strain::Strain(const Mat3& tensor)
     : tensor_(Precision(0.5) * (tensor + tensor.transpose())) {}
 
@@ -64,11 +72,16 @@ Precision Strain::operator[](Component component) const {
     return Precision(0);
 }
 
-// Writes a named Voigt component.
-//
-// Shear components are supplied as engineering strains gamma_ij and written as
-// E_ij = E_ji = 0.5 gamma_ij, so the tensor stays symmetric under
-// component-wise construction.
+/**
+ * @brief Writes a named Voigt component.
+ *
+ * Shear components are supplied as engineering strains gamma_ij and written as
+ * E_ij = E_ji = 0.5 gamma_ij, so the tensor stays symmetric under
+ * component-wise construction.
+ *
+ * @param component Named Voigt component to write.
+ * @param value Normal strain, or engineering shear strain gamma_ij for shear components.
+ */
 void Strain::set(Component component, Precision value) {
     // Tensor entry of an engineering shear strain
     const Precision half = Precision(0.5) * value;
@@ -88,12 +101,16 @@ const Mat3& Strain::tensor() const {
     return tensor_;
 }
 
-// Assembles the engineering-shear Voigt vector
-//
-//     [E_xx, E_yy, E_zz, 2 E_yz, 2 E_xz, 2 E_xy].
-//
-// The factor two makes the vector work-conjugate to the physical-shear stress
-// vector, so tangents D map strain to stress as S_voigt = D E_voigt.
+/**
+ * @brief Assembles the engineering-shear Voigt vector.
+ *
+ *     [E_xx, E_yy, E_zz, 2 E_yz, 2 E_xz, 2 E_xy].
+ *
+ * The factor two makes the vector work-conjugate to the physical-shear stress
+ * vector, so tangents D map strain to stress as S_voigt = D E_voigt.
+ *
+ * @return Engineering-shear Voigt vector [E_xx, E_yy, E_zz, 2E_yz, 2E_xz, 2E_xy].
+ */
 const Vec6 Strain::voigt() const {
     Vec6 voigt;
     voigt << tensor_(0, 0),
@@ -105,16 +122,22 @@ const Vec6 Strain::voigt() const {
     return voigt;
 }
 
-// Expresses the strain tensor in another orthonormal basis.
-//
-// With Q_from and Q_to holding the basis vectors as columns in global
-// coordinates, the direction cosines between the two bases are
-//
-//     R = Q_to^T Q_from,    R_ij = e_i^to . e_j^from,
-//
-// and a second-order tensor transforms with one R per index:
-//
-//     E'_ij = R_ik R_jl E_kl    <=>    E' = R E R^T.
+/**
+ * @brief Expresses the strain tensor in another orthonormal basis.
+ *
+ * With Q_from and Q_to holding the basis vectors as columns in global
+ * coordinates, the direction cosines between the two bases are
+ *
+ *     R = Q_to^T Q_from,    R_ij = e_i^to . e_j^from,
+ *
+ * and a second-order tensor transforms with one R per index:
+ *
+ *     E'_ij = R_ik R_jl E_kl    <=>    E' = R E R^T.
+ *
+ * @param from_basis Orthonormal source basis, basis vectors as columns in global coordinates.
+ * @param to_basis Orthonormal target basis, basis vectors as columns in global coordinates.
+ * @return Strain components in the target basis.
+ */
 Strain Strain::transformed(const cos::Basis& from_basis,
                            const cos::Basis& to_basis) const {
     // Resolve the source basis vectors in the target basis
@@ -124,12 +147,19 @@ Strain Strain::transformed(const cos::Basis& from_basis,
     return Strain(Mat3(R * tensor_ * R.transpose()));
 }
 
-// Voigt form of the basis change E' = R E R^T for engineering-shear strains.
-//
-// Material tangents are stored in Voigt form, so their rotation needs the 6x6
-// operator T with E'_voigt = T E_voigt. A tangent then rotates as
-// D' = T_stress D T^-1, where T_stress is the physical-shear counterpart of
-// `Stress::get_transformation_matrix()`.
+/**
+ * @brief Voigt form of the basis change E' = R E R^T for engineering-shear
+ * strains.
+ *
+ * Material tangents are stored in Voigt form, so their rotation needs the 6x6
+ * operator T with E'_voigt = T E_voigt. A tangent then rotates as
+ * D' = T_stress D T^-1, where T_stress is the physical-shear counterpart of
+ * `Stress::get_transformation_matrix()`.
+ *
+ * @param from_basis Orthonormal source basis, basis vectors as columns in global coordinates.
+ * @param to_basis Orthonormal target basis, basis vectors as columns in global coordinates.
+ * @return Six-by-six engineering-strain transformation T with E'_voigt = T E_voigt.
+ */
 Mat6 Strain::get_transformation_matrix(const cos::Basis& from_basis,
                                        const cos::Basis& to_basis) {
     // Direction cosines R_ij = e_i^to . e_j^from

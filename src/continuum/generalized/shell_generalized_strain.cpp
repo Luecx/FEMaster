@@ -40,29 +40,39 @@ Vec2 ShellGeneralizedStrain::transverse_shear() const {
     return values_.template segment<2>(static_cast<Index>(Component::GammaXZ));
 }
 
-// Expresses the generalized shell strain in a rotated in-plane basis.
-//
-// The columns of the rotation hold the target in-plane basis vectors a and b in
-// the current basis. Membrane strain and curvature are symmetric in-plane
-// tensors stored with engineering shear; the transverse shear strains form an
-// in-plane vector.
+/**
+ * @brief Expresses the generalized shell strain in a rotated in-plane basis.
+ *
+ * The columns of the rotation hold the target in-plane basis vectors a and b in
+ * the current basis. Membrane strain and curvature are symmetric in-plane
+ * tensors stored with engineering shear; the transverse shear strains form an
+ * in-plane vector.
+ *
+ * @param rotation In-plane rotation whose columns hold the target basis vectors expressed in the current basis.
+ * @return Generalized strain expressed in the target in-plane basis.
+ */
 ShellGeneralizedStrain ShellGeneralizedStrain::transformed(const Mat2& rotation) const {
     return ShellGeneralizedStrain(transformation(rotation) * values_);
 }
 
-// Builds the eight-component generalized shell strain transformation.
-//
-// For a symmetric in-plane tensor eps with target axes a, b and engineering
-// shear gamma_xy = 2 eps_xy the components are
-//
-//     eps'_aa   = a1^2 eps_xx + a2^2 eps_yy + a1 a2 gamma_xy,
-//     eps'_bb   = b1^2 eps_xx + b2^2 eps_yy + b1 b2 gamma_xy,
-//     gamma'_ab = 2 a1 b1 eps_xx + 2 a2 b2 eps_yy + (a1 b2 + a2 b1) gamma_xy.
-//
-// Compared with the stress-resultant block the factor 2 moves from the shear
-// column into the shear row, because the stored shear is engineering strain.
-// The same 3x3 block rotates the curvatures; the transverse shear vector uses
-// R^T.
+/**
+ * @brief Builds the eight-component generalized shell strain transformation.
+ *
+ * For a symmetric in-plane tensor eps with target axes a, b and engineering
+ * shear gamma_xy = 2 eps_xy the components are
+ *
+ *     eps'_aa   = a1^2 eps_xx + a2^2 eps_yy + a1 a2 gamma_xy,
+ *     eps'_bb   = b1^2 eps_xx + b2^2 eps_yy + b1 b2 gamma_xy,
+ *     gamma'_ab = 2 a1 b1 eps_xx + 2 a2 b2 eps_yy + (a1 b2 + a2 b1) gamma_xy.
+ *
+ * Compared with the stress-resultant block the factor 2 moves from the shear
+ * column into the shear row, because the stored shear is engineering strain.
+ * The same 3x3 block rotates the curvatures; the transverse shear vector uses
+ * R^T.
+ *
+ * @param rotation In-plane rotation whose columns hold the target basis vectors expressed in the current basis.
+ * @return Eight-by-eight component transformation.
+ */
 Mat8 ShellGeneralizedStrain::transformation(const Mat2& rotation) {
     const Precision a1  = rotation(0, 0);
     const Precision a2  = rotation(1, 0);
@@ -92,34 +102,46 @@ Mat8 ShellGeneralizedStrain::transformation(const Mat2& rotation) {
     return transformation;
 }
 
-// Reconstructs the material-point Green-Lagrange strain at thickness z.
-//
-// First-order shear deformation (Reissner-Mindlin) kinematics keep the shell
-// normal straight but not necessarily perpendicular to the reference surface.
-// The in-plane strain therefore varies linearly through the thickness,
-//
-//     E_ab(z) = eps_ab + z kappa_ab,
-//
-// and the transverse shear strain is constant, 2 E_a3 = gamma_a. E_33 is not
-// part of shell kinematics; it stays zero here and is determined by the
-// plane-stress reduction S_33 = 0 of the material.
+/**
+ * @brief Reconstructs the material-point Green-Lagrange strain at thickness
+ * z.
+ *
+ * First-order shear deformation (Reissner-Mindlin) kinematics keep the shell
+ * normal straight but not necessarily perpendicular to the reference surface.
+ * The in-plane strain therefore varies linearly through the thickness,
+ *
+ *     E_ab(z) = eps_ab + z kappa_ab,
+ *
+ * and the transverse shear strain is constant, 2 E_a3 = gamma_a. E_33 is not
+ * part of shell kinematics; it stays zero here and is determined by the
+ * plane-stress reduction S_33 = 0 of the material.
+ *
+ * @param z Thickness coordinate measured from the shell reference surface.
+ * @return Material-point Green-Lagrange strain with E_zz = 0, in the same in-plane basis.
+ */
 GreenLagrangeStrain ShellGeneralizedStrain::at_thickness(Precision z) const {
     return GreenLagrangeStrain(Vec6(thickness_map(z) * values_));
 }
 
-// Linear map B(z) from generalized strain to material Voigt strain at z.
-//
-// Rows follow the Voigt order [xx, yy, zz, gamma_yz, gamma_xz, gamma_xy],
-// columns follow `Component`:
-//
-//     E_xx     = eps_xx   + z kappa_xx
-//     E_yy     = eps_yy   + z kappa_yy
-//     gamma_xy = gamma_xy + z kappa_xy
-//     gamma_xz = gamma_xz,    gamma_yz = gamma_yz
-//
-// The zz row stays zero. Because the reconstruction is linear in the
-// generalized strain, B(z) maps increments exactly as well and is the strain
-// factor of the section tangent.
+/**
+ * @brief Linear map B(z) from generalized strain to material Voigt strain at
+ * z.
+ *
+ * Rows follow the Voigt order [xx, yy, zz, gamma_yz, gamma_xz, gamma_xy],
+ * columns follow `Component`:
+ *
+ *     E_xx     = eps_xx   + z kappa_xx
+ *     E_yy     = eps_yy   + z kappa_yy
+ *     gamma_xy = gamma_xy + z kappa_xy
+ *     gamma_xz = gamma_xz,    gamma_yz = gamma_yz
+ *
+ * The zz row stays zero. Because the reconstruction is linear in the
+ * generalized strain, B(z) maps increments exactly as well and is the strain
+ * factor of the section tangent.
+ *
+ * @param z Thickness coordinate measured from the shell reference surface.
+ * @return Six-by-eight map B(z) = dE_voigt / d(generalized strain).
+ */
 StaticMatrix<6, 8> ShellGeneralizedStrain::thickness_map(Precision z) {
     constexpr Index EXX = static_cast<Index>(Component::EpsilonXX);
     constexpr Index EYY = static_cast<Index>(Component::EpsilonYY);

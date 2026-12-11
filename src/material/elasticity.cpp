@@ -47,11 +47,20 @@ void Elasticity::evaluate(const GreenLagrangeStrain& strain,
         "Elasticity model does not support three-dimensional evaluation");
 }
 
-// Evaluates the plane-stress response S33 = 0 of a shell material point.
-//
-// The thickness-normal strain E_zz is the only free component. It is solved
-// from S33 = 0 on the three-dimensional response, so every model with a
-// three-dimensional `evaluate()` supports shells without further code.
+/**
+ * @brief Evaluates the plane-stress response S33 = 0 of a shell material
+ * point.
+ *
+ * The thickness-normal strain E_zz is the only free component. It is solved
+ * from S33 = 0 on the three-dimensional response, so every model with a
+ * three-dimensional `evaluate()` supports shells without further code.
+ *
+ * @param strain Prescribed Green-Lagrange strain; E_zz is the start value of the reduction.
+ * @param old_state Committed material-point history row.
+ * @param new_state Optional output row for the updated history; null leaves the history untouched.
+ * @param stress Output PK2 stress with S_33 = 0.
+ * @param tangent Optional condensed tangent dS/dE with zero zz row and column.
+ */
 void Elasticity::evaluate_plane_stress(const GreenLagrangeStrain& strain,
                                        const Precision*           old_state,
                                        Precision*                 new_state,
@@ -65,11 +74,19 @@ void Elasticity::evaluate_plane_stress(const GreenLagrangeStrain& strain,
     evaluate_condensed(strain, old_state, new_state, stress, tangent, free_components);
 }
 
-// Evaluates the uniaxial-stress response of a truss material point.
-//
-// Only E_xx is prescribed. All five remaining components are solved from the
-// condition that every stress except S_xx vanishes, which also covers
-// anisotropic models whose lateral and shear strains couple to E_xx.
+/**
+ * @brief Evaluates the uniaxial-stress response of a truss material point.
+ *
+ * Only E_xx is prescribed. All five remaining components are solved from the
+ * condition that every stress except S_xx vanishes, which also covers
+ * anisotropic models whose lateral and shear strains couple to E_xx.
+ *
+ * @param strain Prescribed Green-Lagrange strain; every component except E_xx is a start value.
+ * @param old_state Committed material-point history row.
+ * @param new_state Optional output row for the updated history; null leaves the history untouched.
+ * @param stress Output PK2 stress with S_xx as the only non-zero component.
+ * @param tangent Optional condensed tangent dS/dE with only the xx entry non-zero.
+ */
 void Elasticity::evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
                                           const Precision*           old_state,
                                           Precision*                 new_state,
@@ -87,44 +104,59 @@ void Elasticity::evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
     evaluate_condensed(strain, old_state, new_state, stress, tangent, free_components);
 }
 
-// Condenses free strain components out of the three-dimensional response.
-//
-// Let f be the free and p the prescribed Voigt components. Newton iteration on
-// the free strains solves
-//
-//     S_f(E_p, E_f) = 0,    dE_f = -D_ff^-1 S_f,
-//
-// evaluating the full response with tangent at every trial state. Convergence
-// is measured against the stiffness scale max|diag(D_ff)|, so the criterion
-// corresponds to a strain error independent of the material's units. For
-// linear models the first update is exact and the second evaluation confirms it.
-//
-// Every Newton step is safeguarded by halving: a trial state is only evaluated
-// while its metric C = I + 2E stays positive definite, and only accepted once
-// the free stresses decrease or are converged. This keeps finite-strain models
-// inside their admissible domain without model-specific reductions.
-//
-// Each evaluation writes the history row, so after convergence it holds the
-// history of the converged state.
-//
-// The condensed tangent follows from linearizing the constraint. Splitting the
-// stress increment into prescribed and free components,
-//
-//     dS_p = D_pp dE_p + D_pf dE_f,
-//     dS_f = D_fp dE_p + D_ff dE_f = 0    =>    dE_f = -D_ff^-1 D_fp dE_p,
-//
-// so the prescribed stresses respond with
-//
-//     dS_p = (D_pp - D_pf D_ff^-1 D_fp) dE_p.
-//
-// In 6x6 form this is D_c = D - D_:f D_ff^-1 D_f:, whose free rows and columns
-// vanish analytically and are set to zero exactly.
+/**
+ * @brief Condenses free strain components out of the three-dimensional
+ * response.
+ *
+ * Let f be the free and p the prescribed Voigt components. Newton iteration on
+ * the free strains solves
+ *
+ *     S_f(E_p, E_f) = 0,    dE_f = -D_ff^-1 S_f,
+ *
+ * evaluating the full response with tangent at every trial state. Convergence
+ * is measured against the stiffness scale max|diag(D_ff)|, so the criterion
+ * corresponds to a strain error independent of the material's units. For
+ * linear models the first update is exact and the second evaluation confirms it.
+ *
+ * Every Newton step is safeguarded by halving: a trial state is only evaluated
+ * while its metric C = I + 2E stays positive definite, and only accepted once
+ * the free stresses decrease or are converged. This keeps finite-strain models
+ * inside their admissible domain without model-specific reductions.
+ *
+ * Each evaluation writes the history row, so after convergence it holds the
+ * history of the converged state.
+ *
+ * The condensed tangent follows from linearizing the constraint. Splitting the
+ * stress increment into prescribed and free components,
+ *
+ *     dS_p = D_pp dE_p + D_pf dE_f,
+ *     dS_f = D_fp dE_p + D_ff dE_f = 0    =>    dE_f = -D_ff^-1 D_fp dE_p,
+ *
+ * so the prescribed stresses respond with
+ *
+ *     dS_p = (D_pp - D_pf D_ff^-1 D_fp) dE_p.
+ *
+ * In 6x6 form this is D_c = D - D_:f D_ff^-1 D_f:, whose free rows and columns
+ * vanish analytically and are set to zero exactly.
+ *
+ * @param strain Prescribed Green-Lagrange strain; the free components are the start values.
+ * @param old_state Committed material-point history row.
+ * @param new_state Optional output row for the updated history; null leaves the history untouched.
+ * @param stress Output PK2 stress of the converged state with exactly zero free components.
+ * @param tangent Optional condensed tangent dS/dE with zero rows and columns at the free components.
+ * @param free_components Voigt indices of the stress-free strain components.
+ */
 void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
                                     const Precision*           old_state,
                                     Precision*                 new_state,
                                     PK2Stress&                 stress,
                                     Mat6*                      tangent,
                                     const std::vector<Index>&  free_components) const {
+    // ---------------------------------------------------------------------
+    // Iteration controls and work arrays of the free components
+    // ---------------------------------------------------------------------
+
+    // The tolerance acts on |S_f| / max|diag(D_ff)|, i.e. on a strain error
     constexpr Index     max_iterations = 50;
     constexpr Index     max_halvings   = 20;
     constexpr Precision tolerance      = Precision(1e-10);
@@ -152,6 +184,10 @@ void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
 
         return free_stress.norm();
     };
+
+    // ---------------------------------------------------------------------
+    // Newton iteration S_f(E_p, E_f) = 0 on the free strain components
+    // ---------------------------------------------------------------------
 
     // The free components of the supplied strain are the start values
     Vec6      strain_voigt  = strain.voigt();
@@ -181,13 +217,16 @@ void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
                 trial_voigt(free_components[i]) -= step * correction(i);
             }
 
-            // C = I + 2E must stay positive definite for any finite-strain model
+            // C = I + 2E must stay positive definite for any finite-strain model.
+            // An inadmissible trial is not evaluated; the step is halved again.
             const Mat3 trial_metric = GreenLagrangeStrain(trial_voigt).right_cauchy_green().tensor();
 
             if (Eigen::LLT<Mat3>(trial_metric).info() != Eigen::Success) {
                 continue;
             }
 
+            // Accept the trial once the free stresses decrease (descent of
+            // |S_f|) or are already converged; otherwise halve the step
             const Precision trial_norm = evaluate_trial(trial_voigt);
 
             if (trial_norm < residual_norm || trial_norm <= converged_norm) {
@@ -204,6 +243,10 @@ void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
 
     logging::error(converged,
         "Elasticity: stress reduction did not converge within ", max_iterations, " iterations");
+
+    // ---------------------------------------------------------------------
+    // Converged stress and statically condensed tangent
+    // ---------------------------------------------------------------------
 
     // Remove the converged round-off residual so free stresses vanish exactly
     for (Index i = 0; i < free_count; ++i) {
@@ -223,7 +266,7 @@ void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
         free_columns.col(i) = full_tangent.col(free_components[i]);
     }
 
-    // Static condensation of the free components
+    // Static condensation D_c = D - D_:f D_ff^-1 D_f:, from dS_f = 0 eliminating dE_f
     *tangent = full_tangent - free_columns * free_tangent.partialPivLu().solve(free_rows);
 
     // Free rows and columns vanish analytically; enforce exact zeros

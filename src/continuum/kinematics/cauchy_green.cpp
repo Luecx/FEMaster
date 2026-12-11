@@ -22,9 +22,15 @@
 
 namespace fem {
 
-// Stores the supplied metric as given. Symmetry and positive definiteness are
-// caller preconditions: every metric of the library is formed as F^T F or F F^T,
-// which guarantees both for admissible F.
+/**
+ * @brief Stores the supplied metric as given.
+ *
+ * Symmetry and positive definiteness are caller preconditions: every metric
+ * of the library is formed as F^T F or F F^T, which guarantees both for
+ * admissible F.
+ *
+ * @param tensor Symmetric positive-definite metric, F^T F or F F^T.
+ */
 CauchyGreen::CauchyGreen(const Mat3& tensor)
     : tensor_(tensor) {}
 
@@ -37,43 +43,55 @@ Mat3& CauchyGreen::tensor() {
     return tensor_;
 }
 
-// Volume ratio J recovered from the metric.
-//
-// Both metrics are products of F with its transpose, so by the product rule of
-// determinants
-//
-//     det(C) = det(F^T) det(F) = det(F)^2 = J^2,
-//
-// and identically det(b) = J^2. For admissible deformations J > 0, hence the
-// positive root returns J without access to F itself.
+/**
+ * @brief Volume ratio J recovered from the metric.
+ *
+ * Both metrics are products of F with its transpose, so by the product rule of
+ * determinants
+ *
+ *     det(C) = det(F^T) det(F) = det(F)^2 = J^2,
+ *
+ * and identically det(b) = J^2. For admissible deformations J > 0, hence the
+ * positive root returns J without access to F itself.
+ *
+ * @return Volume ratio J of the deformation that produced the metric.
+ */
 Precision CauchyGreen::jacobian() const {
     // J = sqrt(det(C)) = sqrt(det(b))
     return std::sqrt(tensor_.determinant());
 }
 
-// Inverse metric C^-1 (or b^-1).
-//
-// C^-1 = F^-1 F^-T appears in every pull-back of spatial quantities and in the
-// derivative of J with respect to C, dJ/dC = 0.5 J C^-1. Positive definiteness
-// of the metric guarantees a regular matrix.
+/**
+ * @brief Inverse metric C^-1 (or b^-1).
+ *
+ * C^-1 = F^-1 F^-T appears in every pull-back of spatial quantities and in the
+ * derivative of J with respect to C, dJ/dC = 0.5 J C^-1. Positive definiteness
+ * of the metric guarantees a regular matrix.
+ *
+ * @return Inverse metric.
+ */
 Mat3 CauchyGreen::inverse() const {
     return tensor_.inverse();
 }
 
-// Principal invariants of the metric.
-//
-// The characteristic polynomial of C with principal values c_i = lambda_i^2 is
-//
-//     det(C - c I) = -c^3 + I1 c^2 - I2 c + I3,
-//
-// with coefficients
-//
-//     I1 = c1 + c2 + c3                = tr(C),
-//     I2 = c1 c2 + c2 c3 + c3 c1       = 0.5 * (tr(C)^2 - tr(C^2)),
-//     I3 = c1 c2 c3                    = det(C) = J^2.
-//
-// C and b share their principal values, so the invariants are identical for
-// both metrics and isotropic hyperelastic models can be written in either.
+/**
+ * @brief Principal invariants of the metric.
+ *
+ * The characteristic polynomial of C with principal values c_i = lambda_i^2 is
+ *
+ *     det(C - c I) = -c^3 + I1 c^2 - I2 c + I3,
+ *
+ * with coefficients
+ *
+ *     I1 = c1 + c2 + c3                = tr(C),
+ *     I2 = c1 c2 + c2 c3 + c3 c1       = 0.5 * (tr(C)^2 - tr(C^2)),
+ *     I3 = c1 c2 c3                    = det(C) = J^2.
+ *
+ * C and b share their principal values, so the invariants are identical for
+ * both metrics and isotropic hyperelastic models can be written in either.
+ *
+ * @return Principal invariants ordered as [I1, I2, I3].
+ */
 Vec3 CauchyGreen::invariants() const {
     // First invariant: sum of the squared principal stretches
     const Precision first  = tensor_.trace();
@@ -88,22 +106,26 @@ Vec3 CauchyGreen::invariants() const {
     return Vec3(first, second, third);
 }
 
-// Symmetric positive-definite square root of the metric.
-//
-// The polar decomposition splits F into a rotation R and a symmetric stretch,
-//
-//     F = R U = V R,
-//
-// so that C = F^T F = U R^T R U = U^2 and b = F F^T = V R R^T V = V^2. The
-// square root of C is therefore the right stretch tensor U, the square root of
-// b the left stretch tensor V. Both map line elements like a deformation
-// gradient and are returned as one.
-//
-// The root is evaluated spectrally. With C = Q diag(c_i) Q^T and c_i > 0,
-//
-//     U = Q diag(sqrt(c_i)) Q^T
-//
-// squares back to Q diag(c_i) Q^T = C because Q^T Q = I.
+/**
+ * @brief Symmetric positive-definite square root of the metric.
+ *
+ * The polar decomposition splits F into a rotation R and a symmetric stretch,
+ *
+ *     F = R U = V R,
+ *
+ * so that C = F^T F = U R^T R U = U^2 and b = F F^T = V R R^T V = V^2. The
+ * square root of C is therefore the right stretch tensor U, the square root of
+ * b the left stretch tensor V. Both map line elements like a deformation
+ * gradient and are returned as one.
+ *
+ * The root is evaluated spectrally. With C = Q diag(c_i) Q^T and c_i > 0,
+ *
+ *     U = Q diag(sqrt(c_i)) Q^T
+ *
+ * squares back to Q diag(c_i) Q^T = C because Q^T Q = I.
+ *
+ * @return Stretch tensor U for C, or V for b.
+ */
 DeformationGradient CauchyGreen::stretch() const {
     // Decompose the symmetric metric into principal values c_i (squared
     // principal stretches) and orthonormal principal directions Q

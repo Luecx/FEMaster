@@ -26,24 +26,36 @@ GreenLagrangeStrain::GreenLagrangeStrain(const Vec6& voigt)
 GreenLagrangeStrain::GreenLagrangeStrain(const Mat3& tensor)
     : Strain(tensor) {}
 
-// Rotates the strain into another reference basis, E' = R E R^T, and keeps the
-// Green-Lagrange type. A rotation of the reference basis does not change the
-// measure, only its components.
+/**
+ * @brief Rotates the strain into another reference basis, E' = R E R^T, and
+ * keeps the Green-Lagrange type.
+ *
+ * A rotation of the reference basis does not change the measure, only its
+ * components.
+ *
+ * @param from_basis Orthonormal source basis, basis vectors as columns in global coordinates.
+ * @param to_basis Orthonormal target basis, basis vectors as columns in global coordinates.
+ * @return Green-Lagrange strain in the target basis.
+ */
 GreenLagrangeStrain GreenLagrangeStrain::transformed(const cos::Basis& from_basis,
                                                      const cos::Basis& to_basis) const {
     return GreenLagrangeStrain(Strain::transformed(from_basis, to_basis).tensor());
 }
 
-// Recovers the material metric from Green-Lagrange strain.
-//
-// From the definition E = 0.5 * (C - I) follows directly
-//
-//     C = I + 2 E,
-//
-// the exact inverse of `RightCauchyGreen::green_lagrange()`. Because C must be
-// positive definite, not every E is admissible: a principal strain
-// E_i <= -0.5 would give a principal value c_i = 1 + 2 E_i <= 0, i.e. a line
-// element compressed to zero length.
+/**
+ * @brief Recovers the material metric from Green-Lagrange strain.
+ *
+ * From the definition E = 0.5 * (C - I) follows directly
+ *
+ *     C = I + 2 E,
+ *
+ * the exact inverse of `RightCauchyGreen::green_lagrange()`. Because C must be
+ * positive definite, not every E is admissible: a principal strain
+ * E_i <= -0.5 would give a principal value c_i = 1 + 2 E_i <= 0, i.e. a line
+ * element compressed to zero length.
+ *
+ * @return Material metric C in the same reference basis as the strain.
+ */
 RightCauchyGreen GreenLagrangeStrain::right_cauchy_green() const {
     // Add twice the strain tensor to the undeformed metric I
     Mat3 metric = Mat3::Identity() + Precision(2) * tensor();

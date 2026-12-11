@@ -25,10 +25,15 @@ namespace fem {
 KirchhoffStress::KirchhoffStress(const Vec6& voigt)
     : Stress(voigt) {}
 
-// Builds Kirchhoff stress from its tensor and stores the symmetric part.
-//
-// tau = J sigma is symmetric because sigma is. Averaging
-// sym(tau) = 0.5 * (tau + tau^T) removes round-off asymmetry.
+/**
+ * @brief Builds Kirchhoff stress from its tensor and stores the symmetric
+ * part.
+ *
+ * tau = J sigma is symmetric because sigma is. Averaging
+ * sym(tau) = 0.5 * (tau + tau^T) removes round-off asymmetry.
+ *
+ * @param tensor Kirchhoff stress tensor; its symmetric part is stored.
+ */
 KirchhoffStress::KirchhoffStress(const Mat3& tensor)
     : Stress(Mat3(Precision(0.5) * (tensor + tensor.transpose()))) {}
 
@@ -38,23 +43,33 @@ KirchhoffStress KirchhoffStress::transformed(const cos::Basis& from_basis,
     return KirchhoffStress(Stress::transformed(from_basis, to_basis).tensor());
 }
 
-// Converts Kirchhoff stress to Cauchy stress.
-//
-//     sigma = tau / J,    J = det(F)
-//
-// The inverse of the volume weighting tau = J sigma.
+/**
+ * @brief Converts Kirchhoff stress to Cauchy stress.
+ *
+ *     sigma = tau / J,    J = det(F)
+ *
+ * The inverse of the volume weighting tau = J sigma.
+ *
+ * @param deformation_gradient Deformation gradient F of the current state.
+ * @return True stress in the current configuration.
+ */
 CauchyStress KirchhoffStress::to_cauchy(const DeformationGradient& deformation_gradient) const {
     // Remove the volume weighting from every component
     return CauchyStress(Mat3(tensor_ / deformation_gradient.jacobian()));
 }
 
-// Pulls Kirchhoff stress back to PK2 stress.
-//
-// Inverting tau = F S F^T with F^-1 from the left and F^-T from the right,
-//
-//     S = F^-1 tau F^-T,
-//
-// the exact inverse of `PK2Stress::to_kirchhoff()`.
+/**
+ * @brief Pulls Kirchhoff stress back to PK2 stress.
+ *
+ * Inverting tau = F S F^T with F^-1 from the left and F^-T from the right,
+ *
+ *     S = F^-1 tau F^-T,
+ *
+ * the exact inverse of `PK2Stress::to_kirchhoff()`.
+ *
+ * @param deformation_gradient Deformation gradient F of the current state.
+ * @return PK2 stress in the reference configuration.
+ */
 PK2Stress KirchhoffStress::to_pk2(const DeformationGradient& deformation_gradient) const {
     const Mat3 F_inverse = deformation_gradient.inverse();
 
@@ -62,19 +77,24 @@ PK2Stress KirchhoffStress::to_pk2(const DeformationGradient& deformation_gradien
     return PK2Stress(Mat3(F_inverse * tensor_ * F_inverse.transpose()));
 }
 
-// Converts Kirchhoff stress to Mandel stress.
-//
-// With the multiplicative split F = Fe Fp the Mandel stress lives in the
-// intermediate configuration and is defined as
-//
-//     M = Fe^T tau Fe^-T.
-//
-// It is work-conjugate to the plastic velocity gradient Lp = dFp/dt Fp^-1,
-// i.e. the plastic stress power per reference volume is M : Lp. Writing
-// tau = Fe Se Fe^T shows M = Fe^T Fe Se = Ce Se. M is in general not
-// symmetric and is therefore stored as supplied. For the total gradient
-// (Fp = I) the same formula gives the Mandel stress of the reference
-// configuration.
+/**
+ * @brief Converts Kirchhoff stress to Mandel stress.
+ *
+ * With the multiplicative split F = Fe Fp the Mandel stress lives in the
+ * intermediate configuration and is defined as
+ *
+ *     M = Fe^T tau Fe^-T.
+ *
+ * It is work-conjugate to the plastic velocity gradient Lp = dFp/dt Fp^-1,
+ * i.e. the plastic stress power per reference volume is M : Lp. Writing
+ * tau = Fe Se Fe^T shows M = Fe^T Fe Se = Ce Se. M is in general not
+ * symmetric and is therefore stored as supplied. For the total gradient
+ * (Fp = I) the same formula gives the Mandel stress of the reference
+ * configuration.
+ *
+ * @param elastic_deformation_gradient Elastic deformation gradient Fe of the multiplicative split F = Fe Fp.
+ * @return Mandel stress in the intermediate configuration.
+ */
 MandelStress KirchhoffStress::to_mandel(const DeformationGradient& elastic_deformation_gradient) const {
     const Mat3& Fe         = elastic_deformation_gradient.tensor();
     const Mat3  Fe_inverse = elastic_deformation_gradient.inverse();

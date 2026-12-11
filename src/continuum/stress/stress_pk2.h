@@ -27,7 +27,17 @@ struct RightCauchyGreen;
 struct KirchhoffStress;
 struct MandelStress;
 
-// Material stress defined in the reference configuration
+/**
+ * @brief Second Piola-Kirchhoff stress in the reference configuration.
+ *
+ * S is the work-conjugate partner of Green-Lagrange strain and the stress that
+ * every material model of FEMaster returns. It is symmetric. Push-forward to
+ * Cauchy and Kirchhoff stress requires the deformation gradient, conversion to
+ * Mandel stress the metric of the configuration S lives in, and `pull_back()`
+ * maps an intermediate PK2 stress onto the reference configuration.
+ * `cauchy_increment()` provides the directional derivative of the push-forward
+ * used by linearized stress recovery.
+ */
 struct PK2Stress : Stress {
     // Constructs a zero PK2 stress
     PK2Stress() = default;

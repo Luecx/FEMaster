@@ -26,7 +26,15 @@ struct CauchyStress;
 struct MandelStress;
 struct PK2Stress;
 
-// Volume-weighted spatial stress defined in the current configuration
+/**
+ * @brief Kirchhoff stress tau = J sigma in the current configuration.
+ *
+ * tau is the volume-weighted Cauchy stress, i.e. force per current area times
+ * the volume ratio. It is symmetric and the natural spatial stress of
+ * finite-strain plasticity, because tau : d is the stress power per reference
+ * volume. It converts to Cauchy and PK2 stress with the total deformation
+ * gradient and to Mandel stress with the elastic factor Fe.
+ */
 struct KirchhoffStress : Stress {
     // Constructs a zero Kirchhoff stress
     KirchhoffStress() = default;

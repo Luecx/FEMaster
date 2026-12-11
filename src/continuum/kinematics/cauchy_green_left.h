@@ -20,7 +20,15 @@
 
 namespace fem {
 
-// Spatial metric b = F F^T defined in the current configuration
+/**
+ * @brief Left Cauchy-Green tensor b = F F^T in the current configuration.
+ *
+ * b measures squared lengths of current line elements in terms of their
+ * reference counterparts and is the natural input of spatially formulated
+ * hyperelastic models. Storage, J, invariants and the stretch V = sqrt(b) come
+ * from `CauchyGreen`; the derived type only fixes the configuration, so b
+ * cannot be passed where the material metric C is expected.
+ */
 struct LeftCauchyGreen : CauchyGreen {
     // Constructs the identity metric of the undeformed state
     LeftCauchyGreen() = default;
