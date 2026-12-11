@@ -223,18 +223,17 @@ void IsotropicJ2Elasticity::initialize_state(Precision* state) const {
  *     C = I + 2 E.
  *
  * The finite return map integrates the plastic metric and returns PK2 stress.
- * Its exact analytic derivative is formed internally and symmetrized before it is
- * returned as the algorithmic tangent. This preserves the constitutive stress and
- * history update while allowing a symmetric-indefinite global solve. Tangent
- * construction is skipped for residual-only line-search assembly.
+ * Its exact analytic derivative is returned to Elasticity, which symmetrizes
+ * only after any stress reduction. Tangent construction is skipped for
+ * residual-only line-search assembly.
  *
  * @param strain Green-Lagrange strain in the reference material basis.
  * @param old_state Immutable committed J2 state.
  * @param new_state Optional destination for the converged trial state.
  * @param stress Second Piola-Kirchhoff stress.
- * @param tangent Optional symmetric algorithmic approximation of `dS/dE`.
+ * @param tangent Optional exact algorithmic derivative `dS/dE`.
  */
-void IsotropicJ2Elasticity::evaluate(const GreenLagrangeStrain& strain,
+void IsotropicJ2Elasticity::evaluate_exact(const GreenLagrangeStrain& strain,
                                      const Precision*           old_state,
                                      Precision*                 new_state,
                                      PK2Stress&                 stress,
@@ -269,7 +268,7 @@ void IsotropicJ2Elasticity::evaluate(const GreenLagrangeStrain& strain,
     // The finite-strain algorithmic tangent is the expensive part of the response,
     // so construct it only when global assembly actually needs it.
     if (tangent != nullptr) {
-        *tangent = tangent_finite(response, shear, bulk, yield_points_);
+        *tangent = tangent_finite_exact(response, shear, bulk, yield_points_);
     }
 
     if (new_state != nullptr) {

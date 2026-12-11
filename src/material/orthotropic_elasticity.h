@@ -71,11 +71,12 @@ struct OrthotropicElasticity : Elasticity {
 
     // Total-Lagrangian orthotropic response using the same constant material
     // operator, interpreted as dS/dE for PK2 stress and Green-Lagrange strain.
-    void evaluate(const GreenLagrangeStrain& strain,
+protected:
+    void evaluate_exact(const GreenLagrangeStrain& strain,
                   const Precision*           old_state,
                   Precision*                 new_state,
                   PK2Stress&                 stress,
-                  Mat6*                      tangent = nullptr) const override;
+                  Mat6*                      tangent) const override;
 
 private:
 

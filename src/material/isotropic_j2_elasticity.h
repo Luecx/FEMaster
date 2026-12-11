@@ -58,8 +58,6 @@ namespace fem::material {
  * reconstructed for every candidate from the committed state.
  */
 struct IsotropicJ2Elasticity : Elasticity {
-    using Elasticity::evaluate;
-
     /**
      * @brief One point of the piecewise-linear isotropic hardening law.
      *
@@ -97,11 +95,12 @@ struct IsotropicJ2Elasticity : Elasticity {
     void  initialize_state(Precision* state) const override;
     Precision equivalent_plastic_strain(const Precision* state) const;
 
-    void evaluate(const GreenLagrangeStrain& strain,
+protected:
+    void evaluate_exact(const GreenLagrangeStrain& strain,
                   const Precision*           old_state,
                   Precision*                 new_state,
                   PK2Stress&                 stress,
-                  Mat6*                      tangent = nullptr) const override;
+                  Mat6*                      tangent) const override;
 
 private:
     // Persistent state layout size

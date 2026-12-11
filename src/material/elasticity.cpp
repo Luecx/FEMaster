@@ -32,7 +32,22 @@ void Elasticity::initialize_state(Precision* state) const {
     (void) state;
 }
 
+/**
+ * @brief Evaluates the three-dimensional response with a symmetric tangent.
+ */
 void Elasticity::evaluate(const GreenLagrangeStrain& strain,
+                          const Precision*           old_state,
+                          Precision*                 new_state,
+                          PK2Stress&                 stress,
+                          Mat6*                      tangent) const {
+    evaluate_exact(strain, old_state, new_state, stress, tangent);
+
+    if (tangent != nullptr) {
+        *tangent = (Precision(0.5) * (*tangent + tangent->transpose())).eval();
+    }
+}
+
+void Elasticity::evaluate_exact(const GreenLagrangeStrain& strain,
                           const Precision*           old_state,
                           Precision*                 new_state,
                           PK2Stress&                 stress,
@@ -53,7 +68,7 @@ void Elasticity::evaluate(const GreenLagrangeStrain& strain,
  *
  * The thickness-normal strain E_zz is the only free component. It is solved
  * from S33 = 0 on the three-dimensional response, so every model with a
- * three-dimensional `evaluate()` supports shells without further code.
+ * three-dimensional `evaluate_exact()` supports shells without further code.
  *
  * @param strain Prescribed Green-Lagrange strain; E_zz is the start value of the reduction.
  * @param old_state Committed material-point history row.
@@ -113,7 +128,7 @@ void Elasticity::evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
  *
  *     S_f(E_p, E_f) = 0,    dE_f = -D_ff^-1 S_f,
  *
- * evaluating the full response with tangent at every trial state. Convergence
+ * evaluating the full response with its exact tangent at every trial state. Convergence
  * is measured against the stiffness scale max|diag(D_ff)|, so the criterion
  * corresponds to a strain error independent of the material's units. For
  * linear models the first update is exact and the second evaluation confirms it.
@@ -122,6 +137,9 @@ void Elasticity::evaluate_uniaxial_stress(const GreenLagrangeStrain& strain,
  * while its metric C = I + 2E stays positive definite, and only accepted once
  * the free stresses decrease or are converged. This keeps finite-strain models
  * inside their admissible domain without model-specific reductions.
+ *
+ * An inadmissible initial metric is repaired by changing only free components.
+ * The condensed derivative is symmetrized only after the Schur complement.
  *
  * Each evaluation writes the history row, so after convergence it holds the
  * history of the converged state.
@@ -170,7 +188,7 @@ void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
     // Evaluates the full response at a trial strain and gathers the free
     // stresses and the free tangent block. Returns the free-stress norm.
     const auto evaluate_trial = [&](const Vec6& trial_voigt) {
-        evaluate(GreenLagrangeStrain(trial_voigt), old_state, new_state, stress, &full_tangent);
+        evaluate_exact(GreenLagrangeStrain(trial_voigt), old_state, new_state, stress, &full_tangent);
 
         const Vec6 stress_voigt = stress.voigt();
 
@@ -190,7 +208,38 @@ void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
     // ---------------------------------------------------------------------
 
     // The free components of the supplied strain are the start values
-    Vec6      strain_voigt  = strain.voigt();
+    Vec6 strain_voigt = strain.voigt();
+
+    // Repair an inadmissible start by changing only the free components.
+    // The line search below then keeps all subsequent metrics positive definite.
+    const Mat3 initial_metric = strain.right_cauchy_green().tensor();
+
+    if (Eigen::LLT<Mat3>(initial_metric).info() != Eigen::Success) {
+        if (free_count == 1 && free_components[0] == static_cast<Index>(Stress::Component::ZZ)) {
+            // Plane stress: C33 must exceed the Schur-complement lower bound.
+            const Mat2 in_plane = initial_metric.topLeftCorner<2, 2>();
+            const Vec2 shear    = initial_metric.topRightCorner<2, 1>();
+
+            const Eigen::LLT<Mat2> llt(in_plane);
+            logging::error(llt.info() == Eigen::Success,
+                "Elasticity: non-positive-definite in-plane metric");
+
+            // Start one unit above the bound: C33 = lower + 1, E33 = lower / 2.
+            const Precision lower = shear.dot(llt.solve(shear));
+            strain_voigt(free_components[0]) = Precision(0.5) * lower;
+        } else if (free_count == 5) {
+            // Uniaxial stress: a diagonal metric with unit lateral entries
+            // is admissible whenever the prescribed axial metric is positive.
+            for (Index component : free_components) {
+                strain_voigt(component) = Precision(0);
+            }
+        }
+
+        const Mat3 metric = GreenLagrangeStrain(strain_voigt).right_cauchy_green().tensor();
+        logging::error(Eigen::LLT<Mat3>(metric).info() == Eigen::Success,
+            "Elasticity: no admissible initial metric for stress reduction");
+    }
+
     Precision residual_norm = evaluate_trial(strain_voigt);
     bool      converged     = false;
 
@@ -268,6 +317,9 @@ void Elasticity::evaluate_condensed(const GreenLagrangeStrain& strain,
 
     // Static condensation D_c = D - D_:f D_ff^-1 D_f:, from dS_f = 0 eliminating dE_f
     *tangent = full_tangent - free_columns * free_tangent.partialPivLu().solve(free_rows);
+
+    // Symmetrize only after eliminating the free components from the exact derivative.
+    *tangent = (Precision(0.5) * (*tangent + tangent->transpose())).eval();
 
     // Free rows and columns vanish analytically; enforce exact zeros
     for (Index i = 0; i < free_count; ++i) {

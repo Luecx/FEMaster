@@ -82,7 +82,7 @@ Mat6 GeneralisedIsotropicElasticity::volume_tangent() const {
  * @param stress Second Piola-Kirchhoff stress in material coordinates.
  * @param tangent Optional material derivative `dS/dE`.
  */
-void GeneralisedIsotropicElasticity::evaluate(const GreenLagrangeStrain& strain,
+void GeneralisedIsotropicElasticity::evaluate_exact(const GreenLagrangeStrain& strain,
                                               const Precision*           old_state,
                                               Precision*                 new_state,
                                               PK2Stress&                 stress,

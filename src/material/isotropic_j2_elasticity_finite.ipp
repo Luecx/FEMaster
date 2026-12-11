@@ -948,20 +948,3 @@ Mat6 tangent_finite_exact(const FiniteResponse& base,
 
     return stress_E - local.stress_x * lu.solve(residual_E);
 }
-
-/**
- * @brief Builds the symmetric finite-strain tangent exposed to global assembly.
- *
- * The constitutive stress/history update and exact local tangent remain unchanged.
- * Only the multidimensional tangent used by the global structural Newton solve is
- * symmetrized, following the CalculiX-style symmetric-solver strategy.
- */
-Mat6 tangent_finite(const FiniteResponse& base,
-                    Precision shear,
-                    Precision bulk,
-                    const YieldCurve& yield_curve) {
-    const Mat6 exact_tangent =
-        tangent_finite_exact(base, shear, bulk, yield_curve);
-
-    return Precision(0.5) * (exact_tangent + exact_tangent.transpose());
-}
