@@ -15,8 +15,8 @@
  *
  * The load case wires stateful nonlinear subsystems into the generic trial
  * callbacks owned by the path controllers. `NonlinearStateManager` owns the
- * material history buffers and coordinates contact trial state, while the
- * nonlinear solver remains independent of both state implementations.
+ * material history buffers, while the nonlinear solver remains independent of
+ * the state implementation.
  *
  * @see NonlinearStatic
  * @see tools::LoadControl
@@ -414,7 +414,8 @@ void NonlinearStatic::run() {
     // symmetrized, so it also selects the general solver.
     const auto matrix_type =
         control == NonlinearControl::LoadControl
-        && model->_data->contacts.empty()
+        && model->_data->surface_contacts.empty()
+        && model->_data->node_contacts.empty()
         && !has_follower_load
             ? solver::DirectSolverMatrixType::Symmetric
             : solver::DirectSolverMatrixType::General;
@@ -653,17 +654,10 @@ void NonlinearStatic::run() {
         SparseMatrix accepted_tangent;
         SparseMatrix accepted_full_tangent;
 
-        nonlinear_state.begin_contact_trial();
-        try {
-            assemble_state(
-                q, lambda, accepted_residual,
-                accepted_tangent, &accepted_full_tangent
-            );
-        } catch (...) {
-            nonlinear_state.rollback_contact_trial();
-            throw;
-        }
-        nonlinear_state.rollback_contact_trial();
+        assemble_state(
+            q, lambda, accepted_residual,
+            accepted_tangent, &accepted_full_tangent
+        );
 
         const DynamicVector predictor_rhs =
             transformer->assemble_system_rhs(accepted_full_tangent, f_total);
@@ -858,7 +852,6 @@ void NonlinearStatic::run() {
         increment_start_displacement =
             recover_total_displacement(q_total, load_factor);
         nonlinear_state.reset_material_state();
-        nonlinear_state.begin_contact_trial();
     };
 
     auto commit_increment_trial = [&]() {
@@ -870,52 +863,11 @@ void NonlinearStatic::run() {
             has_previous_accepted_state = true;
         }
 
-        nonlinear_state.commit_contact_trial();
         nonlinear_state.commit_material_state();
     };
 
     auto rollback_increment_trial = [&]() {
-        nonlinear_state.rollback_contact_trial();
         nonlinear_state.reset_material_state();
-    };
-
-    auto begin_line_search_trial = [&]() {
-        nonlinear_state.begin_contact_trial();
-    };
-
-    auto commit_line_search_trial = [&]() {
-        nonlinear_state.commit_contact_trial();
-    };
-
-    auto rollback_line_search_trial = [&]() {
-        nonlinear_state.rollback_contact_trial();
-    };
-
-    auto update_active_set = [&](const DynamicVector& q,
-                                 Precision            lambda) {
-        if (model->_data->contacts.empty()) return true;
-
-        nonlinear_state.begin_contact_trial();
-
-        try {
-            DynamicVector active_set_residual;
-            SparseMatrix  active_set_tangent;
-
-            assemble_state(
-                q,
-                lambda,
-                active_set_residual,
-                active_set_tangent,
-                nullptr
-            );
-        } catch (...) {
-            nonlinear_state.rollback_contact_trial();
-            throw;
-        }
-
-        const bool unchanged = nonlinear_state.update_contact_active_set();
-        nonlinear_state.commit_contact_trial();
-        return unchanged;
     };
 
     bool        converged      = false;
@@ -948,12 +900,6 @@ void NonlinearStatic::run() {
         load_control.begin_increment_trial    = begin_increment_trial;
         load_control.commit_increment_trial   = commit_increment_trial;
         load_control.rollback_increment_trial = rollback_increment_trial;
-
-        load_control.begin_line_search_trial    = begin_line_search_trial;
-        load_control.commit_line_search_trial   = commit_line_search_trial;
-        load_control.rollback_line_search_trial = rollback_line_search_trial;
-
-        load_control.update_active_set = update_active_set;
 
         converged = load_control.solve(
             q_total,
@@ -994,8 +940,6 @@ void NonlinearStatic::run() {
         arc_length_control.begin_increment_trial    = begin_increment_trial;
         arc_length_control.commit_increment_trial   = commit_increment_trial;
         arc_length_control.rollback_increment_trial = rollback_increment_trial;
-
-        arc_length_control.update_active_set = update_active_set;
 
         if (has_follower_load) {
             // At fixed geometry the allowed Riks load histories are affine in

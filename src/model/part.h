@@ -23,7 +23,8 @@
 #pragma once
 
 #include "../constraints/types/connector.h"
-#include "../constraints/types/contact.h"
+#include "../constraints/types/contact_node_to_surface.h"
+#include "../constraints/types/contact_surface_to_surface.h"
 #include "../constraints/types/coupling.h"
 #include "../constraints/types/equation.h"
 #include "../constraints/types/mpc.h"
@@ -102,14 +103,15 @@ struct Part : public fem::Namable {
 
     // Constraints defined on local nodes and regions. Every instance receives
     // an independent copy remapped into assembly space by Model::compile().
-    std::vector<constraint::Connector> connectors;
-    std::vector<constraint::Mpc>       mpcs;
-    std::vector<constraint::Coupling>  couplings;
-    std::vector<constraint::RigidBody> rigid_bodies;
-    std::vector<constraint::Tie>       ties;
-    std::vector<constraint::Contact>   contacts;
-    std::vector<constraint::Rbm>       rbms;
-    std::vector<constraint::Equation>  equations;
+    std::vector<constraint::Connector>               connectors;
+    std::vector<constraint::Mpc>                     mpcs;
+    std::vector<constraint::Coupling>                couplings;
+    std::vector<constraint::RigidBody>               rigid_bodies;
+    std::vector<constraint::Tie>                     ties;
+    std::vector<constraint::SurfaceToSurfaceContact> surface_contacts;
+    std::vector<constraint::NodeToSurfaceContact>    node_contacts;
+    std::vector<constraint::Rbm>                     rbms;
+    std::vector<constraint::Equation>                equations;
 
     // Construction of an empty named part. Topology, regions and sections are
     // populated by the parser or public model interface before the one-way model
