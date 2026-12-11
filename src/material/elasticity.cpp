@@ -26,10 +26,12 @@
 namespace fem::material {
 
 Index Elasticity::state_size() const {
+    // Stateless materials do not require any history variables.
     return 0;
 }
 
 void Elasticity::initialize_state(Precision* state) const {
+    // Nothing to initialize unless the material provides its own history.
     (void) state;
 }
 
@@ -43,8 +45,10 @@ void Elasticity::evaluate_volume(
     PK2Stress& stress,
     Mat6* tangent
 ) const {
+    // Evaluate the full constitutive law without imposing stress constraints.
     evaluate_impl(strain, old_state, new_state, stress, tangent);
 
+    // Return the symmetric part of the material tangent, if requested.
     if (tangent != nullptr) {
         *tangent = (Precision(0.5) * (*tangent + tangent->transpose())).eval();
     }
@@ -71,6 +75,8 @@ void Elasticity::evaluate_plane_stress(
     PK2Stress& stress,
     Mat6* tangent
 ) const {
+    // Select S33 in Voigt order [11, 22, 33, 23, 13, 12].
+    // The corresponding thickness strain E33 is the only unknown.
     static const StaticMatrix<1, 6> A = (StaticMatrix<1, 6>() <<
         0, 0, 1, 0, 0, 0
     ).finished();
@@ -98,6 +104,8 @@ void Elasticity::evaluate_uniaxial_stress(
     PK2Stress& stress,
     Mat6* tangent
 ) const {
+    // Select all stresses except S11. Both transverse normal strains
+    // and all three engineering shear strains may vary in the local solve.
     static const StaticMatrix<5, 6> A = (StaticMatrix<5, 6>() <<
         0, 1, 0, 0, 0, 0,
         0, 0, 1, 0, 0, 0,
@@ -109,41 +117,6 @@ void Elasticity::evaluate_uniaxial_stress(
     evaluate_reduced(strain, old_state, new_state, stress, tangent, A);
 }
 
-namespace {
-
-/** @brief Repairs the free strains of an inadmissible initial metric. */
-template<int N>
-Vec6 initialize_reduced_strain(const GreenLagrangeStrain& strain) {
-    Vec6 E = strain.voigt();
-
-    if (strain.is_admissible()) {
-        return E;
-    }
-
-    if constexpr (N == 1) {
-        // C33 must exceed the Schur-complement lower bound.
-        const Mat3 C = strain.right_cauchy_green().tensor();
-        const Mat2 B = C.topLeftCorner<2, 2>();
-        const Vec2 b = C.topRightCorner<2, 1>();
-        const Eigen::LLT<Mat2> llt(B);
-
-        logging::error(llt.info() == Eigen::Success,
-            "Elasticity: non-positive-definite in-plane metric");
-
-        E(static_cast<Index>(Stress::Component::ZZ)) =
-            Precision(0.5) * b.dot(llt.solve(b));
-    } else {
-        // Only E11 is prescribed; reset all remaining strains.
-        E.tail<5>().setZero();
-    }
-
-    logging::error(GreenLagrangeStrain(E).is_admissible(),
-        "Elasticity: no admissible initial metric for stress reduction");
-
-    return E;
-}
-
-} // namespace
 
 /**
  * @brief Enforces the reduced stress state A*S(E) = 0.
@@ -176,62 +149,111 @@ void Elasticity::evaluate_reduced(
     Mat6* tangent,
     const StaticMatrix<N, 6>& A
 ) const {
+    // N is deduced from A: one free strain for shells, five for trusses.
     static_assert(N == 1 || N == 5);
     using Vector = StaticVector<N>;
     using Matrix = StaticMatrix<N, N>;
 
-    const Mat6 P = Mat6::Identity() - A.transpose() * A;
-    const Vec6 E = initialize_reduced_strain<N>(strain);
-    const Vec6 Ep = P * E;
+    // Repair an inadmissible starting metric by modifying only free strains.
+    Vec6 E = strain.voigt();
+    if (!strain.is_admissible()) {
+        if constexpr (N == 1) {
+            // With C = [B b; b^T C33], positive definiteness requires
+            // B > 0 and C33 > b^T B^-1 b. Choose C33 = 1 + b^T B^-1 b.
+            const Mat3 C = strain.right_cauchy_green().tensor();
+            const Vec2 b = C.topRightCorner<2, 1>();
+            const Eigen::LLT<Mat2> llt(C.topLeftCorner<2, 2>());
+            logging::error(llt.info() == Eigen::Success,
+                "Elasticity: non-positive-definite in-plane metric");
 
+            E(static_cast<Index>(Stress::Component::ZZ)) =
+                Precision(0.5) * b.dot(llt.solve(b));
+        } else {
+            // Uniaxial stress: keep E11 and reset the five free strains.
+            E.tail<5>().setZero();
+        }
+
+        logging::error(GreenLagrangeStrain(E).is_admissible(),
+            "Elasticity: no admissible initial metric for stress reduction");
+    }
+
+    // Split the strain into fixed prescribed components Ep and unknown free
+    // components q. A has orthonormal rows, so P = I - A^T A projects onto
+    // the prescribed subspace without modifying its components.
+    const Mat6 P = Mat6::Identity() - A.transpose() * A;
+    const Vec6 Ep = P * E;
     Vector q = A * E;
+
+    // Full material tangent D = dS/dE at the current Newton state.
     Mat6 D;
 
+    // Reconstruct E(q) = Ep + A^T q; only q changes during Newton.
     const auto strain_at = [&](const Vector& q) {
         return GreenLagrangeStrain(Vec6(Ep + A.transpose() * q));
     };
 
+    // Define the local nonlinear system r(q) = A S(E(q)) = 0.
+    // The chain rule gives J = dr/dq = A D A^T.
     const auto evaluate = [&](const Vector& q, Vector& r, Matrix* J) {
         PK2Stress S;
 
+        // Line-search trials request only stresses (J == nullptr), so they
+        // must not overwrite the material history or the full tangent D.
+        // Every constitutive evaluation starts from the same old_state.
         evaluate_impl(
             strain_at(q), old_state, J ? new_state : nullptr,
             S, J ? &D : nullptr
         );
 
+        // Extract the stress components that must vanish.
         r = A * S.voigt();
 
         if (J) {
+            // Retain the full stress and tangent at the current Newton state.
             stress = S;
             *J = A * D * A.transpose();
         }
     };
 
+    // Use the dense Newton overload with stiffness-scaled residual convergence.
+    // The iteration budget allows a convergence check after 50 corrections.
+    // Global early-failure heuristics are not needed for this local solve.
     math::NewtonSolver<Vector, Matrix> solver;
     solver.maximum_iterations = 51;
     solver.residual_tolerance = Precision(1e-10);
     solver.maximum_line_search_iterations = 20;
     solver.early_failure_detection = false;
 
+    // Solve for q while rejecting trial strains with a non-positive-definite
+    // metric C = I + 2E before evaluating the material law.
     const bool converged = solver.solve(
         q, evaluate,
         [&](const Vector& q) { return strain_at(q).is_admissible(); }
     );
 
+    // Do not return an unconverged constitutive response.
     logging::error(converged,
         "Elasticity: stress reduction failed: ", solver.failure_reason());
 
+    // Remove the remaining numerical residual from the free stresses.
     stress = PK2Stress(Vec6(P * stress.voigt()));
 
     if (tangent) {
+        // Differentiate the constraint A S = 0 to obtain
+        // dq = -(A D A^T)^-1 A D dEp. Substituting into dS = D dE
+        // yields the condensed material tangent (Schur complement).
         *tangent = D - D * A.transpose()
             * (A * D * A.transpose()).partialPivLu().solve(A * D);
 
+        // Symmetrize only after condensation of the exact tangent and
+        // project both sides to set all free rows and columns to zero.
+        // eval() avoids aliasing with the existing tangent storage.
         *tangent = (Precision(0.5) * P
             * (*tangent + tangent->transpose()) * P).eval();
     }
 }
 
+// Explicitly instantiate the two supported stress reductions in this file.
 template void Elasticity::evaluate_reduced<1>(
     const GreenLagrangeStrain&, const Precision*, Precision*, PK2Stress&, Mat6*,
     const StaticMatrix<1, 6>&
