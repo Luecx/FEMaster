@@ -67,7 +67,9 @@ RightCauchyGreen GreenLagrangeStrain::right_cauchy_green() const {
     return RightCauchyGreen(metric);
 }
 
-// A valid strain must yield a positive-definite metric C = I + 2E.
+/**
+ * @brief Checks whether the strain yields a positive-definite metric C = I + 2E.
+ */
 bool GreenLagrangeStrain::is_valid() const {
     return right_cauchy_green().is_positive_definite();
 }
