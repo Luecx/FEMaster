@@ -23,9 +23,6 @@
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
 
-#include <cmath>
-#include <limits>
-
 namespace fem::material {
 
 Index Elasticity::state_size() const {
@@ -112,6 +109,42 @@ void Elasticity::evaluate_uniaxial_stress(
     evaluate_reduced(strain, old_state, new_state, stress, tangent, A);
 }
 
+namespace {
+
+/** @brief Repairs the free strains of an inadmissible initial metric. */
+template<int N>
+Vec6 initialize_reduced_strain(const GreenLagrangeStrain& strain) {
+    Vec6 E = strain.voigt();
+
+    if (strain.is_admissible()) {
+        return E;
+    }
+
+    if constexpr (N == 1) {
+        // C33 must exceed the Schur-complement lower bound.
+        const Mat3 C = strain.right_cauchy_green().tensor();
+        const Mat2 B = C.topLeftCorner<2, 2>();
+        const Vec2 b = C.topRightCorner<2, 1>();
+        const Eigen::LLT<Mat2> llt(B);
+
+        logging::error(llt.info() == Eigen::Success,
+            "Elasticity: non-positive-definite in-plane metric");
+
+        E(static_cast<Index>(Stress::Component::ZZ)) =
+            Precision(0.5) * b.dot(llt.solve(b));
+    } else {
+        // Only E11 is prescribed; reset all remaining strains.
+        E.tail<5>().setZero();
+    }
+
+    logging::error(GreenLagrangeStrain(E).is_admissible(),
+        "Elasticity: no admissible initial metric for stress reduction");
+
+    return E;
+}
+
+} // namespace
+
 /**
  * @brief Enforces the reduced stress state A*S(E) = 0.
  *
@@ -147,89 +180,32 @@ void Elasticity::evaluate_reduced(
     using Vector = StaticVector<N>;
     using Matrix = StaticMatrix<N, N>;
 
-    Vec6 E = strain.voigt();
-    Mat6 D;
     const Mat6 P = Mat6::Identity() - A.transpose() * A;
+    const Vec6 E = initialize_reduced_strain<N>(strain);
+    const Vec6 Ep = P * E;
 
-    // ---------------------------------------------------------------------
-    // Numerical helpers
-    // ---------------------------------------------------------------------
-
-    const auto admissible = [](const Vec6& values) {
-        const Mat3 C = GreenLagrangeStrain(values).right_cauchy_green().tensor();
-        return Eigen::LLT<Mat3>(C).info() == Eigen::Success;
-    };
-
-    const auto initialize = [&]() {
-        if (admissible(E)) {
-            return;
-        }
-
-        if constexpr (N == 1) {
-            // Plane stress: repair C33 using the in-plane Schur complement.
-            const Mat3 C = GreenLagrangeStrain(E).right_cauchy_green().tensor();
-            const Mat2 B = C.topLeftCorner<2, 2>();
-            const Vec2 b = C.topRightCorner<2, 1>();
-            const Eigen::LLT<Mat2> llt(B);
-
-            logging::error(llt.info() == Eigen::Success,
-                "Elasticity: non-positive-definite in-plane metric");
-
-            E(static_cast<Index>(Stress::Component::ZZ)) =
-                Precision(0.5) * b.dot(llt.solve(b));
-        } else {
-            // Uniaxial stress: reset the five free strains to zero.
-            E = P * E;
-        }
-
-        logging::error(admissible(E),
-            "Elasticity: no admissible initial metric for stress reduction");
-    };
-
-    initialize();
-    const Vec6 E_prescribed = P * E;
     Vector q = A * E;
-    Precision scale = 1;
+    Mat6 D;
 
-    const auto evaluate = [&](const Vector& q, Vector& r, Matrix& J) {
-        const Vec6 values = E_prescribed + A.transpose() * q;
-
-        logging::error(admissible(values),
-            "Elasticity: inadmissible metric in stress reduction");
-
-        evaluate_impl(
-            GreenLagrangeStrain(values),
-            old_state, new_state, stress, &D
-        );
-
-        r = A * stress.voigt();
-        J = A * D * A.transpose();
-        scale = J.diagonal().cwiseAbs().maxCoeff();
-        logging::error(scale > Precision(0) && std::isfinite(scale),
-            "Elasticity: invalid reduced tangent scale");
+    const auto strain_at = [&](const Vector& q) {
+        return GreenLagrangeStrain(Vec6(Ep + A.transpose() * q));
     };
 
-    const auto evaluate_residual = [&](const Vector& q, Vector& r) {
-        const Vec6 values = E_prescribed + A.transpose() * q;
+    const auto evaluate = [&](const Vector& q, Vector& r, Matrix* J) {
+        PK2Stress S;
 
-        if (!admissible(values)) {
-            r.setConstant(std::numeric_limits<Precision>::infinity());
-            return;
+        evaluate_impl(
+            strain_at(q), old_state, J ? new_state : nullptr,
+            S, J ? &D : nullptr
+        );
+
+        r = A * S.voigt();
+
+        if (J) {
+            stress = S;
+            *J = A * D * A.transpose();
         }
-
-        // Trial evaluations must not overwrite the accepted material history.
-        PK2Stress trial_stress;
-        evaluate_impl(
-            GreenLagrangeStrain(values),
-            old_state, nullptr, trial_stress, nullptr
-        );
-
-        r = A * trial_stress.voigt();
     };
-
-    // ---------------------------------------------------------------------
-    // Newton iteration
-    // ---------------------------------------------------------------------
 
     math::NewtonSolver<Vector, Matrix> solver;
     solver.maximum_iterations = 51;
@@ -238,32 +214,21 @@ void Elasticity::evaluate_reduced(
     solver.early_failure_detection = false;
 
     const bool converged = solver.solve(
-        q,
-        evaluate,
-        [](const Matrix& J, const Vector& r) -> Vector {
-            return -J.partialPivLu().solve(r);
-        },
-        [&](const Vector& r) { return r.norm() / scale; },
-        [](const Vector&, const Vector&) { return Precision(0); },
-        {},
-        evaluate_residual
+        q, evaluate,
+        [&](const Vector& q) { return strain_at(q).is_admissible(); }
     );
 
     logging::error(converged,
         "Elasticity: stress reduction failed: ", solver.failure_reason());
 
-    // ---------------------------------------------------------------------
-    // Static condensation
-    // ---------------------------------------------------------------------
-
     stress = PK2Stress(Vec6(P * stress.voigt()));
 
-    if (tangent != nullptr) {
+    if (tangent) {
         *tangent = D - D * A.transpose()
             * (A * D * A.transpose()).partialPivLu().solve(A * D);
 
-        *tangent = (Precision(0.5) * (*tangent + tangent->transpose())).eval();
-        *tangent = (P * (*tangent) * P).eval();
+        *tangent = (Precision(0.5) * P
+            * (*tangent + tangent->transpose()) * P).eval();
     }
 }
 

@@ -324,3 +324,42 @@ TEST(NewtonSolverDense, SolvesFixedSizeNonlinearSystem) {
     EXPECT_NEAR(x(0), 2.0, 1e-10);
     EXPECT_NEAR(x(1), 3.0, 1e-10);
 }
+
+
+TEST(NewtonSolverDense, LocalSolveRejectsInadmissibleTrials) {
+    using Vector = StaticVector<1>;
+    using Matrix = StaticMatrix<1, 1>;
+
+    math::NewtonSolver<Vector, Matrix> solver;
+    solver.residual_tolerance = Precision(1e-10);
+
+    Vector x;
+    x << 4.0;
+    Index rejected = 0;
+    Index residual_only = 0;
+    Precision last_full_state = 0;
+
+    const auto evaluate = [&](const Vector& x, Vector& r, Matrix* J) {
+        EXPECT_GT(x(0), 0.0);
+        r(0) = std::log(x(0));
+        if (J) {
+            (*J)(0, 0) = 1.0 / x(0);
+            last_full_state = x(0);
+        } else {
+            ++residual_only;
+        }
+    };
+
+    ASSERT_TRUE(solver.solve(x, evaluate, [&](const Vector& x) {
+        if (x(0) > 0) {
+            return true;
+        }
+        ++rejected;
+        return false;
+    }));
+
+    EXPECT_GT(rejected, 0);
+    EXPECT_GT(residual_only, 0);
+    EXPECT_NEAR(x(0), 1.0, 1e-10);
+    EXPECT_DOUBLE_EQ(last_full_state, x(0));
+}

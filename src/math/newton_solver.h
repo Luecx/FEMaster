@@ -106,6 +106,16 @@ public:
         MatrixType&        tangent
     )>;
 
+    // Dense local-system callback: a null Jacobian requests only residuals.
+    using EvaluateLocal = std::function<void(
+        const VectorType& x,
+        VectorType& residual,
+        MatrixType* jacobian
+    )>;
+
+    // Optional admissibility predicate for local states and line-search trials.
+    using Admissible = std::function<bool(const VectorType& x)>;
+
     // Residual-only evaluation at a supplied nonlinear trial state. Line search
     // uses this optional callback when available because trial acceptance only
     // depends on the residual norm, not on a freshly assembled tangent.
@@ -126,7 +136,8 @@ public:
         const VectorType& vector
     )>;
 
-    // Problem-specific correction convergence measure. The current state is
+    // Optional correction convergence measure; empty selects residual-only convergence.
+    // The current state is
     // supplied in addition to the accepted correction so relative displacement
     // or solution norms can be evaluated.
     using CorrectionNorm = std::function<Precision(
@@ -205,6 +216,15 @@ public:
         const CorrectionNorm&    correction_norm,
         const IterationCallback& on_iteration = {},
         const EvaluateResidual&  evaluate_residual = {}
+    );
+
+    // Dense local solve using pivoted LU and residual-only convergence.
+    // The residual norm is scaled by the maximum absolute Jacobian diagonal,
+    // frozen during each line search. The final evaluation includes the Jacobian.
+    bool solve(
+        VectorType& x,
+        const EvaluateLocal& evaluate,
+        const Admissible& admissible = {}
     );
 
     // Diagnostics required by nonlinear path controllers

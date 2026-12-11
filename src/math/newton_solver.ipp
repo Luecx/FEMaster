@@ -24,6 +24,8 @@
 
 #include "../core/logging.h"
 
+#include <Eigen/LU>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -84,7 +86,7 @@ namespace fem::math {
  * @param evaluate Callback assembling residual and tangent at a supplied state.
  * @param linear_solve Callback solving the linearized Newton system.
  * @param residual_norm Callback computing the convergence norm of the residual.
- * @param correction_norm Callback computing the norm of an accepted correction.
+ * @param correction_norm Optional correction norm; empty uses residual-only convergence.
  * @param on_iteration Optional reporting callback invoked after every completed
  *                     Newton iteration and for convergence detected before a
  *                     new linear solve.
@@ -111,7 +113,7 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
         "NewtonSolver requires maximum_iterations > 0");
     logging::error(residual_tolerance > Precision(0),
         "NewtonSolver requires residual_tolerance > 0");
-    logging::error(correction_tolerance > Precision(0),
+    logging::error(!correction_norm || correction_tolerance > Precision(0),
         "NewtonSolver requires correction_tolerance > 0");
     logging::error(convergence_check_start > 0,
         "NewtonSolver requires convergence_check_start > 0");
@@ -149,8 +151,6 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
         "NewtonSolver requires a linear solve callback");
     logging::error(static_cast<bool>(residual_norm),
         "NewtonSolver requires a residual norm callback");
-    logging::error(static_cast<bool>(correction_norm),
-        "NewtonSolver requires a correction norm callback");
 
     // Remove all diagnostics and failure flags left by a previous nonlinear
     // solve using the same solver object
@@ -206,7 +206,7 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
             iteration > 1 && last_correction_norm_ <= correction_tolerance;
 
         if (first_iteration_converged ||
-            (residual_converged && correction_converged)) {
+            (residual_converged && (!correction_norm || correction_converged))) {
             last_step_length_ = Precision(0);
 
             if (on_iteration) {
@@ -431,7 +431,9 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
         // Store the accepted step length and evaluate the problem-specific
         // correction measure before updating the nonlinear state
         last_step_length_     = accepted_step_length;
-        last_correction_norm_ = correction_norm(x, accepted_correction);
+        last_correction_norm_ = correction_norm
+            ? correction_norm(x, accepted_correction)
+            : accepted_correction.norm();
 
         logging::error(!check_finite || std::isfinite(last_correction_norm_),
             "NewtonSolver: correction norm is NaN or Inf");
@@ -460,6 +462,54 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
     failed_by_maximum_iterations_ = true;
 
     return false;
+}
+
+/**
+ * @brief Solves a dense local system with optional kinematic admissibility.
+ *
+ * Adapts the local callback to the common Newton kernel. Rejected line-search
+ * trials never request a Jacobian, and invalid states are not evaluated.
+ * The Jacobian scale is updated only by a full evaluation at an accepted state.
+ */
+template<typename VectorType, typename MatrixType>
+bool NewtonSolver<VectorType, MatrixType>::solve(
+    VectorType& x,
+    const EvaluateLocal& evaluate,
+    const Admissible& admissible
+) {
+    logging::error(static_cast<bool>(evaluate),
+        "NewtonSolver requires a local evaluate callback");
+
+    Precision scale = 1;
+
+    return solve(
+        x,
+        [&](const VectorType& state, VectorType& r, MatrixType& J) {
+            logging::error(!admissible || admissible(state),
+                "NewtonSolver: inadmissible local state");
+
+            evaluate(state, r, &J);
+
+            scale = J.diagonal().cwiseAbs().maxCoeff();
+            logging::error(scale > Precision(0) && std::isfinite(scale),
+                "NewtonSolver: invalid local Jacobian scale");
+        },
+        [](const MatrixType& J, const VectorType& r) -> VectorType {
+            return -J.partialPivLu().solve(r);
+        },
+        [&](const VectorType& r) { return r.norm() / scale; },
+        {},
+        {},
+        [&](const VectorType& state, VectorType& r) {
+            if (admissible && !admissible(state)) {
+                r = VectorType::Constant(state.size(),
+                    std::numeric_limits<Precision>::infinity());
+                return;
+            }
+
+            evaluate(state, r, nullptr);
+        }
+    );
 }
 
 /**

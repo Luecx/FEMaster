@@ -45,6 +45,9 @@ struct GreenLagrangeStrain : Strain {
     [[nodiscard]] GreenLagrangeStrain transformed(const cos::Basis& from_basis,
                                                   const cos::Basis& to_basis) const;
 
+    // Checks whether the total strain corresponds to an invertible deformation.
+    [[nodiscard]] bool is_admissible() const;
+
     // Returns the material metric C = I + 2 E
     [[nodiscard]] RightCauchyGreen    right_cauchy_green() const;
 };

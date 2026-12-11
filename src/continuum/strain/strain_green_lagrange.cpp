@@ -67,4 +67,9 @@ RightCauchyGreen GreenLagrangeStrain::right_cauchy_green() const {
     return RightCauchyGreen(metric);
 }
 
+/** @brief Checks the positive definiteness of C = I + 2 E. */
+bool GreenLagrangeStrain::is_admissible() const {
+    return right_cauchy_green().is_positive_definite();
+}
+
 } // namespace fem
