@@ -6,6 +6,15 @@
  * and two transverse shear strains. Shell elements pass this state to a
  * `ShellSection`, which returns stress resultants and the section tangent.
  *
+ * At a thickness coordinate z the state reconstructs the material-point
+ * Green-Lagrange strain
+ *
+ *     E_xx = eps_xx + z kappa_xx,  E_yy = eps_yy + z kappa_yy,
+ *     2E_xy = gamma_xy + z kappa_xy,  2E_xz = gamma_xz,  2E_yz = gamma_yz.
+ *
+ * The thickness-normal component E_zz is not part of shell kinematics; it is
+ * left at zero and determined by the plane-stress reduction of the material.
+ *
  * @see shell_generalized_strain.cpp
  */
 
@@ -14,6 +23,8 @@
 #include "../../core/types_eig.h"
 
 namespace fem {
+
+struct VolumeStrainGreenLagrange;
 
 // Section-level membrane, bending and transverse-shear strain state
 struct ShellGeneralizedStrain {
@@ -53,6 +64,12 @@ struct ShellGeneralizedStrain {
     // the target in-plane basis vectors expressed in the current basis.
     [[nodiscard]] ShellGeneralizedStrain transformed(const Mat2& rotation) const;
     [[nodiscard]] static Mat8            transformation(const Mat2& rotation);
+
+    // Reconstructs the material-point Green-Lagrange strain at thickness coordinate z
+    [[nodiscard]] VolumeStrainGreenLagrange at_thickness(Precision z) const;
+
+    // Linear map from generalized components to material Voigt strain at z
+    [[nodiscard]] static StaticMatrix<6, 8> thickness_map(Precision z);
 
     // Returns all generalized components by constant or mutable access
     [[nodiscard]] const Vec8& values() const;

@@ -4,8 +4,9 @@
  *
  * A lamina is defined by the six constants `E1`, `E2`, `nu12`, `G12`, `G13`
  * and `G23` in its local material basis, matching the Abaqus `TYPE=LAMINA`
- * definition. The material provides only the shell response because the
- * through-thickness normal stiffness is not part of the definition.
+ * definition. The material provides only the plane-stress response because the
+ * through-thickness normal stiffness is not part of the definition, so it
+ * overrides `evaluate_plane_stress()` instead of the three-dimensional response.
  *
  * @see Elasticity
  * @see CompositeShellSection
@@ -25,8 +26,8 @@ namespace fem::material {
  *
  * The in-plane response uses the orthotropic plane-stress tangent with the
  * reciprocal ratio `nu21 = nu12 E2/E1`. Transverse shear uses the independent
- * moduli `G13` and `G23`. Solid, beam and truss evaluations are rejected by the
- * `Elasticity` base class.
+ * moduli `G13` and `G23`. Three-dimensional and uniaxial evaluations are
+ * rejected by the `Elasticity` base class.
  */
 struct LaminaElasticity : Elasticity {
     // Young's moduli along the in-plane principal material directions
@@ -50,13 +51,14 @@ struct LaminaElasticity : Elasticity {
                      Precision G13,
                      Precision G23);
 
-    // Finite-strain shell response returning PK2 components work-conjugate to
-    // the five supplied Green-Lagrange strain components. State remains unchanged.
-    void evaluate(const ShellMaterialStrainGreenLagrange& strain,
-                  const Precision*                        old_state,
-                  Precision*                              new_state,
-                  ShellMaterialStressPK2&                 stress,
-                  Mat5*                                   tangent = nullptr) const override;
+    // Plane-stress response S33 = 0 defined directly by the lamina constants.
+    // E_zz of the input is ignored; the zz row and column of the tangent are
+    // zero. State remains unchanged.
+    void evaluate_plane_stress(const VolumeStrainGreenLagrange& strain,
+                               const Precision*                 old_state,
+                               Precision*                       new_state,
+                               VolumeStressPK2&                 stress,
+                               Mat6*                            tangent = nullptr) const override;
 };
 
 } // namespace fem::material

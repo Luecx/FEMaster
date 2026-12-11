@@ -43,13 +43,6 @@ struct GeneralisedIsotropicElasticity : Elasticity {
                                    Precision poisson_in,
                                    Precision shear_in);
 
-    // Total-Lagrangian axial response S = E E_GL with optional constant tangent E.
-    void evaluate(const AxialStrainGreenLagrange& strain,
-                  const Precision*                old_state,
-                  Precision*                      new_state,
-                  AxialStressPK2&                 stress,
-                  Precision*                      tangent = nullptr) const override;
-
     // Finite-strain response with the identical constant material operator,
     // interpreted as the mapping from Green-Lagrange strain to PK2 stress.
     void evaluate(const VolumeStrainGreenLagrange& strain,
@@ -58,20 +51,7 @@ struct GeneralisedIsotropicElasticity : Elasticity {
                   VolumeStressPK2&                 stress,
                   Mat6*                            tangent = nullptr) const override;
 
-    // Finite-strain shell response returning PK2 components. The reduced
-    // material derivative is written only when requested.
-    void evaluate(const ShellMaterialStrainGreenLagrange& strain,
-                  const Precision*                        old_state,
-                  Precision*                              new_state,
-                  ShellMaterialStressPK2&                 stress,
-                  Mat5*                                   tangent = nullptr) const override;
-
 private:
-    // Build the generalized-isotropic in-plane plane-stress operator.
-    [[nodiscard]] Mat3 plane_stress_tangent() const;
-
-    // Embed in-plane and transverse shear terms in shell material ordering.
-    [[nodiscard]] Mat5 shell_material_tangent() const;
 
     // Build the three-dimensional normal-coupling and independent-shear tangent.
     [[nodiscard]] Mat6 volume_tangent() const;

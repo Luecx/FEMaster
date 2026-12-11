@@ -21,18 +21,18 @@
 
 namespace fem {
 
-// Preserve the Kirchhoff type for either supported representation
+// Build the symmetric tensor from its physical-shear Voigt vector
 VolumeStressKirchhoff::VolumeStressKirchhoff(const Vec6& voigt)
     : VolumeStress(voigt) {}
 
+// Symmetrize on construction; every Kirchhoff stress is symmetric by definition
 VolumeStressKirchhoff::VolumeStressKirchhoff(const Mat3& tensor)
-    : VolumeStress(tensor) {}
+    : VolumeStress(Mat3(Precision(0.5) * (tensor + tensor.transpose()))) {}
 
 // Rotate spatial stress without losing its Kirchhoff-stress type
 VolumeStressKirchhoff VolumeStressKirchhoff::transformed(const cos::Basis& from_basis,
                                                          const cos::Basis& to_basis) const {
-    const Vec6 transformed = get_transformation_matrix(from_basis, to_basis) * voigt_;
-    return VolumeStressKirchhoff(transformed);
+    return VolumeStressKirchhoff(VolumeStress::transformed(from_basis, to_basis).tensor());
 }
 
 /**
@@ -45,7 +45,7 @@ VolumeStressKirchhoff VolumeStressKirchhoff::transformed(const cos::Basis& from_
  */
 VolumeStressCauchy VolumeStressKirchhoff::to_cauchy(const DeformationGradient& deformation_gradient) const {
     // Remove the volume weighting from the stored components
-    return VolumeStressCauchy(Vec6(voigt_ / deformation_gradient.jacobian()));
+    return VolumeStressCauchy(Mat3(tensor_ / deformation_gradient.jacobian()));
 }
 
 /**
@@ -62,8 +62,7 @@ VolumeStressPK2 VolumeStressKirchhoff::to_pk2(const DeformationGradient& deforma
     const Mat3 F_inverse = deformation_gradient.inverse();
 
     // Pull both stress indices back with the inverse mapping
-    Mat3 pk2 = F_inverse * tensor() * F_inverse.transpose();
-    pk2      = Precision(0.5) * (pk2 + pk2.transpose());
+    const Mat3 pk2 = F_inverse * tensor() * F_inverse.transpose();
 
     return VolumeStressPK2(pk2);
 }

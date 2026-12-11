@@ -912,14 +912,12 @@ Mat6 tangent_finite_exact(const FiniteResponse& base,
     //
     //     C = I + 2 E,
     //
-    // each unit VolumeStrainGreenLagrange direction dE maps to
+    // each unit Green-Lagrange strain direction dE maps to
     //
     //     dC = 2 dE.
     // -------------------------------------------------------------------------
     for (Index column = 0; column < 6; ++column) {
-        VolumeStrainGreenLagrange strain_direction;
-        strain_direction.voigt().setZero();
-        strain_direction.voigt()(column) = Precision(1);
+        const VolumeStrainGreenLagrange strain_direction(Vec6(Vec6::Unit(column)));
 
         const Mat3 dC = Precision(2) * strain_direction.tensor();
 

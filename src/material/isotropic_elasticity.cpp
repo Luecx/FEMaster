@@ -15,13 +15,7 @@
 
 #include "isotropic_elasticity.h"
 
-#include "../continuum/strain/axial_strain_green_lagrange.h"
-#include "../continuum/strain/shell_material_strain_green_lagrange.h"
 #include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/axial_stress_cauchy.h"
-#include "../continuum/stress/axial_stress_pk2.h"
-#include "../continuum/stress/shell_material_stress_cauchy.h"
-#include "../continuum/stress/shell_material_stress_pk2.h"
 #include "../continuum/stress/volume_stress_cauchy.h"
 #include "../continuum/stress/volume_stress_pk2.h"
 #include "../core/logging.h"
@@ -48,37 +42,6 @@ IsotropicElasticity::IsotropicElasticity(Precision youngs_in, Precision poisson_
 }
 
 /**
- * Builds the isotropic in-plane plane-stress tangent.
- *
- * The engineering ordering is `[epsilon11,epsilon22,gamma12]`; consequently the
- * shear diagonal is the engineering shear modulus rather than twice that value.
- *
- * @return Constant three-by-three plane-stress material tangent.
- */
-Mat3 IsotropicElasticity::plane_stress_tangent() const {
-    const Precision scalar = youngs / (Precision(1) - poisson * poisson);
-
-    Mat3 tangent;
-    tangent << scalar,           scalar * poisson, Precision(0),
-               scalar * poisson, scalar,           Precision(0),
-               Precision(0),     Precision(0),     shear;
-    return tangent;
-}
-
-/**
- * Embeds plane-stress and transverse-shear response into shell material ordering.
- *
- * @return Constant tangent ordered `[11,22,12,13,23]`.
- */
-Mat5 IsotropicElasticity::shell_material_tangent() const {
-    Mat5 tangent = Mat5::Zero();
-    tangent.template block<3, 3>(0, 0) = plane_stress_tangent();
-    tangent(3, 3) = shear;
-    tangent(4, 4) = shear;
-    return tangent;
-}
-
-/**
  * Builds the full isotropic Hooke tangent in engineering-Voigt ordering.
  *
  * @return Constant six-by-six three-dimensional material tangent.
@@ -100,36 +63,6 @@ Mat6 IsotropicElasticity::volume_tangent() const {
 }
 
 /**
- * Evaluates axial PK2 stress work-conjugate to Green-Lagrange strain.
- *
- * The same linear material law is interpreted in the reference configuration,
- *
- *     S = E E_GL
- *     dS/dE_GL = E.
- *
- * @param strain Axial Green-Lagrange strain.
- * @param old_state Unused input state row; isotropic Hooke elasticity is stateless.
- * @param new_state Unused output state row.
- * @param stress Axial second Piola-Kirchhoff stress.
- * @param tangent Optional material derivative `dS/dE`.
- */
-void IsotropicElasticity::evaluate(const AxialStrainGreenLagrange& strain,
-                                   const Precision*                old_state,
-                                   Precision*                      new_state,
-                                   AxialStressPK2&                 stress,
-                                   Precision*                      tangent) const {
-    (void) old_state;
-    (void) new_state;
-
-    // Evaluate PK2 stress directly from the supplied Green-Lagrange strain.
-    stress.value() = youngs * strain.value();
-
-    if (tangent != nullptr) {
-        *tangent = youngs;
-    }
-}
-
-/**
  * Evaluates three-dimensional PK2 stress from Green-Lagrange strain.
  *
  * @param strain Green-Lagrange engineering strain vector.
@@ -148,32 +81,7 @@ void IsotropicElasticity::evaluate(const VolumeStrainGreenLagrange& strain,
 
     // The Saint-Venant-Kirchhoff response uses the same constant Hooke operator.
     const Mat6 material_tangent = volume_tangent();
-    stress.voigt() = material_tangent * strain.voigt();
-
-    if (tangent != nullptr) {
-        *tangent = material_tangent;
-    }
-}
-
-/**
- * Evaluates five-component shell PK2 stress from Green-Lagrange strain.
- *
- * @param strain Shell Green-Lagrange material strain.
- * @param old_state Unused input state row; isotropic Hooke elasticity is stateless.
- * @param new_state Unused output state row.
- * @param stress Shell second Piola-Kirchhoff stress.
- * @param tangent Optional reduced material derivative.
- */
-void IsotropicElasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
-                                   const Precision*                        old_state,
-                                   Precision*                              new_state,
-                                   ShellMaterialStressPK2&                 stress,
-                                   Mat5*                                   tangent) const {
-    (void) old_state;
-    (void) new_state;
-
-    const Mat5 material_tangent = shell_material_tangent();
-    stress.values() = material_tangent * strain.values();
+    stress = VolumeStressPK2(Vec6(material_tangent * strain.voigt()));
 
     if (tangent != nullptr) {
         *tangent = material_tangent;

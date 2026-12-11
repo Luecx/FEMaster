@@ -35,7 +35,7 @@ struct VolumeStressPK2 : VolumeStress {
     // Constructs from the physical-shear Voigt representation
     explicit VolumeStressPK2(const Vec6& voigt);
 
-    // Constructs from the symmetric PK2 stress tensor
+    // Constructs from a PK2 stress tensor, symmetrized on construction
     explicit VolumeStressPK2(const Mat3& tensor);
 
     // Expresses the PK2 stress in another reference basis

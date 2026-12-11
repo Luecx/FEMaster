@@ -26,10 +26,10 @@
  * derivative; no constitutive finite differences are used in production code.
  *
  * Tangent output follows the nullable-pointer contract of `Elasticity`. The full
- * three-dimensional constitutive paths therefore omit tangent construction when
- * the caller requests stress and state only. Axial and shell reductions still
- * form a three-dimensional tangent internally because their local zero-stress
- * Newton equations require that derivative.
+ * three-dimensional constitutive path therefore omits tangent construction when
+ * the caller requests stress and state only. Shells and trusses use the generic
+ * plane-stress and uniaxial-stress reductions of `Elasticity`, which form the
+ * three-dimensional tangent internally for their zero-stress Newton equations.
  *
  * @author Finn Eggers
  * @date 02.09.2026
@@ -39,11 +39,7 @@
 
 #include "../continuum/kinematics/deformation_gradient.h"
 #include "../continuum/kinematics/right_cauchy_green.h"
-#include "../continuum/strain/axial_strain_green_lagrange.h"
-#include "../continuum/strain/shell_material_strain_green_lagrange.h"
 #include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/axial_stress_pk2.h"
-#include "../continuum/stress/shell_material_stress_pk2.h"
 #include "../continuum/stress/volume_stress_mandel.h"
 #include "../continuum/stress/volume_stress_pk2.h"
 #include "../core/logging.h"
@@ -69,7 +65,6 @@ using YieldCurve = std::vector<YieldPoint>;
 
 #include "isotropic_j2_elasticity_utils.ipp"
 #include "isotropic_j2_elasticity_finite.ipp"
-#include "isotropic_j2_elasticity_reductions.ipp"
 
 } // namespace
 
@@ -275,184 +270,6 @@ void IsotropicJ2Elasticity::evaluate(const VolumeStrainGreenLagrange& strain,
     // so construct it only when global assembly actually needs it.
     if (tangent != nullptr) {
         *tangent = tangent_finite(response, shear, bulk, yield_points_);
-    }
-
-    if (new_state != nullptr) {
-        new_state[0] = state[0];
-        new_state[1] = state[1];
-        new_state[2] = state[2];
-        new_state[3] = state[3];
-        new_state[4] = state[4];
-        new_state[5] = state[5];
-        new_state[6] = state[6];
-    }
-}
-
-// -----------------------------------------------------------------------------
-// Shell plane-stress response
-// -----------------------------------------------------------------------------
-
-/**
- * Evaluates finite-strain integrated-shell J2 under `S33 = 0`.
- *
- * The three-dimensional constitutive candidates use Green-Lagrange strain, PK2
- * stress and the multiplicative finite-strain return map. The local thickness
- * solve retains the exact three-dimensional tangent. The exact plane-stress Schur
- * complement is formed first and only then symmetrized for global shell assembly.
- *
- * @param strain Green-Lagrange shell material strain.
- * @param old_state Immutable committed J2 state.
- * @param new_state Optional destination for the converged trial state.
- * @param stress Plane-stress shell PK2 stress.
- * @param tangent Optional condensed symmetric algorithmic shell tangent.
- */
-void IsotropicJ2Elasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
-                                     const Precision*                        old_state,
-                                     Precision*                              new_state,
-                                     ShellMaterialStressPK2&                 stress,
-                                     Mat5*                                   tangent) const {
-    // Keep every local thickness-strain candidate anchored to the same committed
-    // history. Only the converged candidate is exposed at the end.
-    const State committed{
-        old_state[0],
-        old_state[1],
-        old_state[2],
-        old_state[3],
-        old_state[4],
-        old_state[5],
-        old_state[6]
-    };
-
-    State state{};
-    Mat6  tangent_3d;
-
-    const VolumeStressPK2 stress_3d = solve_shell_plane_stress(
-        strain.values(),
-        committed,
-        state,
-        youngs,
-        poisson,
-        shear_modulus(),
-        bulk_modulus(),
-        yield_points_,
-        tangent_3d
-    );
-
-    // Convert the generic volume stress into the shell material component order.
-    const Vec6& volume_stress = stress_3d.voigt();
-    stress.values() << volume_stress(0),
-                       volume_stress(1),
-                       volume_stress(5),
-                       volume_stress(4),
-                       volume_stress(3);
-
-    if (tangent != nullptr) {
-        // Condense the eliminated thickness-normal pair from the converged exact
-        // three-dimensional PK2/Green-Lagrange tangent.
-        constexpr std::array<Index, 5> retained {0, 1, 5, 4, 3};
-        constexpr Index eliminated = 2;
-
-        Mat5 Caa;
-        Eigen::Matrix<Precision, 5, 1> Caz;
-        Eigen::Matrix<Precision, 1, 5> Cza;
-
-        for (Index i = 0; i < 5; ++i) {
-            const Index row = retained[i];
-            Caz(i) = tangent_3d(row, eliminated);
-            Cza(i) = tangent_3d(eliminated, row);
-
-            for (Index j = 0; j < 5; ++j) {
-                const Index column = retained[j];
-                Caa(i, j) = tangent_3d(row, column);
-            }
-        }
-
-        logging::error(std::abs(tangent_3d(eliminated, eliminated))
-                       > Precision(100) * std::numeric_limits<Precision>::epsilon(),
-            "J2: singular thickness-normal tangent during shell condensation");
-
-        *tangent = Caa - (Caz * Cza) / tangent_3d(eliminated, eliminated);
-    }
-
-    if (new_state != nullptr) {
-        new_state[0] = state[0];
-        new_state[1] = state[1];
-        new_state[2] = state[2];
-        new_state[3] = state[3];
-        new_state[4] = state[4];
-        new_state[5] = state[5];
-        new_state[6] = state[6];
-    }
-}
-
-// -----------------------------------------------------------------------------
-// Axial uniaxial-stress response
-// -----------------------------------------------------------------------------
-
-/**
- * Evaluates finite-strain axial J2 under `S22 = S33 = 0`.
- *
- * Green-Lagrange axial strain and PK2 stress are work-conjugate. The transverse
- * stress solve and scalar Schur complement retain the exact finite-strain
- * PK2/Green-Lagrange tangent. Because the reduced tangent is scalar, this preserves
- * exact local Newton convergence without introducing global matrix asymmetry.
- *
- * @param strain Axial Green-Lagrange strain.
- * @param old_state Immutable committed J2 state.
- * @param new_state Optional destination for the converged trial state.
- * @param stress Axial second Piola-Kirchhoff stress.
- * @param tangent Optional algorithmic scalar derivative `dS11/dE11`.
- */
-void IsotropicJ2Elasticity::evaluate(const AxialStrainGreenLagrange& strain,
-                                     const Precision*                old_state,
-                                     Precision*                      new_state,
-                                     AxialStressPK2&                 stress,
-                                     Precision*                      tangent) const {
-    // Every transverse Newton candidate starts from the same committed state.
-    const State committed{
-        old_state[0],
-        old_state[1],
-        old_state[2],
-        old_state[3],
-        old_state[4],
-        old_state[5],
-        old_state[6]
-    };
-
-    State state{};
-    Mat6  tangent_3d;
-
-    const VolumeStressPK2 stress_3d = solve_axial_stress(
-        strain.value(),
-        committed,
-        state,
-        youngs,
-        poisson,
-        shear_modulus(),
-        bulk_modulus(),
-        yield_points_,
-        tangent_3d
-    );
-
-    stress.value() = stress_3d[VolumeStress::Component::XX];
-
-    if (tangent != nullptr) {
-        // Condense the two traction-free transverse components from the exact
-        // three-dimensional algorithmic tangent.
-        Eigen::Matrix<Precision, 1, 2> C1b;
-        Eigen::Matrix<Precision, 2, 1> Cb1;
-        Eigen::Matrix<Precision, 2, 2> Cbb;
-
-        C1b << tangent_3d(0, 1), tangent_3d(0, 2);
-        Cb1 << tangent_3d(1, 0), tangent_3d(2, 0);
-        Cbb << tangent_3d(1, 1), tangent_3d(1, 2),
-               tangent_3d(2, 1), tangent_3d(2, 2);
-
-        Eigen::FullPivLU<Eigen::Matrix<Precision, 2, 2>> lu(Cbb);
-        logging::error(lu.isInvertible(),
-            "J2: singular transverse block during axial tangent condensation");
-
-        *tangent = tangent_3d(0, 0) - (C1b * lu.solve(Cb1))(0, 0);
     }
 
     if (new_state != nullptr) {

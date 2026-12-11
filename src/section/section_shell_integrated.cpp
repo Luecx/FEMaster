@@ -22,9 +22,8 @@
 
 #include "section_shell_integrated.h"
 
-#include "../continuum/strain/shell_material_strain_green_lagrange.h"
-#include "../continuum/stress/shell_material_stress_cauchy.h"
-#include "../continuum/stress/shell_material_stress_pk2.h"
+#include "../continuum/strain/volume_strain_green_lagrange.h"
+#include "../continuum/stress/volume_stress_pk2.h"
 #include "../core/logging.h"
 
 #include <Eigen/LU>
@@ -126,41 +125,6 @@ void IntegratedShellSection::evaluate(
     ShellStressResultants&        resultants_shell,
     Mat8&                         tangent_shell
 ) const {
-    using GeneralizedStrainComponent = ShellGeneralizedStrain::Component;
-    using MaterialStrainComponent    = ShellMaterialStrainGreenLagrange::Component;
-    using MaterialStressComponent    = ShellMaterialStress::Component;
-    using ResultantComponent         = ShellStressResultants::Component;
-
-    constexpr GeneralizedStrainComponent EXX = GeneralizedStrainComponent::EpsilonXX;
-    constexpr GeneralizedStrainComponent EYY = GeneralizedStrainComponent::EpsilonYY;
-    constexpr GeneralizedStrainComponent GXY = GeneralizedStrainComponent::GammaXY;
-    constexpr GeneralizedStrainComponent KXX = GeneralizedStrainComponent::KappaXX;
-    constexpr GeneralizedStrainComponent KYY = GeneralizedStrainComponent::KappaYY;
-    constexpr GeneralizedStrainComponent KXY = GeneralizedStrainComponent::KappaXY;
-    constexpr GeneralizedStrainComponent GXZ = GeneralizedStrainComponent::GammaXZ;
-    constexpr GeneralizedStrainComponent GYZ = GeneralizedStrainComponent::GammaYZ;
-
-    constexpr MaterialStrainComponent MXX = MaterialStrainComponent::XX;
-    constexpr MaterialStrainComponent MYY = MaterialStrainComponent::YY;
-    constexpr MaterialStrainComponent MXY = MaterialStrainComponent::GammaXY;
-    constexpr MaterialStrainComponent MXZ = MaterialStrainComponent::GammaXZ;
-    constexpr MaterialStrainComponent MYZ = MaterialStrainComponent::GammaYZ;
-
-    constexpr MaterialStressComponent SXX = MaterialStressComponent::XX;
-    constexpr MaterialStressComponent SYY = MaterialStressComponent::YY;
-    constexpr MaterialStressComponent SXY = MaterialStressComponent::XY;
-    constexpr MaterialStressComponent SXZ = MaterialStressComponent::XZ;
-    constexpr MaterialStressComponent SYZ = MaterialStressComponent::YZ;
-
-    constexpr ResultantComponent NXX = ResultantComponent::NXX;
-    constexpr ResultantComponent NYY = ResultantComponent::NYY;
-    constexpr ResultantComponent NXY = ResultantComponent::NXY;
-    constexpr ResultantComponent BXX = ResultantComponent::MXX;
-    constexpr ResultantComponent BYY = ResultantComponent::MYY;
-    constexpr ResultantComponent BXY = ResultantComponent::MXY;
-    constexpr ResultantComponent QX  = ResultantComponent::QX;
-    constexpr ResultantComponent QY  = ResultantComponent::QY;
-
     // Validate the material and exact shell strain measure before constructing
     // any through-thickness constitutive state.
     logging::error(material_ && material_->has_elasticity(),
@@ -196,14 +160,9 @@ void IntegratedShellSection::evaluate(
         const Precision z = Precision(0.5) * thickness_ * simpson_points[mp];
         const Precision w = Precision(0.5) * thickness_ * simpson_weights[mp];
 
-        // Reconstruct the five local material strain components at the current
-        // thickness coordinate.
-        ShellMaterialStrainGreenLagrange material_strain;
-        material_strain[MXX] = strain_section[EXX] + z * strain_section[KXX];
-        material_strain[MYY] = strain_section[EYY] + z * strain_section[KYY];
-        material_strain[MXY] = strain_section[GXY] + z * strain_section[KXY];
-        material_strain[MXZ] = strain_section[GXZ];
-        material_strain[MYZ] = strain_section[GYZ];
+        // Reconstruct the material-point strain at the current thickness
+        // coordinate; E_zz follows from the plane-stress reduction.
+        const VolumeStrainGreenLagrange material_strain = strain_section.at_thickness(z);
 
         // Resolve the material-point history rows without advancing a null output
         // pointer during state-neutral evaluations.
@@ -212,63 +171,32 @@ void IntegratedShellSection::evaluate(
             ? new_material_state + mp * material_state_stride
             : nullptr;
 
-        ShellMaterialStressPK2 material_stress_pk2;
-        Mat5                  material_tangent;
+        VolumeStressPK2 material_stress;
+        Mat6            material_tangent;
 
         // The section is always evaluated at an exact Green-Lagrange base state.
         // Linear continuation away from that state is handled by the shell element.
-        material_->elasticity()->evaluate(
+        material_->elasticity()->evaluate_plane_stress(
             material_strain,
             old_state,
             new_state,
-            material_stress_pk2,
+            material_stress,
             &material_tangent
         );
 
-        const ShellMaterialStress material_stress(material_stress_pk2.values());
-
-        // Integrate membrane forces and bending moments from the in-plane stress
-        // components. Bending resultants carry one additional factor z.
-        resultants_section[NXX] += w * material_stress[SXX];
-        resultants_section[NYY] += w * material_stress[SYY];
-        resultants_section[NXY] += w * material_stress[SXY];
-
-        resultants_section[BXX] += w * z * material_stress[SXX];
-        resultants_section[BYY] += w * z * material_stress[SYY];
-        resultants_section[BXY] += w * z * material_stress[SXY];
-
-        // Apply the Reissner-Mindlin shear correction to transverse shear forces.
-        resultants_section[QX] += w * shear_correction * material_stress[SXZ];
-        resultants_section[QY] += w * shear_correction * material_stress[SYZ];
-
-        // Map generalized strain increments to local material strain increments:
-        //
-        //     d epsilon_material = B_z d epsilon_generalized.
-        StaticMatrix<5, 8> strain_map = StaticMatrix<5, 8>::Zero();
-        strain_map((Index)MXX, (Index)EXX) = Precision(1);
-        strain_map((Index)MXX, (Index)KXX) = z;
-        strain_map((Index)MYY, (Index)EYY) = Precision(1);
-        strain_map((Index)MYY, (Index)KYY) = z;
-        strain_map((Index)MXY, (Index)GXY) = Precision(1);
-        strain_map((Index)MXY, (Index)KXY) = z;
-        strain_map((Index)MXZ, (Index)GXZ) = Precision(1);
-        strain_map((Index)MYZ, (Index)GYZ) = Precision(1);
-
-        // Map material stress increments into generalized resultant increments.
-        StaticMatrix<8, 5> resultant_map = StaticMatrix<8, 5>::Zero();
-        resultant_map((Index)NXX, (Index)SXX) = Precision(1);
-        resultant_map((Index)NYY, (Index)SYY) = Precision(1);
-        resultant_map((Index)NXY, (Index)SXY) = Precision(1);
-        resultant_map((Index)BXX, (Index)SXX) = z;
-        resultant_map((Index)BYY, (Index)SYY) = z;
-        resultant_map((Index)BXY, (Index)SXY) = z;
-        resultant_map((Index)QX,  (Index)SXZ) = shear_correction;
-        resultant_map((Index)QY,  (Index)SYZ) = shear_correction;
+        // Integrate membrane forces, bending moments and corrected shear forces
+        resultants_section.accumulate(material_stress, z, w, shear_correction);
 
         // Integrate the complete consistent generalized tangent contribution:
         //
-        //     dR/dE_gen += w A_z C_material B_z.
-        tangent_section.noalias() += w * resultant_map * material_tangent * strain_map;
+        //     dR/dE_gen += w A(z) D B(z),
+        //
+        // with B(z) mapping generalized to material strain and A(z) mapping
+        // material stress back to resultants.
+        tangent_section.noalias() += w
+            * ShellStressResultants::thickness_map(z, shear_correction)
+            * material_tangent
+            * ShellGeneralizedStrain::thickness_map(z);
     }
 
     // Without material orientation, section and shell bases are identical and no
@@ -314,31 +242,6 @@ VolumeStressCauchy IntegratedShellSection::recover_stress(
     const Mat3&                   deformation_gradient_base,
     const Mat3&                   deformation_gradient_increment
 ) const {
-    using GeneralizedStrainComponent = ShellGeneralizedStrain::Component;
-    using MaterialStrainComponent    = ShellMaterialStrainGreenLagrange::Component;
-    using MaterialStressComponent    = ShellMaterialStress::Component;
-
-    constexpr GeneralizedStrainComponent EXX = GeneralizedStrainComponent::EpsilonXX;
-    constexpr GeneralizedStrainComponent EYY = GeneralizedStrainComponent::EpsilonYY;
-    constexpr GeneralizedStrainComponent GXY = GeneralizedStrainComponent::GammaXY;
-    constexpr GeneralizedStrainComponent KXX = GeneralizedStrainComponent::KappaXX;
-    constexpr GeneralizedStrainComponent KYY = GeneralizedStrainComponent::KappaYY;
-    constexpr GeneralizedStrainComponent KXY = GeneralizedStrainComponent::KappaXY;
-    constexpr GeneralizedStrainComponent GXZ = GeneralizedStrainComponent::GammaXZ;
-    constexpr GeneralizedStrainComponent GYZ = GeneralizedStrainComponent::GammaYZ;
-
-    constexpr MaterialStrainComponent MXX = MaterialStrainComponent::XX;
-    constexpr MaterialStrainComponent MYY = MaterialStrainComponent::YY;
-    constexpr MaterialStrainComponent MXY = MaterialStrainComponent::GammaXY;
-    constexpr MaterialStrainComponent MXZ = MaterialStrainComponent::GammaXZ;
-    constexpr MaterialStrainComponent MYZ = MaterialStrainComponent::GammaYZ;
-
-    constexpr MaterialStressComponent SXX = MaterialStressComponent::XX;
-    constexpr MaterialStressComponent SYY = MaterialStressComponent::YY;
-    constexpr MaterialStressComponent SXY = MaterialStressComponent::XY;
-    constexpr MaterialStressComponent SXZ = MaterialStressComponent::XZ;
-    constexpr MaterialStressComponent SYZ = MaterialStressComponent::YZ;
-
     logging::error(material_ && material_->has_elasticity(),
         "IntegratedShellSection requires a material with elasticity");
 
@@ -353,19 +256,9 @@ VolumeStressCauchy IntegratedShellSection::recover_stress(
     const ShellGeneralizedStrain base_material      = strain_base.transformed(recovery_axes_in_shell);
     const ShellGeneralizedStrain increment_material = strain_increment.transformed(recovery_axes_in_shell);
 
-    ShellMaterialStrainGreenLagrange material_strain_base;
-    material_strain_base[MXX] = base_material[EXX] + z * base_material[KXX];
-    material_strain_base[MYY] = base_material[EYY] + z * base_material[KYY];
-    material_strain_base[MXY] = base_material[GXY] + z * base_material[KXY];
-    material_strain_base[MXZ] = base_material[GXZ];
-    material_strain_base[MYZ] = base_material[GYZ];
-
-    ShellMaterialStrainGreenLagrange material_strain_increment;
-    material_strain_increment[MXX] = increment_material[EXX] + z * increment_material[KXX];
-    material_strain_increment[MYY] = increment_material[EYY] + z * increment_material[KYY];
-    material_strain_increment[MXY] = increment_material[GXY] + z * increment_material[KXY];
-    material_strain_increment[MXZ] = increment_material[GXZ];
-    material_strain_increment[MYZ] = increment_material[GYZ];
+    // Reconstruct base and increment material strain at the recovery thickness
+    const VolumeStrainGreenLagrange material_strain_base      = base_material.at_thickness(z);
+    const VolumeStrainGreenLagrange material_strain_increment = increment_material.at_thickness(z);
 
     Index state_mp = 0;
     Precision state_distance = std::abs(z - Precision(0.5) * thickness_ * simpson_points[0]);
@@ -381,30 +274,18 @@ VolumeStressCauchy IntegratedShellSection::recover_stress(
 
     const Precision* old_state = old_material_state + state_mp * material_state_stride;
 
-    ShellMaterialStressPK2 stress_base;
-    Mat5                  material_tangent;
+    VolumeStressPK2 stress_base;
+    Mat6            material_tangent;
 
-    elasticity->evaluate(material_strain_base, old_state, nullptr, stress_base, &material_tangent);
+    elasticity->evaluate_plane_stress(material_strain_base, old_state, nullptr, stress_base, &material_tangent);
 
-    const ShellMaterialStressPK2 stress_increment(Vec5(material_tangent * material_strain_increment.values()));
-
-    const auto shell_stress_tensor = [=](const ShellMaterialStress& stress) {
-        Mat3 tensor = Mat3::Zero();
-        tensor(0, 0) = stress[SXX];
-        tensor(1, 1) = stress[SYY];
-        tensor(0, 1) = stress[SXY];
-        tensor(1, 0) = stress[SXY];
-        tensor(0, 2) = stress[SXZ];
-        tensor(2, 0) = stress[SXZ];
-        tensor(1, 2) = stress[SYZ];
-        tensor(2, 1) = stress[SYZ];
-        return tensor;
-    };
+    // Linear stress increment; the zero zz column ignores the unprescribed E_zz
+    const VolumeStressPK2 stress_increment(Vec6(material_tangent * material_strain_increment.voigt()));
 
     const Mat3 second_pk_base_global =
-        recovery_basis_global * shell_stress_tensor(stress_base) * recovery_basis_global.transpose();
+        recovery_basis_global * stress_base.tensor() * recovery_basis_global.transpose();
     const Mat3 second_pk_increment_global =
-        recovery_basis_global * shell_stress_tensor(stress_increment) * recovery_basis_global.transpose();
+        recovery_basis_global * stress_increment.tensor() * recovery_basis_global.transpose();
 
     const Precision J0 = deformation_gradient_base.determinant();
     logging::error(J0 > Precision(0) && std::isfinite(J0),

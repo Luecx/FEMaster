@@ -4,14 +4,11 @@
  *
  * The implementation evaluates the three-dimensional PK2 response from the
  * right Cauchy-Green tensor and differentiates it analytically with respect to
- * Green-Lagrange strain. Axial and shell plane-stress reductions determine the
- * missing transverse deformation by Newton iteration and consistently condense
- * the full material tangent.
+ * Green-Lagrange strain. Shells and trusses reuse this response through the
+ * generic plane-stress and uniaxial-stress reductions of `Elasticity`.
  *
  * Tangent output is optional through the common `Elasticity` interface. A full
  * three-dimensional stress-only query therefore skips tangent construction.
- * Axial and shell reductions still form the three-dimensional tangent internally
- * because their local Newton equations require the appropriate derivatives.
  *
  * All constitutive calls are state-neutral because the Neo-Hookean law contains
  * no history variables; the state pointers are accepted only through the common
@@ -26,13 +23,7 @@
 #include "neo_hooke_elasticity.h"
 
 #include "../continuum/kinematics/right_cauchy_green.h"
-#include "../continuum/strain/axial_strain_green_lagrange.h"
-#include "../continuum/strain/shell_material_strain_green_lagrange.h"
 #include "../continuum/strain/volume_strain_green_lagrange.h"
-#include "../continuum/stress/axial_stress_cauchy.h"
-#include "../continuum/stress/axial_stress_pk2.h"
-#include "../continuum/stress/shell_material_stress_cauchy.h"
-#include "../continuum/stress/shell_material_stress_pk2.h"
 #include "../continuum/stress/volume_stress_cauchy.h"
 #include "../continuum/stress/volume_stress_pk2.h"
 #include "../core/logging.h"
@@ -74,112 +65,6 @@ NeoHookeElasticity::NeoHookeElasticity(Precision c10_in, Precision d1_in)
 }
 
 /**
- * Evaluates the finite-strain uniaxial response with traction-free lateral
- * surfaces.
- *
- * The supplied Green-Lagrange strain determines the axial right Cauchy-Green
- * component
- *
- *     C11 = 1 + 2 E11.
- *
- * Isotropy permits both lateral components to share one positive metric value
- * `x`. Its logarithm is used as the local Newton unknown so that `x > 0` is
- * preserved automatically. The local equation is
- *
- *     S22(C11, x, x) = 0.
- *
- * The full three-dimensional tangent is required by this local Newton solve even
- * when the caller does not request the final axial tangent. After convergence,
- * the optional one-dimensional derivative is obtained by eliminating both
- * traction-free lateral strains through a Schur complement.
- *
- * @param strain Axial Green-Lagrange strain in the material direction.
- * @param old_state Unused committed state row.
- * @param new_state Unused trial state row.
- * @param stress Axial second Piola-Kirchhoff stress.
- * @param tangent Optional consistent derivative `dS11/dE11`.
- */
-void NeoHookeElasticity::evaluate(const AxialStrainGreenLagrange& strain,
-                                  const Precision*                old_state,
-                                  Precision*                      new_state,
-                                  AxialStressPK2&                 stress,
-                                  Precision*                      tangent) const {
-    (void) old_state;
-    (void) new_state;
-
-    // Convert the prescribed axial Green-Lagrange strain into C11.
-    const Precision c       = Precision(1) + Precision(2) * strain.value();
-    const Precision poisson = (Precision(3) * bulk - Precision(2) * mu)
-                            / (Precision(2) * (Precision(3) * bulk + mu));
-
-    logging::error(c > Precision(0),
-        "NEO_HOOKE: non-positive axial right Cauchy-Green component");
-
-    // Use the infinitesimal Poisson response as the initial logarithmic lateral metric.
-    Precision log_x                  = -poisson * std::log(c);
-    bool      plane_stress_converged = false;
-
-    VolumeStressPK2 full_stress;
-    Mat6            full_tangent;
-
-    // Solve S22 = S33 = 0. Isotropy makes both equations identical, so one local
-    // scalar unknown is sufficient. The derivative with respect to log(x) is
-    //
-    //     dS22/dlog(x)
-    //         = dS22/dE22 dE22/dlog(x) + dS22/dE33 dE33/dlog(x)
-    //         = 0.5 x (C2222 + C2233).
-    for (Index iteration = 0; iteration < 30; ++iteration) {
-        const Precision x = std::exp(log_x);
-
-        // Uniaxial metric with equal lateral contraction, C = diag(c, x, x)
-        const RightCauchyGreen C(Mat3(Vec3(c, x, x).asDiagonal()));
-
-        evaluate_full(C, full_stress, &full_tangent);
-
-        const Precision residual = full_stress[VolumeStress::Component::YY];
-        const Precision slope    = Precision(0.5) * x
-                                 * (full_tangent(1, 1) + full_tangent(1, 2));
-        const Precision delta    = -residual / slope;
-
-        log_x += delta;
-
-        if (std::abs(delta) < Precision(1e-12)) {
-            plane_stress_converged = true;
-            break;
-        }
-    }
-
-    // Re-evaluate the converged three-dimensional state. The local tangent is
-    // still needed for the convergence check and for optional condensation.
-    const Precision x = std::exp(log_x);
-
-    const RightCauchyGreen C(Mat3(Vec3(c, x, x).asDiagonal()));
-
-    evaluate_full(C, full_stress, &full_tangent);
-
-    logging::error(plane_stress_converged
-                   && std::abs(full_stress[VolumeStress::Component::YY]) <= Precision(1e-10) * (mu + bulk),
-        "NEO_HOOKE: axial plane-stress iteration did not converge");
-
-    // Return the converged axial PK2 stress in the reference material direction.
-    stress.value() = full_stress[VolumeStress::Component::XX];
-
-    if (tangent != nullptr) {
-        // Condense the two traction-free lateral components:
-        //
-        //     C_axial = C_aa - C_ab C_bb^-1 C_ba.
-        const Mat2 lateral_tangent = full_tangent.template block<2, 2>(1, 1);
-        const Vec2 axial_to_lateral(full_tangent(1, 0), full_tangent(2, 0));
-        const Vec2 lateral_to_axial(full_tangent(0, 1), full_tangent(0, 2));
-
-        *tangent = full_tangent(0, 0)
-                 - (lateral_to_axial.transpose()
-                 * lateral_tangent.inverse()
-                 * axial_to_lateral)(0, 0);
-    }
-}
-
-/**
  * Evaluates the full three-dimensional finite-strain material response.
  *
  * Green-Lagrange strain is converted to the right Cauchy-Green tensor through
@@ -208,140 +93,6 @@ void NeoHookeElasticity::evaluate(const VolumeStrainGreenLagrange& strain,
     const RightCauchyGreen C = strain.right_cauchy_green();
 
     evaluate_full(C, stress, tangent);
-}
-
-/**
- * Evaluates the finite-strain shell material response under plane stress.
- *
- * The five supplied shell strain components define the in-plane and transverse-
- * shear entries of the right Cauchy-Green tensor. The missing thickness metric
- * is written as the minimum positive-definite value plus a positive logarithmic
- * unknown. Newton iteration enforces
- *
- *     S33 = 0
- *
- * without violating positive definiteness.
- *
- * The local thickness solve requires the full three-dimensional tangent even for
- * a stress-only caller. After convergence, the five PK2 components are extracted
- * in shell ordering. The reduced five-by-five tangent is formed by a Schur
- * complement only when requested by the caller.
- *
- * @param strain Green-Lagrange shell material strain.
- * @param old_state Unused committed state row.
- * @param new_state Unused trial state row.
- * @param stress Plane-stress shell PK2 components.
- * @param tangent Optional condensed consistent shell tangent.
- */
-void NeoHookeElasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
-                                  const Precision*                        old_state,
-                                  Precision*                              new_state,
-                                  ShellMaterialStressPK2&                 stress,
-                                  Mat5*                                   tangent) const {
-    (void) old_state;
-    (void) new_state;
-
-    // Reconstruct every prescribed entry of C = I + 2 E. Engineering shear
-    // strains appear once in each symmetric off-diagonal position of C.
-    Mat3 C = Mat3::Identity();
-    C(0, 0) = Precision(1) + Precision(2) * strain.values()(0);
-    C(1, 1) = Precision(1) + Precision(2) * strain.values()(1);
-    C(0, 1) = strain.values()(2);
-    C(1, 0) = strain.values()(2);
-    C(0, 2) = strain.values()(3);
-    C(2, 0) = strain.values()(3);
-    C(1, 2) = strain.values()(4);
-    C(2, 1) = strain.values()(4);
-
-    // Positive definiteness of C requires the in-plane principal block to be
-    // positive definite before a thickness metric can make the complete tensor
-    // admissible.
-    const Mat2      in_plane       = C.template block<2, 2>(0, 0);
-    const Vec2      shear_column   (C(0, 2), C(1, 2));
-    const Precision det_in_plane   = in_plane.determinant();
-
-    logging::error(det_in_plane > Precision(0),
-        "NEO_HOOKE: non-positive shell in-plane right Cauchy-Green determinant");
-
-    // The Schur complement gives the lower admissibility bound for C33:
-    //
-    //     C33 > c^T Caa^-1 c
-    //
-    // so parameterize C33 = min_c33 + exp(log_d).
-    const Precision min_c33 =
-        (shear_column.transpose() * in_plane.inverse() * shear_column)(0, 0);
-    const Precision poisson = (Precision(3) * bulk - Precision(2) * mu)
-                            / (Precision(2) * (Precision(3) * bulk + mu));
-
-    Precision log_d                  = -poisson / (Precision(1) - poisson)
-                                     * std::log(det_in_plane);
-    bool      plane_stress_converged = false;
-
-    VolumeStressPK2 full_stress;
-    Mat6            full_tangent;
-
-    // Solve the traction-free thickness condition in a positive logarithmic
-    // distance from the admissibility boundary. Since
-    //
-    //     E33 = 0.5 (C33 - 1)
-    //     dE33/dlog(d) = 0.5 d,
-    //
-    // the local Newton slope is 0.5 d C3333.
-    for (Index iteration = 0; iteration < 30; ++iteration) {
-        const Precision d = std::exp(log_d);
-        C(2, 2)           = min_c33 + d;
-
-        evaluate_full(RightCauchyGreen(C), full_stress, &full_tangent);
-
-        const Precision residual = full_stress[VolumeStress::Component::ZZ];
-        const Precision slope    = Precision(0.5) * d * full_tangent(2, 2);
-        const Precision delta    = -residual / slope;
-
-        log_d += delta;
-
-        if (std::abs(delta) < Precision(1e-12)) {
-            plane_stress_converged = true;
-            break;
-        }
-    }
-
-    // Re-evaluate the converged three-dimensional response. The tangent remains
-    // necessary for the local convergence check and optional shell condensation.
-    const Precision d   = std::exp(log_d);
-    const Precision c33 = min_c33 + d;
-
-    C(2, 2) = c33;
-    evaluate_full(RightCauchyGreen(C), full_stress, &full_tangent);
-
-    logging::error(plane_stress_converged
-                   && std::abs(full_stress[VolumeStress::Component::ZZ]) <= Precision(1e-10) * (mu + bulk),
-        "NEO_HOOKE: shell plane-stress thickness iteration did not converge");
-
-    // Extract the retained shell stress components from volume ordering
-    // [11,22,33,23,13,12] into [11,22,12,13,23].
-    stress.values() << full_stress[VolumeStress::Component::XX],
-                       full_stress[VolumeStress::Component::YY],
-                       full_stress[VolumeStress::Component::XY],
-                       full_stress[VolumeStress::Component::XZ],
-                       full_stress[VolumeStress::Component::YZ];
-
-    if (tangent != nullptr) {
-        // Eliminate the thickness-normal strain by the Schur complement
-        //
-        //     C_shell = C_aa - C_a3 C_3a / C_33.
-        const std::array<Index, 5> retained { 0, 1, 5, 4, 3 };
-
-        tangent->setZero();
-        for (Index row = 0; row < 5; ++row) {
-            for (Index column = 0; column < 5; ++column) {
-                (*tangent)(row, column) =
-                    full_tangent(retained[row], retained[column])
-                  - full_tangent(retained[row], 2)
-                  * full_tangent(2, retained[column])
-                  / full_tangent(2, 2);
-            }
-        }
-    }
 }
 
 /**

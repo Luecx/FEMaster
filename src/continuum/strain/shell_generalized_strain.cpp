@@ -10,6 +10,8 @@
 
 #include "shell_generalized_strain.h"
 
+#include "volume_strain_green_lagrange.h"
+
 namespace fem {
 
 // Initialize membrane, curvature and transverse-shear components
@@ -93,6 +95,61 @@ Mat8 ShellGeneralizedStrain::transformation(const Mat2& rotation) {
     transformation.template block<2, 2>(shear_start, shear_start)         = rotation.transpose();
 
     return transformation;
+}
+
+/**
+ * @brief Reconstructs the material-point Green-Lagrange strain at thickness z.
+ *
+ * Membrane strain and curvature combine linearly through the thickness, while
+ * transverse shear is constant. E_zz stays zero; the plane-stress reduction of
+ * the material determines it.
+ *
+ * @param z Thickness coordinate measured from the reference surface.
+ * @return Material-point strain in the same in-plane basis as this state.
+ */
+VolumeStrainGreenLagrange ShellGeneralizedStrain::at_thickness(Precision z) const {
+    return VolumeStrainGreenLagrange(Vec6(thickness_map(z) * values_));
+}
+
+/**
+ * @brief Builds the linear map from generalized to material Voigt strain at z.
+ *
+ * Rows follow the volume Voigt order [xx, yy, zz, gamma_yz, gamma_xz, gamma_xy];
+ * columns follow `Component`. The zz row stays zero because shell kinematics
+ * does not prescribe the thickness-normal strain. The same map links
+ * generalized strain increments to material strain increments in the section
+ * tangent.
+ *
+ * @param z Thickness coordinate measured from the reference surface.
+ * @return Six-by-eight map dE_voigt / d(generalized strain).
+ */
+StaticMatrix<6, 8> ShellGeneralizedStrain::thickness_map(Precision z) {
+    constexpr Index EXX = static_cast<Index>(Component::EpsilonXX);
+    constexpr Index EYY = static_cast<Index>(Component::EpsilonYY);
+    constexpr Index GXY = static_cast<Index>(Component::GammaXY);
+    constexpr Index KXX = static_cast<Index>(Component::KappaXX);
+    constexpr Index KYY = static_cast<Index>(Component::KappaYY);
+    constexpr Index KXY = static_cast<Index>(Component::KappaXY);
+    constexpr Index GXZ = static_cast<Index>(Component::GammaXZ);
+    constexpr Index GYZ = static_cast<Index>(Component::GammaYZ);
+
+    StaticMatrix<6, 8> map = StaticMatrix<6, 8>::Zero();
+
+    // In-plane normal strains: membrane strain plus z times curvature
+    map(0, EXX) = Precision(1);
+    map(0, KXX) = z;
+    map(1, EYY) = Precision(1);
+    map(1, KYY) = z;
+
+    // Transverse shear is constant through the thickness
+    map(3, GYZ) = Precision(1);
+    map(4, GXZ) = Precision(1);
+
+    // In-plane engineering shear: membrane shear plus z times twist
+    map(5, GXY) = Precision(1);
+    map(5, KXY) = z;
+
+    return map;
 }
 
 // Expose the complete state for ShellSection evaluation

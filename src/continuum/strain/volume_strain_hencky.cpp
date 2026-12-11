@@ -34,8 +34,7 @@ VolumeStrainHencky::VolumeStrainHencky(const Mat3& tensor)
 // Rotate reference strain without losing its Hencky type
 VolumeStrainHencky VolumeStrainHencky::transformed(const cos::Basis& from_basis,
                                                    const cos::Basis& to_basis) const {
-    const Vec6 transformed = get_transformation_matrix(from_basis, to_basis) * voigt_;
-    return VolumeStrainHencky(transformed);
+    return VolumeStrainHencky(VolumeStrain::transformed(from_basis, to_basis).tensor());
 }
 
 /**

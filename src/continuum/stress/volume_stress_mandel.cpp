@@ -9,7 +9,7 @@
  * @see volume_stress_mandel.h
  *
  * @author Finn Eggers
- * @date 10.12.2026
+ * @date 11.12.2026
  */
 
 #include "volume_stress_mandel.h"
@@ -28,15 +28,12 @@ namespace fem {
 
 // Store the supplied tensor as given; no symmetry is assumed
 VolumeStressMandel::VolumeStressMandel(const Mat3& tensor)
-    : tensor_(tensor) {}
+    : VolumeStress(tensor) {}
 
-// Expose the full tensor for return-map algebra
-const Mat3& VolumeStressMandel::tensor() const {
-    return tensor_;
-}
-
-Mat3& VolumeStressMandel::tensor() {
-    return tensor_;
+// Rotate the full tensor without losing its Mandel-stress type
+VolumeStressMandel VolumeStressMandel::transformed(const cos::Basis& from_basis,
+                                                   const cos::Basis& to_basis) const {
+    return VolumeStressMandel(VolumeStress::transformed(from_basis, to_basis).tensor());
 }
 
 /**
@@ -90,7 +87,7 @@ Precision VolumeStressMandel::equivalent() const {
  *     tau = Fe^-T M Fe^T
  *
  * This is the exact inverse of `VolumeStressKirchhoff::to_mandel()`. The result
- * is symmetric analytically and is symmetrized against round-off.
+ * is symmetric analytically; the Kirchhoff constructor removes round-off asymmetry.
  *
  * @param elastic_deformation_gradient Elastic deformation gradient Fe.
  * @return Kirchhoff stress in the current configuration.
@@ -100,10 +97,7 @@ VolumeStressKirchhoff VolumeStressMandel::to_kirchhoff(const DeformationGradient
     const Mat3  Fe_inverse = elastic_deformation_gradient.inverse();
 
     // Undo the contraction with Fe^T on the first and Fe^-T on the second index
-    Mat3 kirchhoff = Fe_inverse.transpose() * tensor_ * Fe.transpose();
-    kirchhoff      = Precision(0.5) * (kirchhoff + kirchhoff.transpose());
-
-    return VolumeStressKirchhoff(kirchhoff);
+    return VolumeStressKirchhoff(Mat3(Fe_inverse.transpose() * tensor_ * Fe.transpose()));
 }
 
 /**
@@ -113,17 +107,14 @@ VolumeStressKirchhoff VolumeStressMandel::to_kirchhoff(const DeformationGradient
  *
  * C is the right Cauchy-Green metric of the configuration in which M is defined,
  * i.e. Ce for the intermediate configuration. This is the exact inverse of
- * `VolumeStressPK2::to_mandel()`. The result is symmetrized against round-off.
+ * `VolumeStressPK2::to_mandel()`. The PK2 constructor removes round-off asymmetry.
  *
  * @param right_cauchy_green Metric C of the configuration the stress lives in.
  * @return PK2 stress of the same configuration.
  */
 VolumeStressPK2 VolumeStressMandel::to_pk2(const RightCauchyGreen& right_cauchy_green) const {
     // Remove the metric contraction from the Mandel stress
-    Mat3 pk2 = right_cauchy_green.inverse() * tensor_;
-    pk2      = Precision(0.5) * (pk2 + pk2.transpose());
-
-    return VolumeStressPK2(pk2);
+    return VolumeStressPK2(Mat3(right_cauchy_green.inverse() * tensor_));
 }
 
 } // namespace fem

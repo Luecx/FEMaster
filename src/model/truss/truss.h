@@ -24,9 +24,8 @@
 
 #pragma once
 
-#include "../../continuum/strain/axial_strain_green_lagrange.h"
-#include "../../continuum/stress/axial_stress_cauchy.h"
-#include "../../continuum/stress/axial_stress_pk2.h"
+#include "../../continuum/strain/volume_strain_green_lagrange.h"
+#include "../../continuum/stress/volume_stress_pk2.h"
 #include "../../core/core.h"
 #include "../../material/elasticity.h"
 #include "../../section/section_truss.h"

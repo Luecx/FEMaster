@@ -2,9 +2,10 @@
  * @file lamina_elasticity.cpp
  * @brief Implements orthotropic plane-stress elasticity for shell laminae.
  *
- * The shell material tangent is ordered `[11,22,12,13,23]`. Its in-plane block
- * is the orthotropic plane-stress reduction and the transverse shear entries are
- * the prescribed moduli `G13` and `G23`.
+ * The lamina is only defined under plane stress. Its tangent uses the volume
+ * Voigt order with zz row and column zero; the in-plane block is the orthotropic
+ * plane-stress reduction and the transverse shear entries are the prescribed
+ * moduli `G13` and `G23`.
  *
  * @see LaminaElasticity
  *
@@ -14,9 +15,8 @@
 
 #include "lamina_elasticity.h"
 
-#include "../continuum/strain/shell_material_strain_green_lagrange.h"
-#include "../continuum/stress/shell_material_stress_cauchy.h"
-#include "../continuum/stress/shell_material_stress_pk2.h"
+#include "../continuum/strain/volume_strain_green_lagrange.h"
+#include "../continuum/stress/volume_stress_pk2.h"
 #include "../core/logging.h"
 
 namespace fem::material {
@@ -55,35 +55,48 @@ LaminaElasticity::LaminaElasticity(Precision E1,
 }
 
 /**
- * Evaluates lamina shell PK2 stress from Green-Lagrange strain.
+ * Evaluates lamina plane-stress PK2 stress from Green-Lagrange strain.
  *
- * @param strain Five-component Green-Lagrange material strain.
+ * The tangent is written in the volume Voigt order [11,22,33,23,13,12]. Its
+ * in-plane block is the orthotropic plane-stress reduction, the transverse
+ * shear entries are the prescribed moduli, and the zz row and column are zero,
+ * which is exactly the form of a condensed plane-stress tangent.
+ *
+ * @param strain Green-Lagrange material strain; E_zz is ignored.
  * @param old_state Unused input material-point state row.
  * @param new_state Unused output material-point state row.
- * @param stress Shell second Piola-Kirchhoff stress.
- * @param tangent Optional reduced material derivative.
+ * @param stress Second Piola-Kirchhoff stress with S33 = 0.
+ * @param tangent Optional condensed material derivative.
  */
-void LaminaElasticity::evaluate(const ShellMaterialStrainGreenLagrange& strain,
-                                const Precision*                        old_state,
-                                Precision*                              new_state,
-                                ShellMaterialStressPK2&                 stress,
-                                Mat5*                                   tangent) const {
+void LaminaElasticity::evaluate_plane_stress(const VolumeStrainGreenLagrange& strain,
+                                             const Precision*                 old_state,
+                                             Precision*                       new_state,
+                                             VolumeStressPK2&                 stress,
+                                             Mat6*                            tangent) const {
     (void) old_state;
     (void) new_state;
 
+    constexpr Index XX = static_cast<Index>(VolumeStress::Component::XX);
+    constexpr Index YY = static_cast<Index>(VolumeStress::Component::YY);
+    constexpr Index YZ = static_cast<Index>(VolumeStress::Component::YZ);
+    constexpr Index XZ = static_cast<Index>(VolumeStress::Component::XZ);
+    constexpr Index XY = static_cast<Index>(VolumeStress::Component::XY);
+
+    // Reciprocal Poisson ratio and plane-stress denominator
     const Precision nu21  = nu12 * E2 / E1;
     const Precision denom = Precision(1) - nu12 * nu21;
 
-    Mat5 material_tangent = Mat5::Zero();
-    material_tangent(0, 0) = E1 / denom;
-    material_tangent(0, 1) = nu12 * E2 / denom;
-    material_tangent(1, 0) = nu21 * E1 / denom;
-    material_tangent(1, 1) = E2 / denom;
-    material_tangent(2, 2) = G12;
-    material_tangent(3, 3) = G13;
-    material_tangent(4, 4) = G23;
+    // Orthotropic plane-stress block, transverse shear, zz row and column zero
+    Mat6 material_tangent = Mat6::Zero();
+    material_tangent(XX, XX) = E1 / denom;
+    material_tangent(XX, YY) = nu12 * E2 / denom;
+    material_tangent(YY, XX) = nu21 * E1 / denom;
+    material_tangent(YY, YY) = E2 / denom;
+    material_tangent(XY, XY) = G12;
+    material_tangent(XZ, XZ) = G13;
+    material_tangent(YZ, YZ) = G23;
 
-    stress.values() = material_tangent * strain.values();
+    stress = VolumeStressPK2(Vec6(material_tangent * strain.voigt()));
 
     if (tangent != nullptr) {
         *tangent = material_tangent;

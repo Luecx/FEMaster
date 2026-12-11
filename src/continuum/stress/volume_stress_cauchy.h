@@ -31,7 +31,7 @@ struct VolumeStressCauchy : VolumeStress {
     // Constructs from the physical-shear Voigt representation
     explicit VolumeStressCauchy(const Vec6& voigt);
 
-    // Constructs from the symmetric Cauchy stress tensor
+    // Constructs from a Cauchy stress tensor, symmetrized on construction
     explicit VolumeStressCauchy(const Mat3& tensor);
 
     // Expresses the Cauchy stress in another orthonormal basis

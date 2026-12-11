@@ -34,7 +34,7 @@ struct VolumeStressKirchhoff : VolumeStress {
     // Constructs from the physical-shear Voigt representation
     explicit VolumeStressKirchhoff(const Vec6& voigt);
 
-    // Constructs from the symmetric Kirchhoff stress tensor
+    // Constructs from a Kirchhoff stress tensor, symmetrized on construction
     explicit VolumeStressKirchhoff(const Mat3& tensor);
 
     // Expresses the Kirchhoff stress in another orthonormal basis

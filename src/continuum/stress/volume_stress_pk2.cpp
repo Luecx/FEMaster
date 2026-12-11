@@ -4,9 +4,9 @@
  *
  * PK2 components can be rotated between reference bases, pushed forward to the
  * spatial Cauchy and Kirchhoff measures, converted to Mandel stress and pulled
- * back through a further deformation gradient. Every conversion that returns a
- * symmetric measure symmetrizes the tensor product explicitly, so round-off
- * asymmetry is averaged instead of being decided by the Voigt extraction.
+ * back through a further deformation gradient. Symmetric results are
+ * symmetrized by the constructor of the target measure, so round-off asymmetry
+ * of the tensor products is averaged out in one place.
  *
  * @see volume_stress_pk2.h
  *
@@ -25,18 +25,18 @@
 
 namespace fem {
 
-// Preserve the PK2 type for either supported representation
+// Build the symmetric tensor from its physical-shear Voigt vector
 VolumeStressPK2::VolumeStressPK2(const Vec6& voigt)
     : VolumeStress(voigt) {}
 
+// Symmetrize on construction; every PK2 stress is symmetric by definition
 VolumeStressPK2::VolumeStressPK2(const Mat3& tensor)
-    : VolumeStress(tensor) {}
+    : VolumeStress(Mat3(Precision(0.5) * (tensor + tensor.transpose()))) {}
 
 // Rotate material stress without losing its PK2-stress type
 VolumeStressPK2 VolumeStressPK2::transformed(const cos::Basis& from_basis,
                                              const cos::Basis& to_basis) const {
-    const Vec6 transformed = get_transformation_matrix(from_basis, to_basis) * voigt_;
-    return VolumeStressPK2(transformed);
+    return VolumeStressPK2(VolumeStress::transformed(from_basis, to_basis).tensor());
 }
 
 /**
@@ -52,8 +52,7 @@ VolumeStressCauchy VolumeStressPK2::to_cauchy(const DeformationGradient& deforma
     const Precision determinant = deformation_gradient.jacobian();
 
     // Push the reference stress forward and divide by the volume ratio
-    Mat3 cauchy = F * tensor() * F.transpose() / determinant;
-    cauchy      = Precision(0.5) * (cauchy + cauchy.transpose());
+    const Mat3 cauchy = F * tensor() * F.transpose() / determinant;
 
     return VolumeStressCauchy(cauchy);
 }
@@ -73,8 +72,7 @@ VolumeStressKirchhoff VolumeStressPK2::to_kirchhoff(const DeformationGradient& d
     const Mat3& F = deformation_gradient.tensor();
 
     // Push the reference stress forward without volume scaling
-    Mat3 kirchhoff = F * tensor() * F.transpose();
-    kirchhoff      = Precision(0.5) * (kirchhoff + kirchhoff.transpose());
+    const Mat3 kirchhoff = F * tensor() * F.transpose();
 
     return VolumeStressKirchhoff(kirchhoff);
 }
@@ -114,8 +112,7 @@ VolumeStressPK2 VolumeStressPK2::pull_back(const DeformationGradient& deformatio
     const Mat3 F_inverse = deformation_gradient.inverse();
 
     // Pull both stress indices back with the inverse mapping
-    Mat3 pulled_back = F_inverse * tensor() * F_inverse.transpose();
-    pulled_back      = Precision(0.5) * (pulled_back + pulled_back.transpose());
+    const Mat3 pulled_back = F_inverse * tensor() * F_inverse.transpose();
 
     return VolumeStressPK2(pulled_back);
 }

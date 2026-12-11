@@ -6,6 +6,12 @@
  * membrane forces, three bending moments and two transverse shear forces. These
  * eight resultants are energetically conjugate to `ShellGeneralizedStrain`.
  *
+ * One thickness point with weight w contributes
+ *
+ *     N += w S_inplane,   M += w z S_inplane,   Q += w k S_transverse
+ *
+ * where k is the transverse shear correction of the section.
+ *
  * @see shell_stress_resultants.cpp
  */
 
@@ -14,6 +20,8 @@
 #include "../../core/types_eig.h"
 
 namespace fem {
+
+struct VolumeStressPK2;
 
 // Generalized shell forces and moments per unit reference length
 struct ShellStressResultants {
@@ -53,6 +61,16 @@ struct ShellStressResultants {
     // target in-plane basis vectors expressed in the current basis.
     [[nodiscard]] ShellStressResultants transformed(const Mat2& rotation) const;
     [[nodiscard]] static Mat8          transformation(const Mat2& rotation);
+
+    // Adds the weighted contribution of one material-point stress at thickness z
+    void accumulate(const VolumeStressPK2& stress,
+                    Precision              z,
+                    Precision              weight,
+                    Precision              shear_correction);
+
+    // Linear map from material Voigt stress at z to the resultant contribution
+    [[nodiscard]] static StaticMatrix<8, 6> thickness_map(Precision z,
+                                                          Precision shear_correction);
 
     // Returns all generalized resultants by constant or mutable access
     [[nodiscard]] const Vec8& values() const;

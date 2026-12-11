@@ -9,20 +9,19 @@
  * not symmetric; it becomes symmetric when the elastic response is isotropic,
  * because C and S then commute.
  *
- * Unlike the other volume stress measures, M is therefore stored as a full
- * three-by-three matrix and does not derive from the symmetric Voigt storage of
- * `VolumeStress`.
+ * M shares the tensor storage of `VolumeStress` but hides every accessor that
+ * presumes symmetry: the Voigt view and component-wise access are deleted, so
+ * the full tensor is the only way to read or build it.
  *
  * @see volume_stress_mandel.cpp
  *
  * @author Finn Eggers
- * @date 10.12.2026
+ * @date 11.12.2026
  */
 
 #pragma once
 
-#include "../../core/types_eig.h"
-#include "../../core/types_num.h"
+#include "volume_stress.h"
 
 namespace fem {
 
@@ -38,16 +37,22 @@ struct VolumeStressPK2;
  * deviator and the J2 equivalent stress are provided because every yield
  * function formulated in Mandel stress needs them.
  */
-struct VolumeStressMandel {
+struct VolumeStressMandel : VolumeStress {
     // Constructs a zero Mandel stress
     VolumeStressMandel() = default;
 
-    // Constructs from the full, generally non-symmetric tensor M
+    // Constructs from the full, generally non-symmetric tensor M, stored as supplied
     explicit VolumeStressMandel(const Mat3& tensor);
 
-    // Returns the stored tensor M by constant or mutable access
-    [[nodiscard]] const Mat3& tensor() const;
-    [[nodiscard]] Mat3&       tensor();
+    // Symmetric-only accessors are meaningless for a non-symmetric tensor
+    explicit VolumeStressMandel(const Vec6& voigt)             = delete;
+    Precision  operator[](Component component) const           = delete;
+    void       set(Component component, Precision value)       = delete;
+    const Vec6 voigt() const                                   = delete;
+
+    // Expresses the Mandel stress in another orthonormal basis
+    [[nodiscard]] VolumeStressMandel    transformed(const cos::Basis& from_basis,
+                                                    const cos::Basis& to_basis)                         const;
 
     // Returns the symmetric part sym(M) as Mandel stress
     [[nodiscard]] VolumeStressMandel    symmetric()                                                         const;
@@ -63,10 +68,6 @@ struct VolumeStressMandel {
 
     // Converts to S = C^-1 M with the metric of the configuration M is defined in
     [[nodiscard]] VolumeStressPK2       to_pk2(const RightCauchyGreen& right_cauchy_green)                  const;
-
-private:
-    // Full Mandel stress tensor
-    Mat3 tensor_{Mat3::Zero()};
 };
 
 } // namespace fem

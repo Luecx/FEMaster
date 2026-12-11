@@ -10,6 +10,8 @@
 
 #include "shell_stress_resultants.h"
 
+#include "volume_stress_pk2.h"
+
 namespace fem {
 
 // Initialize all generalized shell forces and moments
@@ -93,6 +95,68 @@ Mat8 ShellStressResultants::transformation(const Mat2& rotation) {
     transformation.template block<2, 2>(shear_start, shear_start)       = rotation.transpose();
 
     return transformation;
+}
+
+/**
+ * @brief Adds the contribution of one material point to the resultants.
+ *
+ * In-plane stresses add to the membrane forces and, weighted with z, to the
+ * bending moments. Transverse shear stresses add to the shear forces scaled by
+ * the section's shear correction. The thickness-normal stress does not enter.
+ *
+ * @param stress Material-point PK2 stress in the section basis.
+ * @param z Thickness coordinate measured from the reference surface.
+ * @param weight Thickness integration weight of the material point.
+ * @param shear_correction Transverse shear correction factor of the section.
+ */
+void ShellStressResultants::accumulate(const VolumeStressPK2& stress,
+                                       Precision              z,
+                                       Precision              weight,
+                                       Precision              shear_correction) {
+    values_.noalias() += weight * thickness_map(z, shear_correction) * stress.voigt();
+}
+
+/**
+ * @brief Builds the linear map from material Voigt stress to resultants at z.
+ *
+ * Columns follow the volume Voigt order [xx, yy, zz, yz, xz, xy]; rows follow
+ * `Component`. The zz column stays zero. Together with
+ * `ShellGeneralizedStrain::thickness_map()` it assembles the section tangent
+ *
+ *     dR/dE_gen += w A(z) D B(z).
+ *
+ * @param z Thickness coordinate measured from the reference surface.
+ * @param shear_correction Transverse shear correction factor of the section.
+ * @return Eight-by-six map dR / dS_voigt for a unit weight.
+ */
+StaticMatrix<8, 6> ShellStressResultants::thickness_map(Precision z,
+                                                        Precision shear_correction) {
+    constexpr Index NXX = static_cast<Index>(Component::NXX);
+    constexpr Index NYY = static_cast<Index>(Component::NYY);
+    constexpr Index NXY = static_cast<Index>(Component::NXY);
+    constexpr Index MXX = static_cast<Index>(Component::MXX);
+    constexpr Index MYY = static_cast<Index>(Component::MYY);
+    constexpr Index MXY = static_cast<Index>(Component::MXY);
+    constexpr Index QX  = static_cast<Index>(Component::QX);
+    constexpr Index QY  = static_cast<Index>(Component::QY);
+
+    StaticMatrix<8, 6> map = StaticMatrix<8, 6>::Zero();
+
+    // Membrane forces integrate the in-plane stresses
+    map(NXX, 0) = Precision(1);
+    map(NYY, 1) = Precision(1);
+    map(NXY, 5) = Precision(1);
+
+    // Bending moments carry one additional factor z
+    map(MXX, 0) = z;
+    map(MYY, 1) = z;
+    map(MXY, 5) = z;
+
+    // Reissner-Mindlin shear forces with the section's shear correction
+    map(QX, 4) = shear_correction;
+    map(QY, 3) = shear_correction;
+
+    return map;
 }
 
 // Expose the complete state for shell element assembly

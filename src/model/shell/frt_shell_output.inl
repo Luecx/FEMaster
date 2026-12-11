@@ -251,20 +251,8 @@ void FRTShell<N>::physical_stress_strain_at(
     const Precision h = this->get_section()->thickness_;
     const Precision z = Precision(0.5) * h * zeta;
 
-    const Index membrane_strain_start = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonXX);
-    const Index curvature_start       = static_cast<Index>(ShellGeneralizedStrain::Component::KappaXX);
-    const Index shear_strain_start    = static_cast<Index>(ShellGeneralizedStrain::Component::GammaXZ);
-
-    const Vec3 plane_strain = generalized_strain.template segment<3>(membrane_strain_start)
-                            + z * generalized_strain.template segment<3>(curvature_start);
-    const Vec2 shear_strain = generalized_strain.template segment<2>(shear_strain_start);
-
-    VolumeStrainGreenLagrange strain_local;
-    strain_local[VolumeStrainGreenLagrange::Component::XX]      = plane_strain(0);
-    strain_local[VolumeStrainGreenLagrange::Component::YY]      = plane_strain(1);
-    strain_local[VolumeStrainGreenLagrange::Component::GammaYZ] = shear_strain(1);
-    strain_local[VolumeStrainGreenLagrange::Component::GammaXZ] = shear_strain(0);
-    strain_local[VolumeStrainGreenLagrange::Component::GammaXY] = plane_strain(2);
+    // Reconstruct the material-point strain at the requested thickness coordinate
+    const VolumeStrainGreenLagrange strain_local = ShellGeneralizedStrain(generalized_strain).at_thickness(z);
 
     const Mat3 reference_basis       = reference_basis_global(r, s);
     const Mat3 green_lagrange_global = reference_basis * strain_local.tensor() * reference_basis.transpose();

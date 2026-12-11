@@ -1,6 +1,4 @@
-#include "../src/continuum/strain/axial_strain_green_lagrange.h"
 #include "../src/continuum/strain/volume_strain_green_lagrange.h"
-#include "../src/continuum/stress/axial_stress_pk2.h"
 #include "../src/continuum/stress/volume_stress_pk2.h"
 #include "../src/io/dsl/deck_parser.h"
 #include "../src/io/dsl/file.h"
@@ -252,10 +250,15 @@ TEST(Material_J2, FiniteAxialTangentRemainsConsistentWithReducedStress) {
     std::vector<Precision> committed(initial.size());
     j2.initialize_state(initial.data());
 
-    AxialStressPK2 preload_stress;
-    Precision preload_tangent = Precision(0);
-    j2.evaluate(
-        AxialStrainGreenLagrange(Precision(0.012)),
+    // Uniaxial strain states prescribe only E_xx; the reduction solves the rest
+    const auto axial_strain = [](Precision value) {
+        return VolumeStrainGreenLagrange(Vec6(value * Vec6::Unit(0)));
+    };
+
+    VolumeStressPK2 preload_stress;
+    Mat6            preload_tangent;
+    j2.evaluate_uniaxial_stress(
+        axial_strain(Precision(0.012)),
         initial.data(),
         committed.data(),
         preload_stress,
@@ -264,10 +267,10 @@ TEST(Material_J2, FiniteAxialTangentRemainsConsistentWithReducedStress) {
     ASSERT_GT(committed[6], Precision(0));
 
     const Precision strain_value = Precision(0.015);
-    AxialStressPK2 stress;
-    Precision tangent = Precision(0);
-    j2.evaluate(
-        AxialStrainGreenLagrange(strain_value),
+    VolumeStressPK2 stress;
+    Mat6            tangent;
+    j2.evaluate_uniaxial_stress(
+        axial_strain(strain_value),
         committed.data(),
         nullptr,
         stress,
@@ -275,29 +278,31 @@ TEST(Material_J2, FiniteAxialTangentRemainsConsistentWithReducedStress) {
     );
 
     const Precision h = Precision(1e-7);
-    AxialStressPK2 stress_plus;
-    AxialStressPK2 stress_minus;
+    VolumeStressPK2 stress_plus;
+    VolumeStressPK2 stress_minus;
 
-    j2.evaluate(
-        AxialStrainGreenLagrange(strain_value + h),
+    j2.evaluate_uniaxial_stress(
+        axial_strain(strain_value + h),
         committed.data(),
         nullptr,
         stress_plus,
         nullptr
     );
-    j2.evaluate(
-        AxialStrainGreenLagrange(strain_value - h),
+    j2.evaluate_uniaxial_stress(
+        axial_strain(strain_value - h),
         committed.data(),
         nullptr,
         stress_minus,
         nullptr
     );
 
+    constexpr VolumeStress::Component XX = VolumeStress::Component::XX;
+
     const Precision tangent_fd =
-        (stress_plus.value() - stress_minus.value()) / (Precision(2) * h);
+        (stress_plus[XX] - stress_minus[XX]) / (Precision(2) * h);
     const Precision scale = std::max(Precision(1), std::abs(tangent_fd));
 
-    EXPECT_LT(std::abs(tangent - tangent_fd) / scale, Precision(2e-4));
+    EXPECT_LT(std::abs(tangent(0, 0) - tangent_fd) / scale, Precision(2e-4));
 }
 
 TEST(Material_J2, PlasticCommandReplacesIsotropicElasticity) {

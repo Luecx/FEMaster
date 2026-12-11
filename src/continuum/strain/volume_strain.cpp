@@ -1,85 +1,109 @@
 /**
  * @file volume_strain.cpp
- * @brief Implements the common storage of three-dimensional strain measures.
+ * @brief Implements tensor storage, Voigt views and basis changes of volume strain.
  *
- * This file defines the engineering-shear Voigt/tensor conversion and the
- * orthonormal basis transformation shared by every volume strain measure. The
- * same linear conversions apply to total strains, increments and variations.
- * Measure-specific construction lives in the derived types.
+ * The symmetric strain tensor is the only stored representation. The
+ * engineering-shear Voigt vector is assembled on demand, and component writes
+ * keep both symmetric entries consistent. The same linear conversions apply to
+ * total strains, increments and variations.
  *
  * @see volume_strain.h
  *
  * @author Finn Eggers
- * @date 09.10.2026
+ * @date 11.12.2026
  */
 
 #include "volume_strain.h"
 
 namespace fem {
 
-// Store a strain vector that already follows the engineering-shear convention
-VolumeStrain::VolumeStrain(const Vec6& voigt)
-    : voigt_(voigt) {}
+/**
+ * @brief Constructs the symmetric tensor from an engineering-shear Voigt vector.
+ *
+ * Engineering shear strains are twice the tensor components, so they are
+ * halved before being written into both symmetric off-diagonal entries.
+ *
+ * @param voigt Strain components ordered as [xx, yy, zz, gamma_yz, gamma_xz, gamma_xy].
+ */
+VolumeStrain::VolumeStrain(const Vec6& voigt) {
+    // Halve engineering shear strains to obtain tensor components
+    const Precision half_yz = Precision(0.5) * voigt(3);
+    const Precision half_xz = Precision(0.5) * voigt(4);
+    const Precision half_xy = Precision(0.5) * voigt(5);
+
+    tensor_ << voigt(0), half_xy,  half_xz,
+               half_xy,  voigt(1), half_yz,
+               half_xz,  half_yz,  voigt(2);
+}
+
+// Symmetrize on construction; every strain measure of the library is symmetric
+VolumeStrain::VolumeStrain(const Mat3& tensor)
+    : tensor_(Precision(0.5) * (tensor + tensor.transpose())) {}
 
 /**
- * @brief Converts a symmetric strain tensor to engineering Voigt form.
+ * @brief Returns a named Voigt component.
  *
- * Stores the three normal entries and twice the yz, xz and xy tensor entries.
- * The supplied tensor represents a total strain or an increment/variation in
- * the caller's reference basis; symmetry is a caller precondition.
+ * Normal components are returned unchanged; shear components are returned as
+ * engineering strains, i.e. twice the tensor entry.
  *
- * @param tensor Symmetric strain tensor or its increment/variation.
+ * @param component Named Voigt component.
+ * @return Normal strain or engineering shear strain.
  */
-VolumeStrain::VolumeStrain(const Mat3& tensor) {
-    // Double shear entries so the strain vector pairs with physical shear stress.
-    voigt_ << tensor(0, 0),
-              tensor(1, 1),
-              tensor(2, 2),
-              Precision(2) * tensor(1, 2),
-              Precision(2) * tensor(0, 2),
-              Precision(2) * tensor(0, 1);
-}
-
-// Map named components onto the underlying Voigt vector
-Precision& VolumeStrain::operator[](Component component) {
-    return voigt_(static_cast<Index>(component));
-}
-
 Precision VolumeStrain::operator[](Component component) const {
-    return voigt_(static_cast<Index>(component));
-}
-
-// Expose the complete Voigt representation for material evaluation
-const Vec6& VolumeStrain::voigt() const {
-    return voigt_;
-}
-
-Vec6& VolumeStrain::voigt() {
-    return voigt_;
+    switch (component) {
+        case Component::XX:      return tensor_(0, 0);
+        case Component::YY:      return tensor_(1, 1);
+        case Component::ZZ:      return tensor_(2, 2);
+        case Component::GammaYZ: return Precision(2) * tensor_(1, 2);
+        case Component::GammaXZ: return Precision(2) * tensor_(0, 2);
+        case Component::GammaXY: return Precision(2) * tensor_(0, 1);
+    }
+    return Precision(0);
 }
 
 /**
- * @brief Recovers the symmetric strain tensor in the stored reference basis.
+ * @brief Writes a named Voigt component.
  *
- * Normal components are unchanged; engineering shear components are halved.
- * Applies to total strains and their increments or variations.
+ * Shear components are supplied as engineering strains and written halved into
+ * both symmetric entries, so the tensor stays symmetric.
  *
- * @return Symmetric tensor without modifying the stored components.
+ * @param component Named Voigt component.
+ * @param value Normal strain or engineering shear strain.
  */
-Mat3 VolumeStrain::tensor() const {
-    // Undo the engineering-shear factor of two in both symmetric tensor entries.
-    Mat3 tensor;
-    tensor << voigt_(0),                  Precision(0.5) * voigt_(5), Precision(0.5) * voigt_(4),
-              Precision(0.5) * voigt_(5), voigt_(1),                  Precision(0.5) * voigt_(3),
-              Precision(0.5) * voigt_(4), Precision(0.5) * voigt_(3), voigt_(2);
-    return tensor;
+void VolumeStrain::set(Component component, Precision value) {
+    const Precision half = Precision(0.5) * value;
+
+    switch (component) {
+        case Component::XX:      tensor_(0, 0) = value;                      break;
+        case Component::YY:      tensor_(1, 1) = value;                      break;
+        case Component::ZZ:      tensor_(2, 2) = value;                      break;
+        case Component::GammaYZ: tensor_(1, 2) = half; tensor_(2, 1) = half; break;
+        case Component::GammaXZ: tensor_(0, 2) = half; tensor_(2, 0) = half; break;
+        case Component::GammaXY: tensor_(0, 1) = half; tensor_(1, 0) = half; break;
+    }
+}
+
+// Expose the stored symmetric tensor for tensor algebra in materials
+const Mat3& VolumeStrain::tensor() const {
+    return tensor_;
+}
+
+// Assemble the engineering-shear Voigt vector; shear entries are doubled
+const Vec6 VolumeStrain::voigt() const {
+    Vec6 voigt;
+    voigt << tensor_(0, 0),
+             tensor_(1, 1),
+             tensor_(2, 2),
+             Precision(2) * tensor_(1, 2),
+             Precision(2) * tensor_(0, 2),
+             Precision(2) * tensor_(0, 1);
+    return voigt;
 }
 
 /**
- * @brief Expresses the strain components in another reference basis.
+ * @brief Expresses the strain tensor in another reference basis.
  *
- * For R = Q_to^T Q_from, the tensor transforms as E_to = R E_from R^T.
- * The Voigt operator preserves engineering shear and also transforms increments.
+ *     E_to = R E_from R^T,    R = Q_to^T Q_from
  *
  * @param from_basis Orthonormal source basis expressed in global coordinates.
  * @param to_basis Orthonormal target basis expressed in global coordinates.
@@ -87,9 +111,10 @@ Mat3 VolumeStrain::tensor() const {
  */
 VolumeStrain VolumeStrain::transformed(const cos::Basis& from_basis,
                                        const cos::Basis& to_basis) const {
-    // Apply the reference-basis rotation in engineering Voigt representation.
-    const Vec6 transformed = get_transformation_matrix(from_basis, to_basis) * voigt_;
-    return VolumeStrain(transformed);
+    // Resolve source basis vectors in the target basis
+    const Mat3 R = to_basis.transpose() * from_basis;
+
+    return VolumeStrain(Mat3(R * tensor_ * R.transpose()));
 }
 
 /**

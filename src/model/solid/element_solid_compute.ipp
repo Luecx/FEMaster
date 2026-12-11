@@ -61,7 +61,7 @@ void SolidElement<N>::evaluate_material(
 
     // Apply the element stiffness factor without changing constitutive history
     const Precision scaling = element_stiffness_scale();
-    global_stress.voigt()   *= scaling;
+    global_stress           = VolumeStressPK2(Mat3(scaling * global_stress.tensor()));
     if (global_tangent != nullptr) {
         *global_tangent *= scaling;
     }
