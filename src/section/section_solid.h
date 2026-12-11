@@ -18,9 +18,9 @@
 
 #include "section.h"
 
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../cos/coordinate_system.h"
-#include "../material/strain/volume_strain.h"
-#include "../material/stress/volume_stress_pk2.h"
 
 #include <array>
 
@@ -44,24 +44,24 @@ struct SolidSection : Section {
     // ownership convention. Green-Lagrange strain is transformed into material
     // coordinates; second Piola-Kirchhoff stress and dS/dE are transformed back
     // into the global reference basis without changing their stress measure.
-    void evaluate(const Vec3&                      position_reference,
-                  const Mat3&                      additional_rotation,
-                  const VolumeStrain&              strain_global,
-                  const Precision*                 old_state,
-                  Precision*                       new_state,
-                  VolumeStressPK2&                 stress_global,
-                  Mat6&                            tangent_global) const;
+    void evaluate(const Vec3&                position_reference,
+                  const Mat3&                additional_rotation,
+                  const GreenLagrangeStrain& strain_global,
+                  const Precision*           old_state,
+                  Precision*                 new_state,
+                  PK2Stress&                 stress_global,
+                  Mat6&                      tangent_global) const;
 
     // Optional-tangent finite-strain variant used by nonlinear residual-only
     // assembly. A null tangent keeps the identical PK2 stress/state update but
     // allows expensive constitutive tangent work to be omitted.
-    void evaluate(const Vec3&                      position_reference,
-                  const Mat3&                      additional_rotation,
-                  const VolumeStrain&              strain_global,
-                  const Precision*                 old_state,
-                  Precision*                       new_state,
-                  VolumeStressPK2&                 stress_global,
-                  Mat6*                            tangent_global) const;
+    void evaluate(const Vec3&                position_reference,
+                  const Mat3&                additional_rotation,
+                  const GreenLagrangeStrain& strain_global,
+                  const Precision*           old_state,
+                  Precision*                 new_state,
+                  PK2Stress&                 stress_global,
+                  Mat6*                      tangent_global) const;
 
     // Differentiate the globally transformed linear material tangent with
     // respect to three supplied additional-rotation directions. The material

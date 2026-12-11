@@ -74,7 +74,7 @@ struct CompositeShellSection : ShellSection {
 
     // Recover physical Cauchy stress in the layer containing z from an exact
     // base state followed by one affine perturbation.
-    [[nodiscard]] VolumeStressCauchy recover_stress(
+    [[nodiscard]] CauchyStress recover_stress(
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_base,

@@ -32,41 +32,53 @@ struct SymmetricExponential {
  * none of them are persistent history variables.
  */
 struct FinitePoint {
-    Mat3 A      = Mat3::Zero();
+    // Symmetric trace-free plastic increment and its spectral exponential
+    Mat3                 A      = Mat3::Zero();
     SymmetricExponential exp_A;
-    Mat3 Fp     = Mat3::Identity();
-    Mat3 Fp_inv = Mat3::Identity();
-    Mat3 Ce     = Mat3::Identity();
-    Mat3 Se     = Mat3::Zero();
-    Mat3 M      = Mat3::Zero();
-    Mat3 m      = Mat3::Zero();
-    Mat3 N      = Mat3::Zero();
-    Precision q = Precision(0);
+
+    // Updated plastic deformation gradient and its cached inverse
+    DeformationGradient  Fp;
+    Mat3                 Fp_inv = Mat3::Identity();
+
+    // Elastic metric and PK2 stress in the intermediate configuration
+    RightCauchyGreen     Ce;
+    PK2Stress            Se;
+
+    // Mandel stress, its deviator, the J2 equivalent stress and flow direction
+    MandelStress         M;
+    Mat3                 m      = Mat3::Zero();
+    Precision            q      = Precision(0);
+    Mat3                 N      = Mat3::Zero();
 };
 
 /**
  * @brief Result of one complete finite-strain constitutive update.
  *
- * The converged stress is stored through the generic VolumeStress representation.
- * C, Fp_old, alpha_old and the converged local unknown x are retained because
- * the exact derivative of the converged return map is formed before its symmetric
- * part is exposed as the global algorithmic tangent.
+ * The converged stress is the reference PK2 stress. C, Fp_old, alpha_old and the
+ * converged local unknown x are retained because the exact derivative of the
+ * converged return map is formed before its symmetric part is exposed as the
+ * global algorithmic tangent.
  */
 struct FiniteResponse {
-    VolumeStress stress;
-    Mat3 C              = Mat3::Identity();
-    Mat3 Fp_old         = Mat3::Identity();
-    Precision alpha_old = Precision(0);
-    Vec6 x              = Vec6::Zero();
-    FinitePoint point;
-    bool plastic        = false;
+    // Converged reference PK2 stress
+    PK2Stress           stress;
+
+    // Total metric and committed plastic history the return map started from
+    RightCauchyGreen    C;
+    DeformationGradient Fp_old;
+    Precision           alpha_old = Precision(0);
+
+    // Converged local unknowns and the constitutive point they produce
+    Vec6                x         = Vec6::Zero();
+    FinitePoint         point;
+    bool                plastic   = false;
 };
 
 /**
  * @brief Directional derivative of PK2 stress and local return-map residual.
  */
 struct DirectionalResponse {
-    VolumeStress d_stress;
+    Stress d_stress;
     Vec6 d_residual = Vec6::Zero();
 };
 
@@ -114,11 +126,11 @@ struct LocalLinearization {
  * @param bulk Elastic bulk modulus K.
  * @return Fully evaluated local constitutive point.
  */
-FinitePoint finite_point(const Mat3& C,
-                         const Mat3& Fp_old,
-                         const Vec6& x,
-                         Precision shear,
-                         Precision bulk) {
+FinitePoint finite_point(const RightCauchyGreen&    C,
+                         const DeformationGradient& Fp_old,
+                         const Vec6&                x,
+                         Precision                  shear,
+                         Precision                  bulk) {
     FinitePoint point;
 
     // -------------------------------------------------------------------------
@@ -160,17 +172,19 @@ FinitePoint finite_point(const Mat3& C,
     // -------------------------------------------------------------------------
     // Apply the multiplicative plastic update and construct the elastic metric.
     // -------------------------------------------------------------------------
-    point.Fp     = point.exp_A.value * Fp_old;
+    point.Fp     = DeformationGradient(Mat3(point.exp_A.value * Fp_old.tensor()));
     point.Fp_inv = point.Fp.inverse();
 
-    point.Ce = point.Fp_inv.transpose() * C * point.Fp_inv;
-    point.Ce = Precision(0.5) * (point.Ce + point.Ce.transpose());
+    // Ce = Fp^-T C Fp^-1, symmetrized against round-off
+    Mat3 elastic_metric = point.Fp_inv.transpose() * C.tensor() * point.Fp_inv;
+    elastic_metric      = Precision(0.5) * (elastic_metric + elastic_metric.transpose());
+    point.Ce            = RightCauchyGreen(elastic_metric);
 
     // Ce must remain symmetric positive definite. The check is kept directly at
     // the construction site because loss of positive definiteness means the local
     // iterate has left the admissible finite-strain domain.
     Eigen::SelfAdjointEigenSolver<Mat3> ce_solver(
-        point.Ce, Eigen::EigenvaluesOnly
+        point.Ce.tensor(), Eigen::EigenvaluesOnly
     );
     logging::error(ce_solver.info() == Eigen::Success,
         "J2: eigendecomposition failed for elastic metric");
@@ -190,12 +204,14 @@ FinitePoint finite_point(const Mat3& C,
     //     lambda = K - 2/3 G
     //     Se     = lambda tr(Ee) I + 2 G Ee.
     // -------------------------------------------------------------------------
-    const Mat3 Ee = Precision(0.5) * (point.Ce - Mat3::Identity());
+    const Mat3      Ee   = point.Ce.green_lagrange().tensor();
     const Precision lame = bulk - Precision(2.0 / 3.0) * shear;
 
-    point.Se = lame * Ee.trace() * Mat3::Identity()
-             + Precision(2) * shear * Ee;
-    point.Se = Precision(0.5) * (point.Se + point.Se.transpose());
+    // Hooke's law on the elastic Green-Lagrange strain, symmetrized against round-off
+    Mat3 elastic_stress = lame * Ee.trace() * Mat3::Identity()
+                        + Precision(2) * shear * Ee;
+    elastic_stress      = Precision(0.5) * (elastic_stress + elastic_stress.transpose());
+    point.Se            = PK2Stress(elastic_stress);
 
     // -------------------------------------------------------------------------
     // Mandel stress and associative J2 flow direction.
@@ -205,16 +221,11 @@ FinitePoint finite_point(const Mat3& C,
     //     q = sqrt(3/2 m:m)
     //     N = 3/2 m/q.
     // -------------------------------------------------------------------------
-    point.M = point.Ce * point.Se;
-    point.M = Precision(0.5) * (point.M + point.M.transpose());
+    point.M = point.Se.to_mandel(point.Ce).symmetric();
 
-    point.m = point.M
-            - (point.M.trace() / Precision(3)) * Mat3::Identity();
-
-    point.q = std::sqrt(std::max(
-        Precision(0),
-        Precision(1.5) * (point.m.array() * point.m.array()).sum()
-    ));
+    // Deviator and J2 equivalent stress of the Mandel stress
+    point.m = point.M.deviator();
+    point.q = point.M.equivalent();
 
     if (point.q > Precision(0)) {
         point.N = (Precision(1.5) / point.q) * point.m;
@@ -280,18 +291,23 @@ FinitePoint finite_point(const Mat3& C,
  * @param with_residual Whether dR is required in addition to dS.
  * @return Analytical directional stress and residual derivatives.
  */
-DirectionalResponse directional_response(const FinitePoint& point,
-                                         const Mat3& C,
-                                         const Mat3& Fp_old,
-                                         Precision alpha_old,
-                                         const Vec6& x,
-                                         const Mat3& dC,
-                                         const Mat3& dA,
-                                         Precision dgamma,
-                                         Precision shear,
-                                         Precision bulk,
-                                         const YieldCurve& yield_curve,
-                                         bool with_residual) {
+DirectionalResponse directional_response(const FinitePoint&         point,
+                                         const RightCauchyGreen&    C,
+                                         const DeformationGradient& Fp_old,
+                                         Precision                  alpha_old,
+                                         const Vec6&                x,
+                                         const Mat3&                dC,
+                                         const Mat3&                dA,
+                                         Precision                  dgamma,
+                                         Precision                  shear,
+                                         Precision                  bulk,
+                                         const YieldCurve&          yield_curve,
+                                         bool                       with_residual) {
+    // Raw tensors of the typed state; every derivative below is plain tensor algebra
+    const Mat3& C_tensor = C.tensor();
+    const Mat3& Ce       = point.Ce.tensor();
+    const Mat3  Se       = point.Se.tensor();
+
     // -------------------------------------------------------------------------
     // Exact Fréchet derivative Dexp(A)[dA].
     //
@@ -350,15 +366,15 @@ DirectionalResponse directional_response(const FinitePoint& point,
     //     dFp    = Dexp(A)[dA] Fp_old
     //     dFp^-1 = -Fp^-1 dFp Fp^-1.
     // -------------------------------------------------------------------------
-    const Mat3 dFp = dplastic_increment * Fp_old;
+    const Mat3 dFp = dplastic_increment * Fp_old.tensor();
     const Mat3 dFp_inv = -point.Fp_inv * dFp * point.Fp_inv;
 
     // -------------------------------------------------------------------------
     // Differentiate the elastic metric Ce = Fp^-T C Fp^-1.
     // -------------------------------------------------------------------------
-    Mat3 dCe = dFp_inv.transpose() * C * point.Fp_inv
+    Mat3 dCe = dFp_inv.transpose() * C_tensor * point.Fp_inv
              + point.Fp_inv.transpose() * dC * point.Fp_inv
-             + point.Fp_inv.transpose() * C * dFp_inv;
+             + point.Fp_inv.transpose() * C_tensor * dFp_inv;
     dCe = Precision(0.5) * (dCe + dCe.transpose());
 
     // -------------------------------------------------------------------------
@@ -374,7 +390,7 @@ DirectionalResponse directional_response(const FinitePoint& point,
     // -------------------------------------------------------------------------
     // Differentiate Mandel stress, equivalent stress, and flow direction.
     // -------------------------------------------------------------------------
-    Mat3 dM = dCe * point.Se + point.Ce * dSe;
+    Mat3 dM = dCe * Se + Ce * dSe;
     dM = Precision(0.5) * (dM + dM.transpose());
 
     const Mat3 dm = dM - (dM.trace() / Precision(3)) * Mat3::Identity();
@@ -394,13 +410,13 @@ DirectionalResponse directional_response(const FinitePoint& point,
     //
     //     S = Fp^-1 Se Fp^-T.
     // -------------------------------------------------------------------------
-    Mat3 dstress = dFp_inv * point.Se * point.Fp_inv.transpose()
+    Mat3 dstress = dFp_inv * Se * point.Fp_inv.transpose()
                  + point.Fp_inv * dSe * point.Fp_inv.transpose()
-                 + point.Fp_inv * point.Se * dFp_inv.transpose();
+                 + point.Fp_inv * Se * dFp_inv.transpose();
     dstress = Precision(0.5) * (dstress + dstress.transpose());
 
     DirectionalResponse result;
-    result.d_stress = VolumeStress(dstress);
+    result.d_stress = Stress(dstress);
 
     if (!with_residual) {
         return result;
@@ -443,7 +459,7 @@ DirectionalResponse directional_response(const FinitePoint& point,
     // derivative dJ must nevertheless be retained for the global consistent
     // tangent.
     // -------------------------------------------------------------------------
-    const Precision jacobian = std::sqrt(C.determinant());
+    const Precision jacobian = C.jacobian();
     Precision d_jacobian = Precision(0);
 
     if (dC.squaredNorm() > Precision(0)) {
@@ -487,14 +503,14 @@ DirectionalResponse directional_response(const FinitePoint& point,
  * @param yield_curve Isotropic hardening table.
  * @return Exact local residual and stress Jacobian blocks.
  */
-LocalLinearization local_linearization(const FinitePoint& point,
-                                       const Mat3& C,
-                                       const Mat3& Fp_old,
-                                       Precision alpha_old,
-                                       const Vec6& x,
-                                       Precision shear,
-                                       Precision bulk,
-                                       const YieldCurve& yield_curve) {
+LocalLinearization local_linearization(const FinitePoint&         point,
+                                       const RightCauchyGreen&    C,
+                                       const DeformationGradient& Fp_old,
+                                       Precision                  alpha_old,
+                                       const Vec6&                x,
+                                       Precision                  shear,
+                                       Precision                  bulk,
+                                       const YieldCurve&          yield_curve) {
     LocalLinearization result;
 
     for (Index column = 0; column < 6; ++column) {
@@ -573,7 +589,7 @@ LocalLinearization local_linearization(const FinitePoint& point,
  * convergence the physical state is written directly back into the supplied state
  * vector as Cp_{n+1} and alpha_{n+1}.
  *
- * @param green_lagrange Total Green-Lagrange VolumeStrain in the reference basis.
+ * @param green_lagrange Total Green-Lagrange strain in the reference basis.
  * @param state Working copy of the committed seven-component state, overwritten by
  *              the converged candidate state.
  * @param shear Elastic shear modulus G.
@@ -581,7 +597,7 @@ LocalLinearization local_linearization(const FinitePoint& point,
  * @param yield_curve Piecewise-linear isotropic hardening law.
  * @return Converged finite-strain constitutive response.
  */
-FiniteResponse integrate_finite_strain(const VolumeStrain& green_lagrange,
+FiniteResponse integrate_finite_strain(const GreenLagrangeStrain& green_lagrange,
                                        State& state,
                                        Precision shear,
                                        Precision bulk,
@@ -597,11 +613,10 @@ FiniteResponse integrate_finite_strain(const VolumeStrain& green_lagrange,
     //
     //     C = I + 2 E.
     // -------------------------------------------------------------------------
-    result.C = Mat3::Identity() + Precision(2) * green_lagrange.tensor();
-    result.C = Precision(0.5) * (result.C + result.C.transpose());
+    result.C = green_lagrange.right_cauchy_green();
 
     Eigen::SelfAdjointEigenSolver<Mat3> c_solver(
-        result.C, Eigen::EigenvaluesOnly
+        result.C.tensor(), Eigen::EigenvaluesOnly
     );
     logging::error(c_solver.info() == Eigen::Success,
         "J2: eigendecomposition failed for total metric");
@@ -617,11 +632,14 @@ FiniteResponse integrate_finite_strain(const VolumeStrain& green_lagrange,
     // -------------------------------------------------------------------------
     // Reconstruct the committed plastic metric directly from the state vector.
     // -------------------------------------------------------------------------
-    Mat3 Cp_old;
-    Cp_old << state[0], state[5], state[4],
-              state[5], state[1], state[3],
-              state[4], state[3], state[2];
-    Cp_old = Precision(0.5) * (Cp_old + Cp_old.transpose());
+    Mat3 plastic_metric;
+    plastic_metric << state[0], state[5], state[4],
+                      state[5], state[1], state[3],
+                      state[4], state[3], state[2];
+    plastic_metric = Precision(0.5) * (plastic_metric + plastic_metric.transpose());
+
+    // Cp_n = Fp_n^T Fp_n is the right Cauchy-Green metric of the plastic deformation
+    const RightCauchyGreen Cp_old(plastic_metric);
     result.alpha_old = state[eqp_index];
 
     // -------------------------------------------------------------------------
@@ -630,28 +648,7 @@ FiniteResponse integrate_finite_strain(const VolumeStrain& green_lagrange,
     // Isotropic plasticity does not depend on plastic rotation, so the symmetric
     // positive-definite square root is a valid and convenient representative.
     // -------------------------------------------------------------------------
-    Eigen::SelfAdjointEigenSolver<Mat3> cp_solver(Cp_old);
-    logging::error(cp_solver.info() == Eigen::Success,
-        "J2: eigendecomposition failed for committed plastic metric");
-
-    const Vec3 cp_eigenvalues = cp_solver.eigenvalues();
-    const Precision cp_scale = std::max(
-        Precision(1), cp_eigenvalues.cwiseAbs().maxCoeff()
-    );
-    logging::error(cp_eigenvalues.minCoeff()
-                   > Precision(100) * std::numeric_limits<Precision>::epsilon() * cp_scale,
-        "J2: committed plastic metric is not positive definite");
-
-    Vec3 sqrt_cp_eigenvalues;
-    sqrt_cp_eigenvalues(0) = std::sqrt(cp_eigenvalues(0));
-    sqrt_cp_eigenvalues(1) = std::sqrt(cp_eigenvalues(1));
-    sqrt_cp_eigenvalues(2) = std::sqrt(cp_eigenvalues(2));
-
-    result.Fp_old = cp_solver.eigenvectors()
-                  * sqrt_cp_eigenvalues.asDiagonal()
-                  * cp_solver.eigenvectors().transpose();
-    result.Fp_old = Precision(0.5)
-                  * (result.Fp_old + result.Fp_old.transpose());
+    result.Fp_old = Cp_old.stretch();
 
     // -------------------------------------------------------------------------
     // Evaluate the elastic trial state x = 0.
@@ -661,7 +658,7 @@ FiniteResponse integrate_finite_strain(const VolumeStrain& green_lagrange,
         result.C, result.Fp_old, result.x, shear, bulk
     );
 
-    const Precision jacobian = std::sqrt(result.C.determinant());
+    const Precision jacobian = result.C.jacobian();
     const Precision yield_old_cauchy =
         yield_stress_at(yield_curve, result.alpha_old);
     const Precision yield_old_kirchhoff = jacobian * yield_old_cauchy;
@@ -821,11 +818,7 @@ FiniteResponse integrate_finite_strain(const VolumeStrain& green_lagrange,
     //
     //     S = Fp^-1 Se Fp^-T.
     // -------------------------------------------------------------------------
-    Mat3 stress_tensor = result.point.Fp_inv
-                       * result.point.Se
-                       * result.point.Fp_inv.transpose();
-    stress_tensor = Precision(0.5) * (stress_tensor + stress_tensor.transpose());
-    result.stress = VolumeStress(stress_tensor);
+    result.stress = result.point.Se.pull_back(result.point.Fp);
 
     // -------------------------------------------------------------------------
     // Store the converged physical history.
@@ -833,7 +826,7 @@ FiniteResponse integrate_finite_strain(const VolumeStrain& green_lagrange,
     //     Cp_{n+1} = Fp_{n+1}^T Fp_{n+1}
     //     alpha_{n+1} = alpha_n + dgamma.
     // -------------------------------------------------------------------------
-    Mat3 Cp_new = result.point.Fp.transpose() * result.point.Fp;
+    Mat3 Cp_new = result.point.Fp.right_cauchy_green().tensor();
     Cp_new = Precision(0.5) * (Cp_new + Cp_new.transpose());
 
     // J2 flow is isochoric and therefore det(Cp)=1 analytically. Normalize only
@@ -897,14 +890,12 @@ Mat6 tangent_finite_exact(const FiniteResponse& base,
     //
     //     C = I + 2 E,
     //
-    // each unit VolumeStrain direction dE maps to
+    // each unit Green-Lagrange strain direction dE maps to
     //
     //     dC = 2 dE.
     // -------------------------------------------------------------------------
     for (Index column = 0; column < 6; ++column) {
-        VolumeStrain strain_direction;
-        strain_direction.voigt().setZero();
-        strain_direction.voigt()(column) = Precision(1);
+        const GreenLagrangeStrain strain_direction(Vec6(Vec6::Unit(column)));
 
         const Mat3 dC = Precision(2) * strain_direction.tensor();
 
@@ -956,21 +947,4 @@ Mat6 tangent_finite_exact(const FiniteResponse& base,
         "J2: singular local Jacobian during finite tangent evaluation");
 
     return stress_E - local.stress_x * lu.solve(residual_E);
-}
-
-/**
- * @brief Builds the symmetric finite-strain tangent exposed to global assembly.
- *
- * The constitutive stress/history update and exact local tangent remain unchanged.
- * Only the multidimensional tangent used by the global structural Newton solve is
- * symmetrized, following the CalculiX-style symmetric-solver strategy.
- */
-Mat6 tangent_finite(const FiniteResponse& base,
-                    Precision shear,
-                    Precision bulk,
-                    const YieldCurve& yield_curve) {
-    const Mat6 exact_tangent =
-        tangent_finite_exact(base, shear, bulk, yield_curve);
-
-    return Precision(0.5) * (exact_tangent + exact_tangent.transpose());
 }

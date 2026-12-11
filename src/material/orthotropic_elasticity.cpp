@@ -19,12 +19,9 @@
 
 #include "orthotropic_elasticity.h"
 
-#include "strain/shell_material_strain.h"
-#include "strain/volume_strain.h"
-#include "stress/shell_material_stress_cauchy.h"
-#include "stress/shell_material_stress_pk2.h"
-#include "stress/volume_stress_cauchy.h"
-#include "stress/volume_stress_pk2.h"
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_cauchy.h"
+#include "../continuum/stress/stress_pk2.h"
 
 #include <Eigen/LU>
 
@@ -68,39 +65,6 @@ OrthotropicElasticity::OrthotropicElasticity(Precision E1,
       G23 (G23) {}
 
 /**
- * Builds the orthotropic in-plane plane-stress tangent.
- *
- * The reciprocal ratio `nu21 = nu12 E2/E1` enforces symmetry of the normal
- * block. The engineering 1-2 shear term remains uncoupled and uses `G12`.
- *
- * @return Constant tangent ordered `[11,22,12]`.
- */
-Mat3 OrthotropicElasticity::plane_stress_tangent() const {
-    const Precision nu21  = nu12 * E2 / E1;
-    const Precision denom = Precision(1) - nu12 * nu21;
-
-    Mat3 tangent;
-    tangent << E1 / denom,         nu12 * E2 / denom, Precision(0),
-               nu21 * E1 / denom, E2 / denom,        Precision(0),
-               Precision(0),       Precision(0),       G12;
-    return tangent;
-}
-
-/**
- * Embeds the plane-stress block and directional transverse shear moduli into
- * the five-component shell material tangent.
- *
- * @return Tangent ordered `[11,22,12,13,23]`.
- */
-Mat5 OrthotropicElasticity::shell_material_tangent() const {
-    Mat5 tangent = Mat5::Zero();
-    tangent.template block<3, 3>(0, 0) = plane_stress_tangent();
-    tangent(3, 3) = G13;
-    tangent(4, 4) = G23;
-    return tangent;
-}
-
-/**
  * Constructs the full three-dimensional orthotropic tangent.
  *
  * The engineering compliance is assembled directly from the three major
@@ -131,41 +95,16 @@ Mat6 OrthotropicElasticity::volume_tangent() const {
  * @param stress Second Piola-Kirchhoff stress in material coordinates.
  * @param tangent Optional material derivative `dS/dE`.
  */
-void OrthotropicElasticity::evaluate(const VolumeStrain&              strain,
-                                     const Precision*                 old_state,
-                                     Precision*                       new_state,
-                                     VolumeStressPK2&                 stress,
-                                     Mat6*                            tangent) const {
+void OrthotropicElasticity::evaluate_exact(const GreenLagrangeStrain& strain,
+                                     const Precision*           old_state,
+                                     Precision*                 new_state,
+                                     PK2Stress&                 stress,
+                                     Mat6*                      tangent) const {
     (void) old_state;
     (void) new_state;
 
     const Mat6 material_tangent = volume_tangent();
-    stress.voigt() = material_tangent * strain.voigt();
-
-    if (tangent != nullptr) {
-        *tangent = material_tangent;
-    }
-}
-
-/**
- * Evaluates orthotropic shell PK2 stress from Green-Lagrange strain.
- *
- * @param strain Five-component Green-Lagrange material strain.
- * @param old_state Unused input material-point state row.
- * @param new_state Unused output material-point state row.
- * @param stress Shell second Piola-Kirchhoff stress.
- * @param tangent Optional reduced material derivative.
- */
-void OrthotropicElasticity::evaluate(const ShellMaterialStrain&              strain,
-                                     const Precision*                        old_state,
-                                     Precision*                              new_state,
-                                     ShellMaterialStressPK2&                 stress,
-                                     Mat5*                                   tangent) const {
-    (void) old_state;
-    (void) new_state;
-
-    const Mat5 material_tangent = shell_material_tangent();
-    stress.values() = material_tangent * strain.values();
+    stress = PK2Stress(Vec6(material_tangent * strain.voigt()));
 
     if (tangent != nullptr) {
         *tangent = material_tangent;

@@ -157,8 +157,7 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     const Precision lambda0 = length_base / L0;
     const Vec3      n0      = axis_base / length_base;
 
-    const AxialStrain strain_base =
-        AxialStrain::from_stretch(lambda0);
+    const Precision strain_base = Precision(0.5) * (lambda0 * lambda0 - Precision(1));
 
     // -------------------------------------------------------------------------
     // thermal contribution
@@ -184,24 +183,26 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
         return alpha * (temperature - T_zero);
     };
 
-    const AxialStrain mechanical_strain_base(
-        strain_base.value() - thermal_strain(base_temperature));
-    const AxialStrain mechanical_strain_target(
-        strain_base.value() - thermal_strain(target_temperature));
+    // Only the axial component is prescribed; the uniaxial-stress reduction of
+    // the material determines all lateral and shear strains.
+    const GreenLagrangeStrain mechanical_strain_base(
+        Vec6((strain_base - thermal_strain(base_temperature)) * Vec6::Unit(0)));
+    const GreenLagrangeStrain mechanical_strain_target(
+        Vec6((strain_base - thermal_strain(target_temperature)) * Vec6::Unit(0)));
 
     // -------------------------------------------------------------------------
     // material model evaluation
     // -------------------------------------------------------------------------
 
-    AxialStressPK2 stress_base;
-    AxialStressPK2 stress_target_base;
-    Precision      material_tangent = Precision(0);
+    PK2Stress stress_base;
+    PK2Stress stress_target_base;
+    Mat6      material_tangent = Mat6::Zero();
 
     const Index      state_row = this->mp_index(0);
     const Precision* old_state =
         &(*this->_model_data->material_state_old)(state_row, 0);
 
-    elasticity->evaluate(
+    elasticity->evaluate_uniaxial_stress(
         mechanical_strain_base,
         old_state,
         nullptr,
@@ -212,7 +213,7 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     if (target_temperature == base_temperature) {
         stress_target_base = stress_base;
     } else {
-        elasticity->evaluate(
+        elasticity->evaluate_uniaxial_stress(
             mechanical_strain_target,
             old_state,
             nullptr,
@@ -248,8 +249,8 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     //     E ~= E0 + Delta E,
     //
     //     S ~= S0 + C0 Delta E.
-    const Precision strain_value     = strain_base.value() + delta_strain;
-    const Precision stress_increment = material_tangent * delta_strain;
+    const Precision strain_value     = strain_base + delta_strain;
+    const Precision stress_increment = material_tangent(0, 0) * delta_strain;
 
     // Physical axial stress is
     //
@@ -263,8 +264,8 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     //
     // The product Delta lambda Delta S is second order and is deliberately
     // omitted.
-    const Precision stress_value = lambda0 * stress_target_base.value()
-                                 + stress_base.value() * delta_lambda
+    const Precision stress_value = lambda0 * stress_target_base[Stress::Component::XX]
+                                 + stress_base[Stress::Component::XX] * delta_lambda
                                  + lambda0 * stress_increment;
 
     return {strain_value, stress_value};

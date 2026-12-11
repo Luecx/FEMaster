@@ -396,19 +396,18 @@ MapMatrix C3D8I::stiffness_geom(
         // deformation-gradient increment about u0.
         const Mat3 delta_compatible = local_delta.transpose() * point.derivatives;
         const Mat3 delta_F = delta_compatible * enhancement_base + point.compatible * delta_enhancement;
-        const Mat3 delta_E = Precision(0.5) * (F.transpose() * delta_F + delta_F.transpose() * F);
 
         // Temperature is fixed during the displacement perturbation, hence
         //
         //     Delta E_th   = 0,
-        //     Delta E_mech = Delta E.
+        //     Delta E_mech = Delta E = sym(F^T dF).
         const Vec6 mechanical_increment =
-            VolumeStrain(delta_E).voigt();
+            DeformationGradient(F).green_lagrange_increment(delta_F).voigt();
 
-        const VolumeStrain strain_base =
-            VolumeStrain::from_deformation_gradient(F);
-        const VolumeStrain strain_target =
-            VolumeStrain::from_deformation_gradient(F_target);
+        const GreenLagrangeStrain strain_base =
+            DeformationGradient(F).green_lagrange();
+        const GreenLagrangeStrain strain_target =
+            DeformationGradient(F_target).green_lagrange();
 
         const auto shape = this->shape_function(
             point.natural(0), point.natural(1), point.natural(2));
@@ -427,21 +426,21 @@ MapMatrix C3D8I::stiffness_geom(
 
         const Precision* old_state = &(*this->_model_data->material_state_old)(this->mp_index(ip), 0);
 
-        VolumeStressPK2 stress_base;
-        VolumeStressPK2 stress_target;
-        Mat6            material_tangent;
+        PK2Stress stress_base;
+        PK2Stress stress_target;
+        Mat6      material_tangent;
         evaluate_material(
             point.natural(0), point.natural(1), point.natural(2),
-            VolumeStrain(constitutive_strain_base),
+            GreenLagrangeStrain(constitutive_strain_base),
             old_state, nullptr, stress_base, &material_tangent);
 
         evaluate_material(
             point.natural(0), point.natural(1), point.natural(2),
-            VolumeStrain(constitutive_strain_target),
+            GreenLagrangeStrain(constitutive_strain_target),
             old_state, nullptr, stress_target, nullptr);
 
         const Mat3 stress_increment =
-            VolumeStressPK2(Vec6(
+            PK2Stress(Vec6(
                 stress_target.voigt() - stress_base.voigt()
                 + material_tangent * mechanical_increment)).tensor();
 
@@ -661,8 +660,8 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
         const StaticMatrix<N, D> enhanced_shape_derivatives = dN_dX * enhancement;
 
         // Evaluate the work-conjugate PK2 material response in the reference configuration
-        const VolumeStrain strain =
-            VolumeStrain::from_deformation_gradient(F);
+        const GreenLagrangeStrain strain =
+            DeformationGradient(F).green_lagrange();
 
         Vec6 constitutive_strain_values = strain.voigt();
         if (thermal_strain) {
@@ -672,7 +671,7 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
                     .dot(*thermal_strain);
             constitutive_strain_values.head<3>().array() -= free;
         }
-        const VolumeStrain constitutive_strain(
+        const GreenLagrangeStrain constitutive_strain(
             constitutive_strain_values);
 
         const Index      state_row = this->mp_index(ip);
@@ -681,8 +680,8 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
             ? &(*this->_model_data->material_state_new)(state_row, 0)
             : nullptr;
 
-        VolumeStressPK2 stress;
-        Mat6            C;
+        PK2Stress stress;
+        Mat6      C;
         evaluate_material(
             point.natural(0),
             point.natural(1),
@@ -1145,10 +1144,10 @@ void C3D8I::compute_stress_strain(
         const Mat3 F_base   = point.compatible * enhancement_base;
         const Mat3 F_target = point.compatible * enhancement_target;
 
-        const VolumeStrain green_base =
-            VolumeStrain::from_deformation_gradient(F_base);
-        const VolumeStrain green_target =
-            VolumeStrain::from_deformation_gradient(F_target);
+        const GreenLagrangeStrain green_base =
+            DeformationGradient(F_base).green_lagrange();
+        const GreenLagrangeStrain green_target =
+            DeformationGradient(F_target).green_lagrange();
 
         const auto shape = this->shape_function(
             point.natural(0), point.natural(1), point.natural(2));
@@ -1166,25 +1165,25 @@ void C3D8I::compute_stress_strain(
         const Precision* old_state =
             &(*this->_model_data->material_state_old)(this->mp_index(ip), 0);
 
-        VolumeStressPK2 stress_base;
-        Mat6            tangent;
+        PK2Stress stress_base;
+        Mat6      tangent;
         evaluate_material(
             point.natural(0), point.natural(1), point.natural(2),
-            VolumeStrain(constitutive_strain_base),
+            GreenLagrangeStrain(constitutive_strain_base),
             old_state, nullptr, stress_base,
             exact_displacement ? nullptr : &tangent);
 
-        VolumeStressPK2 stress_target = stress_base;
+        PK2Stress stress_target = stress_base;
         if (target_temperature != base_temperature) {
             evaluate_material(
                 point.natural(0), point.natural(1), point.natural(2),
-                VolumeStrain(constitutive_strain_target),
+                GreenLagrangeStrain(constitutive_strain_target),
                 old_state, nullptr, stress_target, nullptr);
         }
 
         Vec6 recovered_strain = green_target.voigt();
-        const Mat3 sigma_base   = stress_base.to_cauchy(F_base).tensor();
-        const Mat3 sigma_target = stress_target.to_cauchy(F_target).tensor();
+        const DeformationGradient deformation_base(F_base);
+        const Mat3 sigma_target = stress_target.to_cauchy(DeformationGradient(F_target)).tensor();
         Mat3 recovered_stress   = sigma_target;
 
         if (!exact_displacement) {
@@ -1193,27 +1192,17 @@ void C3D8I::compute_stress_strain(
             const Mat3 delta_F =
                 delta_compatible * enhancement_base
                 + point.compatible * delta_enhancement;
-            const Mat3 delta_E =
-                Precision(0.5)
-                * (F_base.transpose() * delta_F + delta_F.transpose() * F_base);
-            const Vec6 delta_strain =
-                VolumeStrain(delta_E).voigt();
 
+            // dE = sym(F0^T dF) and dS = D dE in the same direction dF
+            const Vec6 delta_strain = deformation_base.green_lagrange_increment(delta_F).voigt();
             recovered_strain += delta_strain;
 
-            const Mat3 S = stress_base.tensor();
-            const Mat3 delta_S =
-                VolumeStressPK2(Vec6(tangent * delta_strain)).tensor();
-
-            recovered_stress +=
-                (delta_F * S * F_base.transpose()
-               + F_base * delta_S * F_base.transpose()
-               + F_base * S * delta_F.transpose()) / F_base.determinant()
-              - (F_base.inverse() * delta_F).trace() * sigma_base;
+            const PK2Stress delta_S(Vec6(tangent * delta_strain));
+            recovered_stress += stress_base.cauchy_increment(deformation_base, delta_F, delta_S).tensor();
         }
 
         ip_strain.row(ip) = recovered_strain.transpose();
-        ip_stress.row(ip) = VolumeStressCauchy(recovered_stress).voigt().transpose();
+        ip_stress.row(ip) = CauchyStress(recovered_stress).voigt().transpose();
     }
 
     // Extrapolate constitutive-point values to the eight natural element nodes

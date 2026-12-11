@@ -21,22 +21,6 @@ Precision stress_tolerance(Precision scale_a, Precision scale_b) {
 }
 
 /**
- * @brief Returns the initial yield stress of the tabulated hardening law.
- *
- * The first hardening point is required to correspond to zero equivalent plastic
- * strain and therefore defines the initial elastic domain.
- *
- * @param yield_curve Piecewise-linear isotropic hardening table.
- * @return Initial yield stress.
- */
-Precision initial_yield_stress(const YieldCurve& yield_curve) {
-    logging::error(!yield_curve.empty(),
-        "J2: at least one yield point must be added before evaluation");
-
-    return yield_curve.front().yield_stress;
-}
-
-/**
  * @brief Evaluates the piecewise-linear isotropic hardening law.
  *
  * For two adjacent tabulated points

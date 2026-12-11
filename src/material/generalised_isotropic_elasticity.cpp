@@ -15,16 +15,10 @@
 
 #include "generalised_isotropic_elasticity.h"
 
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_cauchy.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
-#include "strain/axial_strain.h"
-#include "strain/shell_material_strain.h"
-#include "strain/volume_strain.h"
-#include "stress/axial_stress_cauchy.h"
-#include "stress/axial_stress_pk2.h"
-#include "stress/shell_material_stress_cauchy.h"
-#include "stress/shell_material_stress_pk2.h"
-#include "stress/volume_stress_cauchy.h"
-#include "stress/volume_stress_pk2.h"
 
 namespace fem::material {
 
@@ -55,35 +49,6 @@ GeneralisedIsotropicElasticity::GeneralisedIsotropicElasticity(Precision youngs_
 }
 
 /**
- * Builds the in-plane plane-stress tangent from isotropic normal coupling and
- * the independent engineering shear modulus.
- *
- * @return Constant tangent ordered `[11,22,12]`.
- */
-Mat3 GeneralisedIsotropicElasticity::plane_stress_tangent() const {
-    const Precision scalar = youngs / (Precision(1) - poisson * poisson);
-
-    Mat3 tangent;
-    tangent << scalar,           scalar * poisson, Precision(0),
-               scalar * poisson, scalar,           Precision(0),
-               Precision(0),     Precision(0),     shear;
-    return tangent;
-}
-
-/**
- * Embeds plane-stress and transverse-shear response into shell material ordering.
- *
- * @return Constant tangent ordered `[11,22,12,13,23]`.
- */
-Mat5 GeneralisedIsotropicElasticity::shell_material_tangent() const {
-    Mat5 tangent = Mat5::Zero();
-    tangent.template block<3, 3>(0, 0) = plane_stress_tangent();
-    tangent(3, 3) = shear;
-    tangent(4, 4) = shear;
-    return tangent;
-}
-
-/**
  * Builds the full generalized isotropic engineering-Voigt tangent.
  *
  * The normal block is derived from Young's modulus and Poisson's ratio; all
@@ -109,30 +74,6 @@ Mat6 GeneralisedIsotropicElasticity::volume_tangent() const {
 }
 
 /**
- * Evaluates axial PK2 stress from Green-Lagrange strain.
- *
- * @param strain Axial Green-Lagrange strain.
- * @param old_state Unused input material-point state row.
- * @param new_state Unused output material-point state row.
- * @param stress Axial second Piola-Kirchhoff stress.
- * @param tangent Optional constant material derivative equal to Young's modulus.
- */
-void GeneralisedIsotropicElasticity::evaluate(const AxialStrain&              strain,
-                                              const Precision*                old_state,
-                                              Precision*                      new_state,
-                                              AxialStressPK2&                 stress,
-                                              Precision*                      tangent) const {
-    (void) old_state;
-    (void) new_state;
-
-    stress.value() = youngs * strain.value();
-
-    if (tangent != nullptr) {
-        *tangent = youngs;
-    }
-}
-
-/**
  * Evaluates three-dimensional PK2 stress from Green-Lagrange strain.
  *
  * @param strain Green-Lagrange engineering strain vector.
@@ -141,41 +82,16 @@ void GeneralisedIsotropicElasticity::evaluate(const AxialStrain&              st
  * @param stress Second Piola-Kirchhoff stress in material coordinates.
  * @param tangent Optional material derivative `dS/dE`.
  */
-void GeneralisedIsotropicElasticity::evaluate(const VolumeStrain&              strain,
-                                              const Precision*                 old_state,
-                                              Precision*                       new_state,
-                                              VolumeStressPK2&                 stress,
-                                              Mat6*                            tangent) const {
+void GeneralisedIsotropicElasticity::evaluate_exact(const GreenLagrangeStrain& strain,
+                                              const Precision*           old_state,
+                                              Precision*                 new_state,
+                                              PK2Stress&                 stress,
+                                              Mat6*                      tangent) const {
     (void) old_state;
     (void) new_state;
 
     const Mat6 material_tangent = volume_tangent();
-    stress.voigt() = material_tangent * strain.voigt();
-
-    if (tangent != nullptr) {
-        *tangent = material_tangent;
-    }
-}
-
-/**
- * Evaluates shell PK2 stress from five-component Green-Lagrange strain.
- *
- * @param strain Shell Green-Lagrange material strain.
- * @param old_state Unused input material-point state row.
- * @param new_state Unused output material-point state row.
- * @param stress Shell second Piola-Kirchhoff stress.
- * @param tangent Optional reduced material derivative.
- */
-void GeneralisedIsotropicElasticity::evaluate(const ShellMaterialStrain&              strain,
-                                              const Precision*                        old_state,
-                                              Precision*                              new_state,
-                                              ShellMaterialStressPK2&                 stress,
-                                              Mat5*                                   tangent) const {
-    (void) old_state;
-    (void) new_state;
-
-    const Mat5 material_tangent = shell_material_tangent();
-    stress.values() = material_tangent * strain.values();
+    stress = PK2Stress(Vec6(material_tangent * strain.voigt()));
 
     if (tangent != nullptr) {
         *tangent = material_tangent;

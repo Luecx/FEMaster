@@ -61,7 +61,7 @@ struct IntegratedShellSection : ShellSection {
 
     // Recover physical Cauchy stress from an exact base generalized strain and
     // deformation gradient followed by one affine perturbation.
-    [[nodiscard]] VolumeStressCauchy recover_stress(
+    [[nodiscard]] CauchyStress       recover_stress(
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_base,

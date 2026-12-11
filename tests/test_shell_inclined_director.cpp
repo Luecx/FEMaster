@@ -4,6 +4,9 @@
  */
 
 #include "../src/model/shell/frt_shell_s4.h"
+#include "../src/continuum/strain/strain_green_lagrange.h"
+#include "../src/continuum/stress/stress_pk2.h"
+#include "../src/material/neo_hooke_elasticity.h"
 
 #include <gtest/gtest.h>
 
@@ -143,4 +146,38 @@ TEST(ShellInclinedDirector, DeskewPullbackPreservesVirtualWork) {
         (transform.transpose() * deskewed_resultants).dot(compatible_strain);
 
     EXPECT_NEAR(deskewed_work, compatible_work, 1e-14);
+}
+
+TEST(ShellInclinedDirector, NeoHookePlaneStressRepairsInitialMetric) {
+    using namespace fem;
+
+    material::NeoHookeElasticity neo(Precision(80), Precision(0.002));
+    Vec6 values = Vec6::Zero();
+    values(0) = Precision(-0.4);
+    values(4) = Precision(0.6);
+
+    // With E33 = 0, det(C) = -0.16. Only E33 may change.
+    const GreenLagrangeStrain strain(values);
+    Precision state = Precision(0);
+    PK2Stress stress;
+    Mat6 tangent;
+
+    neo.evaluate_plane_stress(strain, &state, nullptr, stress, &tangent);
+
+    EXPECT_TRUE(stress.voigt().allFinite());
+    EXPECT_TRUE(tangent.allFinite());
+    EXPECT_EQ(stress[Stress::Component::ZZ], Precision(0));
+    EXPECT_TRUE(tangent.row(2).isZero());
+    EXPECT_TRUE(tangent.col(2).isZero());
+
+    // Verify that the repaired start gives the same reduced response as
+    // an already admissible metric (C33 = 3).
+    values(2) = Precision(1);
+    PK2Stress reference;
+    Mat6 reference_tangent;
+    neo.evaluate_plane_stress(GreenLagrangeStrain(values), &state, nullptr,
+                              reference, &reference_tangent);
+
+    EXPECT_TRUE(stress.voigt().isApprox(reference.voigt(), Precision(1e-8)));
+    EXPECT_TRUE(tangent.isApprox(reference_tangent, Precision(1e-8)));
 }

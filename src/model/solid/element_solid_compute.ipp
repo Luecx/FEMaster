@@ -40,14 +40,14 @@ namespace fem::model {
  */
 template<Index N>
 void SolidElement<N>::evaluate_material(
-    Precision                        r,
-    Precision                        s,
-    Precision                        t,
-    const VolumeStrain&              global_strain,
-    const Precision*                 old_state,
-    Precision*                       new_state,
-    VolumeStressPK2&                 global_stress,
-    Mat6*                            global_tangent) {
+    Precision                  r,
+    Precision                  s,
+    Precision                  t,
+    const GreenLagrangeStrain& global_strain,
+    const Precision*           old_state,
+    Precision*                 new_state,
+    PK2Stress&                 global_stress,
+    Mat6*                      global_tangent) {
     // Evaluate PK2 response in the global reference basis with optional tangent output
     get_section()->evaluate(
         material_position_reference(r, s, t),
@@ -61,7 +61,7 @@ void SolidElement<N>::evaluate_material(
 
     // Apply the element stiffness factor without changing constitutive history
     const Precision scaling = element_stiffness_scale();
-    global_stress.voigt()   *= scaling;
+    global_stress           = PK2Stress(Mat3(scaling * global_stress.tensor()));
     if (global_tangent != nullptr) {
         *global_tangent *= scaling;
     }
@@ -173,8 +173,8 @@ void SolidElement<N>::compute_stress_strain(
             reference_coords, point.r, point.s, point.t, det0);
         const Mat3 F = this->deformation_gradient(
             reference_coords, current_coords, point.r, point.s, point.t);
-        const VolumeStrain green =
-            VolumeStrain::from_deformation_gradient(F);
+        const GreenLagrangeStrain green =
+            DeformationGradient(F).green_lagrange();
 
         const auto shape = this->shape_function(point.r, point.s, point.t);
         const Precision free_base   = shape.dot(thermal_base);
@@ -184,50 +184,45 @@ void SolidElement<N>::compute_stress_strain(
         Vec6 constitutive_strain_base = green.voigt();
         constitutive_strain_base.head<3>().array() -= free_base;
 
-        VolumeStressPK2 stress_base;
-        Mat6            material_tangent;
+        PK2Stress stress_base;
+        Mat6      material_tangent;
         evaluate_material(
             point.r, point.s, point.t,
-            VolumeStrain(constitutive_strain_base),
+            GreenLagrangeStrain(constitutive_strain_base),
             old_state, nullptr, stress_base,
             exact_displacement ? nullptr : &material_tangent);
 
         // The stress anchor for recovery is evaluated exactly at (u0,T).
-        VolumeStressPK2 stress_target_base = stress_base;
+        PK2Stress stress_target_base = stress_base;
         if (target_temperature != base_temperature) {
             Vec6 constitutive_strain_target = green.voigt();
             constitutive_strain_target.head<3>().array() -= free_target;
 
             evaluate_material(
                 point.r, point.s, point.t,
-                VolumeStrain(constitutive_strain_target),
+                GreenLagrangeStrain(constitutive_strain_target),
                 old_state, nullptr, stress_target_base, nullptr);
         }
 
         Vec6 recovered_strain = green.voigt();
-        const Mat3 sigma_base   = stress_base.to_cauchy(F).tensor();
-        const Mat3 sigma_target = stress_target_base.to_cauchy(F).tensor();
+        const DeformationGradient deformation(F);
+        const Mat3 sigma_target = stress_target_base.to_cauchy(deformation).tensor();
         Mat3 recovered_stress   = sigma_target;
         if (!exact_displacement) {
-            // Differentiate E and sigma = F S F^T / det(F) in the same direction
-            const Mat3 delta_F = local_delta.transpose() * dN_dX;
-            const Mat3 delta_E = Precision(0.5) * (F.transpose() * delta_F + delta_F.transpose() * F);
-            const Vec6 delta_strain = VolumeStrain(delta_E).voigt();
+            // Differentiate E and sigma = F S F^T / det(F) in the same direction dF
+            const Mat3 delta_F      = local_delta.transpose() * dN_dX;
+            const Vec6 delta_strain = deformation.green_lagrange_increment(delta_F).voigt();
             recovered_strain += delta_strain;
             // Temperature is fixed during the displacement perturbation:
             //
             //     Delta E_th   = 0,
             //     Delta E_mech = Delta E.
             const Vec6 mechanical_increment = delta_strain;
-            const Mat3 delta_S =
-                VolumeStressPK2(Vec6(material_tangent * mechanical_increment)).tensor();
-            const Mat3 S = stress_base.tensor();
-            recovered_stress += (delta_F * S * F.transpose() + F * delta_S * F.transpose()
-                               + F * S * delta_F.transpose()) / F.determinant()
-                              - (F.inverse() * delta_F).trace() * sigma_base;
+            const PK2Stress delta_S(Vec6(material_tangent * mechanical_increment));
+            recovered_stress += stress_base.cauchy_increment(deformation, delta_F, delta_S).tensor();
         }
         ip_strain.row(ip) = recovered_strain.transpose();
-        ip_stress.row(ip) = VolumeStressCauchy(recovered_stress).voigt().transpose();
+        ip_stress.row(ip) = CauchyStress(recovered_stress).voigt().transpose();
     }
 
     // Nodal values are reconstructed from the integration-point samples in
@@ -468,8 +463,8 @@ MapMatrix SolidElement<N>::evaluate(
         // Evaluate the Green-Lagrange strain at the linearization state,
         //
         //     E0 = 1/2 (F^T F - I).
-        const VolumeStrain strain =
-            VolumeStrain::from_deformation_gradient(F);
+        const GreenLagrangeStrain strain =
+            DeformationGradient(F).green_lagrange();
 
         const auto shape = this->shape_function(point.r, point.s, point.t);
         const Precision thermal_strain_base   = shape.dot(thermal_base);
@@ -494,24 +489,24 @@ MapMatrix SolidElement<N>::evaluate(
         // stress stores the second Piola-Kirchhoff stress S associated with the
         // mechanical strain E_mech,0. material_tangent optionally stores the
         // constitutive tangent C = dS/dE when required by a tangent operator.
-        VolumeStressPK2 stress_base;
+        PK2Stress       stress_base;
         Mat6            material_tangent;
         evaluate_material(
             point.r, point.s, point.t,
-            VolumeStrain(constitutive_strain_base),
+            GreenLagrangeStrain(constitutive_strain_base),
             old_state, new_state, stress_base,
             need_material ? &material_tangent : nullptr);
 
         // The force anchor is evaluated at the target temperature but at the
         // same base geometry u0.
-        VolumeStressPK2 stress_target_base = stress_base;
+        PK2Stress       stress_target_base = stress_base;
         if ((with_force || with_geometric) && target_temperature != base_temperature) {
             Vec6 constitutive_strain_target = strain.voigt();
             constitutive_strain_target.head<3>().array() -= thermal_strain_target;
 
             evaluate_material(
                 point.r, point.s, point.t,
-                VolumeStrain(constitutive_strain_target),
+                GreenLagrangeStrain(constitutive_strain_target),
                 old_state, nullptr, stress_target_base, nullptr);
         }
 
@@ -551,7 +546,7 @@ MapMatrix SolidElement<N>::evaluate(
                 + material_tangent * (B * delta);
         }
 
-        const Mat3 stress_geometric = VolumeStressPK2(stress_increment).tensor();
+        const Mat3 stress_geometric = PK2Stress(stress_increment).tensor();
         // Integrate the geometric contributions over the reference volume.
         if (need_tangent || with_geometric) {
             for (Index a = 0; a < N; ++a) {

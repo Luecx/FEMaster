@@ -10,6 +10,9 @@
 #pragma once
 
 #include "beam.h"
+
+#include "../../continuum/generalized/beam_generalized_strain.h"
+#include "../../continuum/generalized/beam_stress_resultants.h"
 #include "../geometry/line/line2a.h"
 
 #include <array>
@@ -94,8 +97,8 @@ struct B31 : BeamElement<2> {
 
 private:
     struct PointKinematics {
-        Vec6      strain = Vec6::Zero();
-        Mat6x12   B      = Mat6x12::Zero();
+        BeamGeneralizedStrain strain;
+        Mat6x12               B = Mat6x12::Zero();
     };
 
     struct Kinematics {
@@ -109,8 +112,8 @@ private:
 
     Kinematics kinematics(const Vec12& q, bool with_B);
     StaticMatrix<6, 6> constitutive_matrix();
-    Vec6 thermal_strain(Index point, const Field* temperature);
-    std::array<Vec6, N> section_resultants(
+    BeamGeneralizedStrain thermal_strain(Index point, const Field* temperature);
+    std::array<BeamStressResultants, N> section_resultants(
         const Kinematics& state,
         const Field* temperature
     );
@@ -123,17 +126,17 @@ private:
     Mat12 material_tangent(const Kinematics& state);
     Mat12 geometric_tangent_from_resultants(
         const Vec12& q,
-        const std::array<Vec6, N>& resultants
+        const std::array<BeamStressResultants, N>& resultants
     );
 
-    std::array<Vec6, N> continued_resultants(
+    std::array<BeamStressResultants, N> continued_resultants(
         const Kinematics& base_state,
-        const std::array<Vec6, N>& base_resultants,
-        const std::array<Vec6, N>& target_temperature_resultants,
+        const std::array<BeamStressResultants, N>& base_resultants,
+        const std::array<BeamStressResultants, N>& target_temperature_resultants,
         const Vec12& delta
     );
 
-    Vec6 resultant_about_reference(const Vec6& shear_point_resultant) const;
+    BeamStressResultants resultant_about_reference(const BeamStressResultants& shear_point_resultant) const;
 };
 
 } // namespace fem::model

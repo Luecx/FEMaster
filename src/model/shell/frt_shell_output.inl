@@ -18,10 +18,10 @@
 
 #include "frt_shell.h"
 
+#include "../../continuum/strain/strain_green_lagrange.h"
+#include "../../continuum/stress/stress_cauchy.h"
 #include "../../core/logging.h"
 #include "../../material/isotropic_j2_elasticity.h"
-#include "../../material/strain/volume_strain.h"
-#include "../../material/stress/volume_stress_cauchy.h"
 #include "../../math/extrapolate.h"
 #include "../../math/vec_util.h"
 
@@ -251,24 +251,12 @@ void FRTShell<N>::physical_stress_strain_at(
     const Precision h = this->get_section()->thickness_;
     const Precision z = Precision(0.5) * h * zeta;
 
-    const Index membrane_strain_start = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonXX);
-    const Index curvature_start       = static_cast<Index>(ShellGeneralizedStrain::Component::KappaXX);
-    const Index shear_strain_start    = static_cast<Index>(ShellGeneralizedStrain::Component::GammaXZ);
-
-    const Vec3 plane_strain = generalized_strain.template segment<3>(membrane_strain_start)
-                            + z * generalized_strain.template segment<3>(curvature_start);
-    const Vec2 shear_strain = generalized_strain.template segment<2>(shear_strain_start);
-
-    VolumeStrain strain_local;
-    strain_local[VolumeStrain::Component::XX]      = plane_strain(0);
-    strain_local[VolumeStrain::Component::YY]      = plane_strain(1);
-    strain_local[VolumeStrain::Component::GammaYZ] = shear_strain(1);
-    strain_local[VolumeStrain::Component::GammaXZ] = shear_strain(0);
-    strain_local[VolumeStrain::Component::GammaXY] = plane_strain(2);
+    // Reconstruct the material-point strain at the requested thickness coordinate
+    const GreenLagrangeStrain strain_local = ShellGeneralizedStrain(generalized_strain).at_thickness(z);
 
     const Mat3 reference_basis       = reference_basis_global(r, s);
     const Mat3 green_lagrange_global = reference_basis * strain_local.tensor() * reference_basis.transpose();
-    strain_out = VolumeStrain(green_lagrange_global).voigt();
+    strain_out = GreenLagrangeStrain(green_lagrange_global).voigt();
 
     const Mat3 deformation_gradient_base = deformation_gradient_at(data.state, r, s, z);
     const Mat3 deformation_gradient_increment =
@@ -296,7 +284,7 @@ void FRTShell<N>::physical_stress_strain_at(
     // Recover the response to the displacement increment at the base
     // temperature. It contributes to both the unchanged-temperature and the
     // general thermomechanical continuation.
-    const VolumeStressCauchy base_perturbed = this->get_section()->recover_stress(
+    const CauchyStress base_perturbed = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
         ShellGeneralizedStrain(generalized_base),
@@ -319,7 +307,7 @@ void FRTShell<N>::physical_stress_strain_at(
     generalized_target -= thermal_generalized_strain(
         point, thermal_strain_at(target_temperature, r, s));
 
-    const VolumeStressCauchy target_stress = this->get_section()->recover_stress(
+    const CauchyStress target_stress = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
         ShellGeneralizedStrain(generalized_target),
@@ -331,7 +319,7 @@ void FRTShell<N>::physical_stress_strain_at(
         zero_deformation_increment
     );
 
-    const VolumeStressCauchy base_stress = this->get_section()->recover_stress(
+    const CauchyStress base_stress = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
         ShellGeneralizedStrain(generalized_base),

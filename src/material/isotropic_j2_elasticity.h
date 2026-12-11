@@ -16,8 +16,8 @@
  * candidate history when non-null. A null tangent requests the same physical
  * constitutive update without material-tangent output. The full-volume J2 path
  * can therefore skip its expensive algorithmic tangent during residual-only
- * assembly; axial and shell reductions still require local derivatives to solve
- * their traction-free constitutive constraints.
+ * assembly. Shells and trusses use the generic plane-stress and uniaxial-stress
+ * reductions of `Elasticity`, which require the local derivatives internally.
  *
  * @see Elasticity
  * @see loadcase::tools::NonlinearStateManager
@@ -58,8 +58,6 @@ namespace fem::material {
  * reconstructed for every candidate from the committed state.
  */
 struct IsotropicJ2Elasticity : Elasticity {
-    using Elasticity::evaluate;
-
     /**
      * @brief One point of the piecewise-linear isotropic hardening law.
      *
@@ -97,23 +95,12 @@ struct IsotropicJ2Elasticity : Elasticity {
     void  initialize_state(Precision* state) const override;
     Precision equivalent_plastic_strain(const Precision* state) const;
 
-    void evaluate(const AxialStrain&              strain,
-                  const Precision*                old_state,
-                  Precision*                      new_state,
-                  AxialStressPK2&                 stress,
-                  Precision*                      tangent = nullptr) const override;
-
-    void evaluate(const VolumeStrain&              strain,
-                  const Precision*                 old_state,
-                  Precision*                       new_state,
-                  VolumeStressPK2&                 stress,
-                  Mat6*                            tangent = nullptr) const override;
-
-    void evaluate(const ShellMaterialStrain&              strain,
-                  const Precision*                        old_state,
-                  Precision*                              new_state,
-                  ShellMaterialStressPK2&                 stress,
-                  Mat5*                                   tangent = nullptr) const override;
+protected:
+    void evaluate_exact(const GreenLagrangeStrain& strain,
+                  const Precision*           old_state,
+                  Precision*                 new_state,
+                  PK2Stress&                 stress,
+                  Mat6*                      tangent) const override;
 
 private:
     // Persistent state layout size
