@@ -31,7 +31,6 @@
 #include "../core/core.h"
 
 #include <memory>
-#include <vector>
 
 namespace fem {
 
@@ -128,16 +127,17 @@ struct Elasticity : public Castable {
         Mat6* tangent
     ) const = 0;
 
-    // Solves S_free = 0 for the listed free Voigt components by Newton iteration
-    // on the three-dimensional response and returns the statically condensed
-    // stress and tangent. Free rows and columns of the tangent are zero.
+    // Solves A*S = 0 by Newton iteration and condenses the material tangent.
+    // A is the 1x6 plane-stress or 5x6 uniaxial-stress selection matrix.
+    // Its rows are orthonormal coordinate selectors; free rows and columns
+    // of the returned tangent are zero.
     void evaluate_reduced(
         const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
         PK2Stress& stress,
         Mat6* tangent,
-        const std::vector<Index>& free_components
+        const SemiStaticMatrix<6>& A
     ) const;
 };
 

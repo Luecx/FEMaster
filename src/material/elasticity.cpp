@@ -69,12 +69,11 @@ void Elasticity::evaluate_plane_stress(
     PK2Stress& stress,
     Mat6* tangent
 ) const {
-    // Only the thickness-normal strain is free under plane stress
-    static const std::vector<Index> free_components = {
-        static_cast<Index>(Stress::Component::ZZ)
-    };
+    static const SemiStaticMatrix<6> A = (StaticMatrix<1, 6>() <<
+        0, 0, 1, 0, 0, 0
+    ).finished();
 
-    evaluate_reduced(strain, old_state, new_state, stress, tangent, free_components);
+    evaluate_reduced(strain, old_state, new_state, stress, tangent, A);
 }
 
 /**
@@ -97,62 +96,38 @@ void Elasticity::evaluate_uniaxial_stress(
     PK2Stress& stress,
     Mat6* tangent
 ) const {
-    // Every component except the axial normal strain is free
-    static const std::vector<Index> free_components = {
-        static_cast<Index>(Stress::Component::YY),
-        static_cast<Index>(Stress::Component::ZZ),
-        static_cast<Index>(Stress::Component::YZ),
-        static_cast<Index>(Stress::Component::XZ),
-        static_cast<Index>(Stress::Component::XY)
-    };
+    static const SemiStaticMatrix<6> A = (StaticMatrix<5, 6>() <<
+        0, 1, 0, 0, 0, 0,
+        0, 0, 1, 0, 0, 0,
+        0, 0, 0, 1, 0, 0,
+        0, 0, 0, 0, 1, 0,
+        0, 0, 0, 0, 0, 1
+    ).finished();
 
-    evaluate_reduced(strain, old_state, new_state, stress, tangent, free_components);
+    evaluate_reduced(strain, old_state, new_state, stress, tangent, A);
 }
 
 /**
- * @brief Condenses free strain components out of the three-dimensional
- * response.
+ * @brief Enforces the reduced stress state A*S(E) = 0.
  *
- * Let f be the free and p the prescribed Voigt components. Newton iteration on
- * the free strains solves
+ * The selection matrix A extracts the free stress components. A^T maps their
+ * strain corrections back into the full Voigt vector. With D = dS/dE,
+ * the local Newton correction and statically condensed tangent are
  *
- *     S_f(E_p, E_f) = 0,    dE_f = -D_ff^-1 S_f,
+ *     dE = -A^T (A D A^T)^-1 A S,
+ *     D_red = D - D A^T (A D A^T)^-1 A D.
  *
- * evaluating the full response with its exact tangent at every trial state. Convergence
- * is measured against the stiffness scale max|diag(D_ff)|, so the criterion
- * corresponds to a strain error independent of the material's units. For
- * linear models the first update is exact and the second evaluation confirms it.
+ * The initial metric is repaired if necessary, and Newton steps are halved
+ * until the metric is positive definite and the residual decreases or
+ * converges. Each trial starts from the same committed material history.
+ * Symmetrization is performed only after condensation of the exact tangent.
  *
- * Every Newton step is safeguarded by halving: a trial state is only evaluated
- * while its metric C = I + 2E stays positive definite, and only accepted once
- * the free stresses decrease or are converged. This keeps finite-strain models
- * inside their admissible domain without model-specific reductions.
- *
- * An inadmissible initial metric is repaired by changing only free components.
- * The condensed derivative is symmetrized only after the Schur complement.
- *
- * Each evaluation writes the history row, so after convergence it holds the
- * history of the converged state.
- *
- * The condensed tangent follows from linearizing the constraint. Splitting the
- * stress increment into prescribed and free components,
- *
- *     dS_p = D_pp dE_p + D_pf dE_f,
- *     dS_f = D_fp dE_p + D_ff dE_f = 0    =>    dE_f = -D_ff^-1 D_fp dE_p,
- *
- * so the prescribed stresses respond with
- *
- *     dS_p = (D_pp - D_pf D_ff^-1 D_fp) dE_p.
- *
- * In 6x6 form this is D_c = D - D_:f D_ff^-1 D_f:, whose free rows and columns
- * vanish analytically and are set to zero exactly.
- *
- * @param strain Prescribed Green-Lagrange strain; the free components are the start values.
+ * @param strain Prescribed Green-Lagrange strain; free entries are start values.
  * @param old_state Committed material-point history row.
- * @param new_state Optional output row for the updated history; null leaves the history untouched.
- * @param stress Output PK2 stress of the converged state with exactly zero free components.
- * @param tangent Optional condensed tangent dS/dE with zero rows and columns at the free components.
- * @param free_components Voigt indices of the stress-free strain components.
+ * @param new_state Optional output row for the updated history.
+ * @param stress PK2 stress with exactly zero free components.
+ * @param tangent Optional condensed and symmetrized material tangent.
+ * @param A Plane-stress (1x6) or uniaxial-stress (5x6) coordinate selection matrix.
  */
 void Elasticity::evaluate_reduced(
     const GreenLagrangeStrain& strain,
@@ -160,177 +135,118 @@ void Elasticity::evaluate_reduced(
     Precision* new_state,
     PK2Stress& stress,
     Mat6* tangent,
-    const std::vector<Index>& free_components
+    const SemiStaticMatrix<6>& A
 ) const {
+    constexpr Index max_iterations = 50;
+    constexpr Index max_halvings = 20;
+    constexpr Precision tolerance = Precision(1e-10);
+
+    Vec6 E = strain.voigt();
+    Mat6 D;
+    const Mat6 P = Mat6::Identity() - A.transpose() * A;
+
     // ---------------------------------------------------------------------
-    // Iteration controls and work arrays of the free components
+    // Numerical helpers
     // ---------------------------------------------------------------------
 
-    // The tolerance acts on |S_f| / max|diag(D_ff)|, i.e. on a strain error
-    constexpr Index     max_iterations = 50;
-    constexpr Index     max_halvings   = 20;
-    constexpr Precision tolerance      = Precision(1e-10);
-
-    // Public reductions accept arbitrary distinct Voigt indices.
-    bool free_mask[6] = {};
-    for (Index component : free_components) {
-        logging::error(component >= 0 && component < 6,
-            "Elasticity: invalid free stress component");
-        logging::error(!free_mask[component],
-            "Elasticity: duplicate free stress component");
-        free_mask[component] = true;
-    }
-
-    const Index free_count = static_cast<Index>(free_components.size());
-    if (free_count == 0) {
-        evaluate_volume(strain, old_state, new_state, stress, tangent);
-        return;
-    }
-
-    Mat6          full_tangent;
-    DynamicVector free_stress (free_count);
-    DynamicMatrix free_tangent(free_count, free_count);
-
-    // Evaluates the full response at a trial strain and gathers the free
-    // stresses and the free tangent block. Returns the free-stress norm.
-    const auto evaluate_trial = [&](const Vec6& trial_voigt) {
-        evaluate_impl(GreenLagrangeStrain(trial_voigt), old_state, new_state, stress, &full_tangent);
-
-        const Vec6 stress_voigt = stress.voigt();
-
-        for (Index i = 0; i < free_count; ++i) {
-            free_stress(i) = stress_voigt(free_components[i]);
-
-            for (Index j = 0; j < free_count; ++j) {
-                free_tangent(i, j) = full_tangent(free_components[i], free_components[j]);
-            }
-        }
-
-        return free_stress.norm();
+    const auto admissible = [](const Vec6& values) {
+        const Mat3 C = GreenLagrangeStrain(values).right_cauchy_green().tensor();
+        return Eigen::LLT<Mat3>(C).info() == Eigen::Success;
     };
 
-    // ---------------------------------------------------------------------
-    // Newton iteration S_f(E_p, E_f) = 0 on the free strain components
-    // ---------------------------------------------------------------------
+    const auto initialize = [&]() {
+        if (admissible(E)) {
+            return;
+        }
 
-    // The free components of the supplied strain are the start values
-    Vec6 strain_voigt = strain.voigt();
+        if (A.rows() == 1) {
+            // Plane stress: repair C33 using the in-plane Schur complement.
+            const Mat3 C = GreenLagrangeStrain(E).right_cauchy_green().tensor();
+            const Mat2 B = C.topLeftCorner<2, 2>();
+            const Vec2 b = C.topRightCorner<2, 1>();
+            const Eigen::LLT<Mat2> llt(B);
 
-    // Repair an inadmissible start by changing only the free components.
-    // The line search below then keeps all subsequent metrics positive definite.
-    const Mat3 initial_metric = strain.right_cauchy_green().tensor();
-
-    if (Eigen::LLT<Mat3>(initial_metric).info() != Eigen::Success) {
-        if (free_count == 1 && free_components[0] == static_cast<Index>(Stress::Component::ZZ)) {
-            // Plane stress: C33 must exceed the Schur-complement lower bound.
-            const Mat2 in_plane = initial_metric.topLeftCorner<2, 2>();
-            const Vec2 shear    = initial_metric.topRightCorner<2, 1>();
-
-            const Eigen::LLT<Mat2> llt(in_plane);
             logging::error(llt.info() == Eigen::Success,
                 "Elasticity: non-positive-definite in-plane metric");
 
-            // Start one unit above the bound: C33 = lower + 1, E33 = lower / 2.
-            const Precision lower = shear.dot(llt.solve(shear));
-            strain_voigt(free_components[0]) = Precision(0.5) * lower;
-        } else if (free_count == 5 && !free_mask[static_cast<Index>(Stress::Component::XX)]) {
-            // Uniaxial stress: a diagonal metric with unit lateral entries
-            // is admissible whenever the prescribed axial metric is positive.
-            for (Index component : free_components) {
-                strain_voigt(component) = Precision(0);
-            }
+            E(static_cast<Index>(Stress::Component::ZZ)) =
+                Precision(0.5) * b.dot(llt.solve(b));
+        } else {
+            // Uniaxial stress: reset the five free strains to zero.
+            E = P * E;
         }
 
-        const Mat3 metric = GreenLagrangeStrain(strain_voigt).right_cauchy_green().tensor();
-        logging::error(Eigen::LLT<Mat3>(metric).info() == Eigen::Success,
+        logging::error(admissible(E),
             "Elasticity: no admissible initial metric for stress reduction");
-    }
+    };
 
-    Precision residual_norm = evaluate_trial(strain_voigt);
-    bool      converged     = false;
+    const auto evaluate = [&](const Vec6& values) -> DynamicVector {
+        evaluate_impl(
+            GreenLagrangeStrain(values),
+            old_state, new_state, stress, &D
+        );
 
-    for (Index iteration = 0; iteration < max_iterations; ++iteration) {
-        // Converged once the free stresses vanish relative to the stiffness scale
-        const Precision converged_norm = tolerance * free_tangent.diagonal().cwiseAbs().maxCoeff();
+        return A * stress.voigt();
+    };
 
-        if (residual_norm <= converged_norm) {
-            converged = true;
-            break;
-        }
+    const auto converged = [&](const DynamicVector& r) {
+        const DynamicMatrix Dff = A * D * A.transpose();
+        const Precision scale = Dff.diagonal().cwiseAbs().maxCoeff();
+        return r.norm() <= tolerance * scale;
+    };
 
-        // Full Newton correction of the free strain components
-        const DynamicVector correction = free_tangent.partialPivLu().solve(free_stress);
+    const auto line_search = [&](const Vec6& dE, DynamicVector& r) {
+        Precision alpha = 1;
 
-        // Halve the step until the trial metric is admissible and the free stresses decrease
-        Precision step     = Precision(1);
-        bool      accepted = false;
+        for (Index i = 0; i < max_halvings; ++i, alpha *= Precision(0.5)) {
+            const Vec6 trial = E + alpha * dE;
 
-        for (Index halving = 0; halving < max_halvings; ++halving, step *= Precision(0.5)) {
-            Vec6 trial_voigt = strain_voigt;
-
-            for (Index i = 0; i < free_count; ++i) {
-                trial_voigt(free_components[i]) -= step * correction(i);
-            }
-
-            // C = I + 2E must stay positive definite for any finite-strain model.
-            // An inadmissible trial is not evaluated; the step is halved again.
-            const Mat3 trial_metric = GreenLagrangeStrain(trial_voigt).right_cauchy_green().tensor();
-
-            if (Eigen::LLT<Mat3>(trial_metric).info() != Eigen::Success) {
+            if (!admissible(trial)) {
                 continue;
             }
 
-            // Accept the trial once the free stresses decrease (descent of
-            // |S_f|) or are already converged; otherwise halve the step
-            const Precision trial_norm = evaluate_trial(trial_voigt);
+            const DynamicVector r_trial = evaluate(trial);
 
-            if (trial_norm < residual_norm || trial_norm <= converged_norm) {
-                strain_voigt  = trial_voigt;
-                residual_norm = trial_norm;
-                accepted      = true;
-                break;
+            if (r_trial.norm() < r.norm() || converged(r_trial)) {
+                E = trial;
+                r = r_trial;
+                return;
             }
         }
 
-        logging::error(accepted,
+        logging::error(false,
             "Elasticity: stress reduction found no admissible descent step");
+    };
+
+    // ---------------------------------------------------------------------
+    // Newton iteration
+    // ---------------------------------------------------------------------
+
+    initialize();
+    DynamicVector r = evaluate(E);
+
+    for (Index i = 0; i < max_iterations && !converged(r); ++i) {
+        const Vec6 dE = -A.transpose()
+            * (A * D * A.transpose()).partialPivLu().solve(r);
+
+        line_search(dE, r);
     }
 
-    logging::error(converged,
+    logging::error(converged(r),
         "Elasticity: stress reduction did not converge within ", max_iterations, " iterations");
 
     // ---------------------------------------------------------------------
-    // Converged stress and statically condensed tangent
+    // Static condensation
     // ---------------------------------------------------------------------
 
-    // Remove the converged round-off residual so free stresses vanish exactly
-    for (Index i = 0; i < free_count; ++i) {
-        stress.set(static_cast<Stress::Component>(free_components[i]), Precision(0));
-    }
+    stress = PK2Stress(Vec6(P * stress.voigt()));
 
-    if (tangent == nullptr) {
-        return;
-    }
+    if (tangent != nullptr) {
+        *tangent = D - D * A.transpose()
+            * (A * D * A.transpose()).partialPivLu().solve(A * D);
 
-    // Rows D_f: and columns D_:f of the full tangent at the free components
-    SemiStaticMatrix<6>             free_rows   (free_count, 6);
-    StaticMatrix<6, Eigen::Dynamic> free_columns(6, free_count);
-
-    for (Index i = 0; i < free_count; ++i) {
-        free_rows.row(i)    = full_tangent.row(free_components[i]);
-        free_columns.col(i) = full_tangent.col(free_components[i]);
-    }
-
-    // Static condensation D_c = D - D_:f D_ff^-1 D_f:, from dS_f = 0 eliminating dE_f
-    *tangent = full_tangent - free_columns * free_tangent.partialPivLu().solve(free_rows);
-
-    // Symmetrize only after eliminating the free components from the exact derivative.
-    *tangent = (Precision(0.5) * (*tangent + tangent->transpose())).eval();
-
-    // Free rows and columns vanish analytically; enforce exact zeros
-    for (Index i = 0; i < free_count; ++i) {
-        tangent->row(free_components[i]).setZero();
-        tangent->col(free_components[i]).setZero();
+        *tangent = (Precision(0.5) * (*tangent + tangent->transpose())).eval();
+        *tangent = (P * (*tangent) * P).eval();
     }
 }
 
