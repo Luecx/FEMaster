@@ -87,6 +87,27 @@ LeftCauchyGreen DeformationGradient::left_cauchy_green() const {
 // Green-Lagrange strain follows from the material metric, E = 0.5 * (C - I)
 GreenLagrangeStrain DeformationGradient::green_lagrange() const { return right_cauchy_green().green_lagrange(); }
 
+// Directional derivative of the Green-Lagrange strain.
+//
+// Perturbing F by an increment dF in E(F) = 0.5 * (F^T F - I) gives
+//
+//     E(F + h dF) = 0.5 * (F^T F + h (F^T dF + dF^T F) + h^2 dF^T dF - I),
+//
+// so the first-order term is
+//
+//     dE = d/dh E(F + h dF) |_(h=0) = 0.5 * (F^T dF + dF^T F) = sym(F^T dF).
+//
+// dE is exactly the strain variation that is work-conjugate to S in the
+// virtual work S : dE, and the strain increment used by linearized stress
+// recovery dS = D dE. It is linear in dF and symmetric by construction.
+GreenLagrangeStrain DeformationGradient::green_lagrange_increment(const Mat3& increment) const {
+    // First-order change of F^T F in the direction dF
+    const Mat3 metric_increment = tensor_.transpose() * increment;
+
+    // Symmetric part of F^T dF, i.e. half the change of the metric C
+    return GreenLagrangeStrain(Mat3(Precision(0.5) * (metric_increment + metric_increment.transpose())));
+}
+
 // Hencky strain follows from the material metric, H = 0.5 * ln(C) = ln(U)
 HenckyStrain DeformationGradient::hencky() const { return right_cauchy_green().hencky(); }
 

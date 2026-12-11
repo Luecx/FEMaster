@@ -49,34 +49,38 @@ struct DeformationGradient {
     explicit DeformationGradient(const Mat3& tensor);
 
     // Returns the stored tensor F by constant or mutable access
-    [[nodiscard]] const Mat3& tensor()                                            const;
-    [[nodiscard]] Mat3&       tensor();
+    [[nodiscard]] const Mat3&         tensor()                                          const;
+    [[nodiscard]] Mat3&               tensor();
 
     // Returns the volume ratio J = det(F)
-    [[nodiscard]] Precision           jacobian()                                  const;
+    [[nodiscard]] Precision           jacobian()                                        const;
 
     // Returns the inverse F^-1, which maps current back to reference line elements
-    [[nodiscard]] Mat3                inverse()                                   const;
+    [[nodiscard]] Mat3                inverse()                                         const;
 
     // Returns the material metric C = F^T F
-    [[nodiscard]] RightCauchyGreen    right_cauchy_green()                        const;
+    [[nodiscard]] RightCauchyGreen    right_cauchy_green()                              const;
 
     // Returns the spatial metric b = F F^T
-    [[nodiscard]] LeftCauchyGreen     left_cauchy_green()                         const;
+    [[nodiscard]] LeftCauchyGreen     left_cauchy_green()                               const;
 
     // Returns E = 0.5 * (F^T F - I) in the reference basis
-    [[nodiscard]] GreenLagrangeStrain green_lagrange()                            const;
+    [[nodiscard]] GreenLagrangeStrain green_lagrange()                                  const;
+
+    // Returns the directional derivative dE = sym(F^T dF) for an increment dF
+    [[nodiscard]] GreenLagrangeStrain green_lagrange_increment(const Mat3& increment)   const;
 
     // Returns the material logarithmic strain H = 0.5 * ln(F^T F)
-    [[nodiscard]] HenckyStrain        hencky()                                    const;
+    [[nodiscard]] HenckyStrain        hencky()                                          const;
 
     // Multiplicative split F = Fe Fp; the supplied factor must be invertible
-    [[nodiscard]] DeformationGradient elastic_part(const DeformationGradient& Fp) const;
-    [[nodiscard]] DeformationGradient plastic_part(const DeformationGradient& Fe) const;
+    [[nodiscard]] DeformationGradient elastic_part(const DeformationGradient& Fp)       const;
+    [[nodiscard]] DeformationGradient plastic_part(const DeformationGradient& Fe)       const;
 
 private:
     // Full deformation gradient F
     Mat3 tensor_{Mat3::Identity()};
+};
 };
 
 } // namespace fem

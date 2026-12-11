@@ -45,6 +45,11 @@ struct PK2Stress : Stress {
     // Pushes forward to sigma = F S F^T / J
     [[nodiscard]] CauchyStress    to_cauchy(const DeformationGradient& deformation_gradient)    const;
 
+    // Returns the directional derivative d(F S F^T / J) for increments dF and dS
+    [[nodiscard]] CauchyStress    cauchy_increment(const DeformationGradient& deformation_gradient,
+                                                   const Mat3&                deformation_increment,
+                                                   const PK2Stress&           stress_increment) const;
+
     // Pushes forward to tau = F S F^T
     [[nodiscard]] KirchhoffStress to_kirchhoff(const DeformationGradient& deformation_gradient) const;
 

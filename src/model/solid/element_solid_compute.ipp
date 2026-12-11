@@ -205,26 +205,21 @@ void SolidElement<N>::compute_stress_strain(
         }
 
         Vec6 recovered_strain = green.voigt();
-        const Mat3 sigma_base   = stress_base.to_cauchy(DeformationGradient(F)).tensor();
-        const Mat3 sigma_target = stress_target_base.to_cauchy(DeformationGradient(F)).tensor();
+        const DeformationGradient deformation(F);
+        const Mat3 sigma_target = stress_target_base.to_cauchy(deformation).tensor();
         Mat3 recovered_stress   = sigma_target;
         if (!exact_displacement) {
-            // Differentiate E and sigma = F S F^T / det(F) in the same direction
-            const Mat3 delta_F = local_delta.transpose() * dN_dX;
-            const Mat3 delta_E = Precision(0.5) * (F.transpose() * delta_F + delta_F.transpose() * F);
-            const Vec6 delta_strain = GreenLagrangeStrain(delta_E).voigt();
+            // Differentiate E and sigma = F S F^T / det(F) in the same direction dF
+            const Mat3 delta_F      = local_delta.transpose() * dN_dX;
+            const Vec6 delta_strain = deformation.green_lagrange_increment(delta_F).voigt();
             recovered_strain += delta_strain;
             // Temperature is fixed during the displacement perturbation:
             //
             //     Delta E_th   = 0,
             //     Delta E_mech = Delta E.
             const Vec6 mechanical_increment = delta_strain;
-            const Mat3 delta_S =
-                PK2Stress(Vec6(material_tangent * mechanical_increment)).tensor();
-            const Mat3 S = stress_base.tensor();
-            recovered_stress += (delta_F * S * F.transpose() + F * delta_S * F.transpose()
-                               + F * S * delta_F.transpose()) / F.determinant()
-                              - (F.inverse() * delta_F).trace() * sigma_base;
+            const PK2Stress delta_S(Vec6(material_tangent * mechanical_increment));
+            recovered_stress += stress_base.cauchy_increment(deformation, delta_F, delta_S).tensor();
         }
         ip_strain.row(ip) = recovered_strain.transpose();
         ip_stress.row(ip) = CauchyStress(recovered_stress).voigt().transpose();

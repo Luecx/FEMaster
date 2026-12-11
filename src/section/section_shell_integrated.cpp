@@ -22,6 +22,7 @@
 
 #include "section_shell_integrated.h"
 
+#include "../continuum/kinematics/deformation_gradient.h"
 #include "../continuum/strain/strain_green_lagrange.h"
 #include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
@@ -282,25 +283,23 @@ CauchyStress IntegratedShellSection::recover_stress(
     // Linear stress increment; the zero zz column ignores the unprescribed E_zz
     const PK2Stress stress_increment(Vec6(material_tangent * material_strain_increment.voigt()));
 
-    const Mat3 second_pk_base_global =
-        recovery_basis_global * stress_base.tensor() * recovery_basis_global.transpose();
-    const Mat3 second_pk_increment_global =
-        recovery_basis_global * stress_increment.tensor() * recovery_basis_global.transpose();
+    // Express both local PK2 stresses in the global basis, S_global = Q S Q^T,
+    // with the recovery basis Q holding the local axes as columns
+    const PK2Stress stress_base_global      = stress_base.transformed(recovery_basis_global, Mat3::Identity());
+    const PK2Stress stress_increment_global = stress_increment.transformed(recovery_basis_global, Mat3::Identity());
 
-    const Precision J0 = deformation_gradient_base.determinant();
+    const DeformationGradient deformation_base(deformation_gradient_base);
+    const Precision           J0 = deformation_base.jacobian();
     logging::error(J0 > Precision(0) && std::isfinite(J0),
         "IntegratedShellSection: invalid base deformation gradient during stress linearization, J = ", J0);
 
-    const Mat3 sigma_base =
-        deformation_gradient_base * second_pk_base_global * deformation_gradient_base.transpose() / J0;
+    // First-order continuation of sigma = J^-1 F S F^T about (F0, S0):
+    // sigma = sigma(F0, S0) + d sigma(dF, dS)
+    const Mat3 sigma = stress_base_global.to_cauchy(deformation_base).tensor()
+                     + stress_base_global.cauchy_increment(deformation_base,
+                                                           deformation_gradient_increment,
+                                                           stress_increment_global).tensor();
 
-    const Mat3 sigma_increment =
-        (deformation_gradient_increment * second_pk_base_global * deformation_gradient_base.transpose()
-       + deformation_gradient_base * second_pk_increment_global * deformation_gradient_base.transpose()
-       + deformation_gradient_base * second_pk_base_global * deformation_gradient_increment.transpose()) / J0
-       - (deformation_gradient_base.inverse() * deformation_gradient_increment).trace() * sigma_base;
-
-    const Mat3 sigma = sigma_base + sigma_increment;
     return CauchyStress(sigma).transformed(Mat3::Identity(), output_basis_global);
 }
 

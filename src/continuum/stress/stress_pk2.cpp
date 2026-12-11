@@ -62,6 +62,47 @@ CauchyStress PK2Stress::to_cauchy(const DeformationGradient& deformation_gradien
     return CauchyStress(Mat3(F * tensor_ * F.transpose() / determinant));
 }
 
+// Directional derivative of the Cauchy stress.
+//
+// sigma = J^-1 F S F^T depends on the deformation through F and J = det(F) and
+// on the material response through S. For increments dF and dS the product
+// rule gives
+//
+//     d sigma = J^-1 (dF S F^T + F dS F^T + F S dF^T) + d(J^-1) F S F^T.
+//
+// Jacobi's formula for the derivative of a determinant,
+//
+//     dJ = J tr(F^-1 dF)    =>    d(J^-1) = -J^-2 dJ = -J^-1 tr(F^-1 dF),
+//
+// turns the last term into -tr(F^-1 dF) sigma:
+//
+//     d sigma = J^-1 (dF S F^T + F dS F^T + F S dF^T) - tr(F^-1 dF) sigma.
+//
+// Linearized stress recovery uses dS = D dE with dE = sym(F^T dF), so the
+// increment continues sigma consistently to first order in the displacement.
+CauchyStress PK2Stress::cauchy_increment(const DeformationGradient& deformation_gradient,
+                                         const Mat3&                deformation_increment,
+                                         const PK2Stress&           stress_increment) const {
+    const Mat3&     F           = deformation_gradient.tensor();
+    const Mat3&     dF          = deformation_increment;
+    const Mat3&     S           = tensor_;
+    const Mat3&     dS          = stress_increment.tensor();
+    const Precision determinant = deformation_gradient.jacobian();
+
+    // Base Cauchy stress sigma = J^-1 F S F^T, needed by the volume term
+    const Mat3 sigma = F * S * F.transpose() / determinant;
+
+    // Product rule on F S F^T: both F factors and S vary
+    const Mat3 push_forward_increment = dF * S * F.transpose()
+                                      + F  * dS * F.transpose()
+                                      + F  * S * dF.transpose();
+
+    // Relative volume change dJ / J = tr(F^-1 dF) from Jacobi's formula
+    const Precision volume_increment = (deformation_gradient.inverse() * dF).trace();
+
+    return CauchyStress(Mat3(push_forward_increment / determinant - volume_increment * sigma));
+}
+
 // Pushes PK2 stress forward to Kirchhoff stress.
 //
 // Kirchhoff stress is Cauchy stress weighted with the volume ratio,

@@ -18,6 +18,8 @@
 
 #include "section_shell_abd.h"
 
+#include "../continuum/kinematics/deformation_gradient.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
 
 #include <Eigen/Cholesky>
@@ -233,42 +235,41 @@ CauchyStress ABDShellSection::recover_stress(
     const ShellStressResultants resultants_base(tangent_recovery * base_recovery.values());
     const ShellStressResultants resultants_increment(tangent_recovery * increment_recovery.values());
 
-    const auto stress_tensor = [h, z](const ShellStressResultants& resultants) {
+    // Recovers the local PK2 stress at thickness z from the resultants of a
+    // homogeneous section with linear through-thickness distribution:
+    //
+    //     S_ab(z) = N_ab / h + z 12 M_ab / h^3,    S_a3 = Q_a / h,    S_33 = 0
+    const auto stress_at_thickness = [h, z](const ShellStressResultants& resultants) {
         const Vec3 plane_stress = resultants.membrane() / h
             + z * (Precision(12) / (h * h * h)) * resultants.moments();
         const Vec2 shear_stress = resultants.transverse_shear() / h;
 
-        Mat3 tensor = Mat3::Zero();
-        tensor(0, 0) = plane_stress(0);
-        tensor(1, 1) = plane_stress(1);
-        tensor(0, 1) = plane_stress(2);
-        tensor(1, 0) = plane_stress(2);
-        tensor(0, 2) = shear_stress(0);
-        tensor(2, 0) = shear_stress(0);
-        tensor(1, 2) = shear_stress(1);
-        tensor(2, 1) = shear_stress(1);
-        return tensor;
+        PK2Stress stress;
+        stress.set(Stress::Component::XX, plane_stress(0));
+        stress.set(Stress::Component::YY, plane_stress(1));
+        stress.set(Stress::Component::XY, plane_stress(2));
+        stress.set(Stress::Component::XZ, shear_stress(0));
+        stress.set(Stress::Component::YZ, shear_stress(1));
+        return stress;
     };
 
-    const Mat3 second_pk_base_global =
-        recovery_basis_global * stress_tensor(resultants_base) * recovery_basis_global.transpose();
-    const Mat3 second_pk_increment_global =
-        recovery_basis_global * stress_tensor(resultants_increment) * recovery_basis_global.transpose();
+    // Express both local PK2 stresses in the global basis, S_global = Q S Q^T,
+    // with the recovery basis Q holding the local axes as columns
+    const PK2Stress stress_base_global      = stress_at_thickness(resultants_base).transformed(recovery_basis_global, Mat3::Identity());
+    const PK2Stress stress_increment_global = stress_at_thickness(resultants_increment).transformed(recovery_basis_global, Mat3::Identity());
 
-    const Precision J0 = deformation_gradient_base.determinant();
+    const DeformationGradient deformation_base(deformation_gradient_base);
+    const Precision           J0 = deformation_base.jacobian();
     logging::error(J0 > Precision(0) && std::isfinite(J0),
         "ABDShellSection: invalid base deformation gradient during stress linearization, J = ", J0);
 
-    const Mat3 sigma_base =
-        deformation_gradient_base * second_pk_base_global * deformation_gradient_base.transpose() / J0;
+    // First-order continuation of sigma = J^-1 F S F^T about (F0, S0):
+    // sigma = sigma(F0, S0) + d sigma(dF, dS)
+    const Mat3 sigma = stress_base_global.to_cauchy(deformation_base).tensor()
+                     + stress_base_global.cauchy_increment(deformation_base,
+                                                           deformation_gradient_increment,
+                                                           stress_increment_global).tensor();
 
-    const Mat3 sigma_increment =
-        (deformation_gradient_increment * second_pk_base_global * deformation_gradient_base.transpose()
-       + deformation_gradient_base * second_pk_increment_global * deformation_gradient_base.transpose()
-       + deformation_gradient_base * second_pk_base_global * deformation_gradient_increment.transpose()) / J0
-       - (deformation_gradient_base.inverse() * deformation_gradient_increment).trace() * sigma_base;
-
-    const Mat3 sigma = sigma_base + sigma_increment;
     return CauchyStress(sigma).transformed(Mat3::Identity(), output_basis_global);
 }
 
