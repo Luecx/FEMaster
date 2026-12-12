@@ -225,12 +225,14 @@ void FRTShell<N>::physical_stress_strain_at(
     const EvaluationData& data,
     const Field*          target_temperature,
     const Vec6N&          displacement_increment,
-    Precision             r,
-    Precision             s,
+    Index                 ip,
     Precision             zeta,
     Vec6&                 strain_out,
     Vec6&                 stress_out
 ) const {
+    const ReferencePoint& point = reference_data().ip_points[ip];
+    const Precision r = point.r;
+    const Precision s = point.s;
     const Vec8 generalized_total_base = generalized_strain_at(data, Vec6N::Zero(), r, s);
     const Vec8 generalized_strain      = generalized_strain_at(data, displacement_increment, r, s);
     const Vec8 generalized_increment   = generalized_strain - generalized_total_base;
@@ -239,10 +241,6 @@ void FRTShell<N>::physical_stress_strain_at(
     // increment. The target and base stress anchors then cancel exactly, so
     // only the displacement-perturbed base stress needs to be recovered.
     const bool same_temperature = target_temperature == data.temperature;
-
-    const ReferencePoint* cached    = cached_reference_point(r, s);
-    const ReferencePoint  temporary = cached ? ReferencePoint{} : make_reference_point(r, s, Precision(0));
-    const ReferencePoint& point     = cached ? *cached : temporary;
 
     Vec8 generalized_base = generalized_total_base;
     generalized_base -= thermal_generalized_strain(
@@ -262,20 +260,7 @@ void FRTShell<N>::physical_stress_strain_at(
     const Mat3 deformation_gradient_increment =
         deformation_gradient_increment_at(data, displacement_increment, r, s, z);
 
-    const auto& points = reference_data().ip_points;
-    Index state_ip = 0;
-    Precision state_distance = (r - points[0].r) * (r - points[0].r) + (s - points[0].s) * (s - points[0].s);
-
-    for (Index ip = 1; ip < static_cast<Index>(points.size()); ++ip) {
-        const ReferencePoint& point = points[ip];
-        const Precision distance = (r - point.r) * (r - point.r) + (s - point.s) * (s - point.s);
-        if (distance < state_distance) {
-            state_ip       = ip;
-            state_distance = distance;
-        }
-    }
-
-    const Index      state_row = this->mp_index(state_ip, 0);
+    const Index      state_row = this->mp_index(ip, 0);
     const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
 
     const ShellGeneralizedStrain zero_increment(Vec8::Zero());
@@ -355,8 +340,6 @@ void FRTShell<N>::compute_stress_strain(
     const Field*     base_temperature
 ) {
     this->validate_stress_views(strain, stress);
-    const RowMatrix rst = this->stress_strain_ip_rst();
-    logging::error(rst.rows() == this->num_ip(), "FRTShell: invalid IP recovery coordinates");
 
     const Vec6N q0 = base_displacement
         ? element_displacement_vector(*base_displacement)
@@ -374,7 +357,7 @@ void FRTShell<N>::compute_stress_strain(
     const EvaluationData data = init_evaluation(
         state, base_temperature, true, true, false, true);
 
-    for (Eigen::Index point = 0; point < rst.rows(); ++point) {
+    for (Index point = 0; point < this->num_ip(); ++point) {
         Vec6 strain_value;
         Vec6 stress_value;
 
@@ -382,8 +365,7 @@ void FRTShell<N>::compute_stress_strain(
             data,
             target_temperature,
             delta,
-            rst(point, 0),
-            rst(point, 1),
+            point,
             zeta,
             strain_value,
             stress_value
@@ -408,21 +390,19 @@ void FRTShell<N>::compute_stress_strain(
 /** @brief Returns the cached in-plane IP-to-node recovery operator. */
 template<Index N>
 const RowMatrix& FRTShell<N>::extrapolation_matrix() {
-    const RowMatrix ip_rst = this->stress_strain_ip_rst();
-    const RowMatrix nodal_rst = this->stress_strain_nodal_rst();
     using math::ExtrapolationBasis;
 
     if constexpr (N == 3 || N == 6) {
         static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
             {ExtrapolationBasis::F1, ExtrapolationBasis::FR, ExtrapolationBasis::FS}
         );
         return E;
     } else if constexpr (N == 4) {
         static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
             {
                 ExtrapolationBasis::F1,
                 ExtrapolationBasis::FR,
@@ -433,8 +413,8 @@ const RowMatrix& FRTShell<N>::extrapolation_matrix() {
         return E;
     } else {
         static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
             {
                 ExtrapolationBasis::F1,
                 ExtrapolationBasis::FR,

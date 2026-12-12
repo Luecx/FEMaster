@@ -37,6 +37,23 @@ TEST(Data_Field, InitAndAccess) {
     EXPECT_DOUBLE_EQ(field(0, 0), 1.0);
 }
 
+TEST(Data_Field, LocalViewsShareStorage) {
+    model::Field field("F", model::FieldDomain::ELEMENT_IP, 5, 3);
+    auto view = field.view(1, 2);
+    ASSERT_TRUE(static_cast<bool>(view));
+    EXPECT_EQ(view.domain, model::FieldDomain::ELEMENT_IP);
+    EXPECT_EQ(view.rows, 2);
+    EXPECT_EQ(view.components, 3);
+    view(1, 2) = 7.0;
+    EXPECT_DOUBLE_EQ(field(2, 2), 7.0);
+    EXPECT_DOUBLE_EQ(field(0, 2), 0.0);
+    EXPECT_DOUBLE_EQ(field(3, 2), 0.0);
+    const auto& const_field = field;
+    const auto read = const_field.view(2, 1);
+    EXPECT_DOUBLE_EQ(read(0, 2), 7.0);
+    EXPECT_FALSE(static_cast<bool>(field.view(5, 0)));
+}
+
 TEST(Data_Dict, StringDictAndRegion) {
     model::Dict<model::NodeRegion> dict;
 

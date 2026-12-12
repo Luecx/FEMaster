@@ -580,8 +580,7 @@ struct FRTShell : ShellElement<N> {
         const EvaluationData& data,
         const Field*          target_temperature,
         const Vec6N&          displacement_increment,
-        Precision             r,
-        Precision             s,
+        Index                 ip,
         Precision             zeta,
         Vec6&                 strain_out,
         Vec6&                 stress_out

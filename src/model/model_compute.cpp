@@ -37,6 +37,19 @@
 namespace fem::model {
 namespace {
 
+/** @brief Allocates IP stress storage, including models without integration points. */
+Field create_ip_stress_field(ModelData& data, const std::string& name) {
+    if (data.field_rows(FieldDomain::ELEMENT_IP) > 0)
+        return data.create_field_(name, FieldDomain::ELEMENT_IP, 6, true);
+
+    Field field;
+    field.name = name;
+    field.domain = FieldDomain::ELEMENT_IP;
+    field.components = 6;
+    field.values = FieldMatrix(0, 6);
+    return field;
+}
+
 /** @brief Projects integration-point results to the requested output domain. */
 Field project_stress_field(ModelData& data, Field ip, FieldDomain domain,
                            const std::string& suffix) {
@@ -53,7 +66,7 @@ Field project_stress_field(ModelData& data, Field ip, FieldDomain domain,
             const auto& element = data.elements[elem_idx];
             if (!element) return;
             auto sel = element->as<StructuralElement>();
-            if (!sel || sel->num_ip() == 0 || sel->extrapolation_matrix().size() == 0) return;
+            if (!sel || sel->num_ip() == 0 || !ip.has_valid_row(sel->elem_ip_offset)) return;
             const auto source = static_cast<const Field&>(ip).view(sel->elem_ip_offset, sel->num_ip());
             Eigen::Map<const RowMatrix> values(source.values.data(), source.rows, source.components);
             if (average) {
@@ -66,6 +79,7 @@ Field project_stress_field(ModelData& data, Field ip, FieldDomain domain,
                 result = (weights.transpose() * values) / weights.sum();
             } else {
                 const RowMatrix& E = sel->extrapolation_matrix();
+                if (E.size() == 0) return;
                 logging::error(E.rows() == sel->n_nodes() && E.cols() == source.rows,
                                "Invalid extrapolation matrix for element ", sel->label());
                 const auto dest = output.view(sel->elem_nodal_offset, sel->n_nodes());
@@ -94,15 +108,15 @@ std::tuple<Field, Field> Model::compute_stress(
     FieldDomain  domain
 ) {
     const Index element_count = static_cast<Index>(_data->elements.size());
-    Field stress = _data->create_field_("ELEMENT_IP_STRESS", FieldDomain::ELEMENT_IP, 6, true);
-    Field strain = _data->create_field_("ELEMENT_IP_STRAIN", FieldDomain::ELEMENT_IP, 6, true);
+    Field stress = create_ip_stress_field(*_data, "ELEMENT_IP_STRESS");
+    Field strain = create_ip_stress_field(*_data, "ELEMENT_IP_STRAIN");
 
     parallel::for_index(element_count, global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
             const auto& element = _data->elements[elem_idx];
             if (!element) return;
             auto sel = element->as<StructuralElement>();
-            if (!sel || sel->extrapolation_matrix().size() == 0) return;
+            if (!sel || sel->num_ip() == 0) return;
             sel->compute_stress_strain(
                 strain.view(sel->elem_ip_offset, sel->num_ip()),
                 stress.view(sel->elem_ip_offset, sel->num_ip()),
@@ -176,15 +190,15 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
     FieldDomain  domain
 ) {
     const Index element_count = static_cast<Index>(_data->elements.size());
-    Field top = _data->create_field_("ELEMENT_IP_STRESS_TOP", FieldDomain::ELEMENT_IP, 6, true);
-    Field bot = _data->create_field_("ELEMENT_IP_STRESS_BOT", FieldDomain::ELEMENT_IP, 6, true);
+    Field top = create_ip_stress_field(*_data, "ELEMENT_IP_STRESS_TOP");
+    Field bot = create_ip_stress_field(*_data, "ELEMENT_IP_STRESS_BOT");
 
     parallel::for_index(element_count, global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
             const auto& element = _data->elements[elem_idx];
             if (!element) return;
             auto sel = element->as<StructuralElement>();
-            if (!sel || sel->extrapolation_matrix().size() == 0) return;
+            if (!sel || sel->num_ip() == 0) return;
             sel->compute_stress_strain({},
                 bot.view(sel->elem_ip_offset, sel->num_ip()),
                 target_displacement, target_temperature, Precision(-1),

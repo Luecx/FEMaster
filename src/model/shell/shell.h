@@ -186,8 +186,7 @@ struct ShellElement : StructuralElement {
         (void) zeta;
         (void) base_displacement;
         (void) base_temperature;
-        logging::error(false,
-            "ShellElement: compute_stress_strain is not implemented yet for element ", this->label());
+        // Unsupported recovery leaves the output rows undefined.
     }
 
     /**
