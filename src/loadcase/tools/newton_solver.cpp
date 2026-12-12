@@ -1,5 +1,5 @@
 /**
- * @file newton_solver.ipp
+ * @file newton_solver.cpp
  * @brief Implements the generic callback-based Newton solver.
  *
  * The implementation performs residual and tangent evaluation, solution of the
@@ -22,15 +22,17 @@
  * @date 26.07.2026
  */
 
-#include "../core/logging.h"
+#include "newton_solver.h"
 
-#include <Eigen/LU>
+#include "../../core/logging.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace fem::math {
+namespace fem {
+namespace loadcase {
+namespace tools {
 
 /**
  * Solves a nonlinear algebraic system using Newton iterations.
@@ -86,7 +88,7 @@ namespace fem::math {
  * @param evaluate Callback assembling residual and tangent at a supplied state.
  * @param linear_solve Callback solving the linearized Newton system.
  * @param residual_norm Callback computing the convergence norm of the residual.
- * @param correction_norm Optional correction norm; empty uses residual-only convergence.
+ * @param correction_norm Callback computing the norm of an accepted correction.
  * @param on_iteration Optional reporting callback invoked after every completed
  *                     Newton iteration and for convergence detected before a
  *                     new linear solve.
@@ -98,9 +100,8 @@ namespace fem::math {
  * @return `true` when both convergence tolerances are satisfied, otherwise
  *         `false`.
  */
-template<typename VectorType, typename MatrixType>
-bool NewtonSolver<VectorType, MatrixType>::solve(
-    VectorType&           x,
+bool NewtonSolver::solve(
+    DynamicVector&           x,
     const Evaluate&          evaluate,
     const LinearSolve&       linear_solve,
     const Norm&              residual_norm,
@@ -113,7 +114,7 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
         "NewtonSolver requires maximum_iterations > 0");
     logging::error(residual_tolerance > Precision(0),
         "NewtonSolver requires residual_tolerance > 0");
-    logging::error(!correction_norm || correction_tolerance > Precision(0),
+    logging::error(correction_tolerance > Precision(0),
         "NewtonSolver requires correction_tolerance > 0");
     logging::error(convergence_check_start > 0,
         "NewtonSolver requires convergence_check_start > 0");
@@ -151,6 +152,8 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
         "NewtonSolver requires a linear solve callback");
     logging::error(static_cast<bool>(residual_norm),
         "NewtonSolver requires a residual norm callback");
+    logging::error(static_cast<bool>(correction_norm),
+        "NewtonSolver requires a correction norm callback");
 
     // Remove all diagnostics and failure flags left by a previous nonlinear
     // solve using the same solver object
@@ -158,8 +161,8 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
 
     // Reuse the residual and tangent objects across Newton iterations to allow
     // the supplied evaluation callback to reuse their allocated storage
-    VectorType residual{};
-    MatrixType  tangent{};
+    DynamicVector residual{};
+    SparseMatrix  tangent{};
 
     // Perform at most the configured number of Newton iterations
     for (Index iteration = 1; iteration <= maximum_iterations; ++iteration) {
@@ -206,7 +209,7 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
             iteration > 1 && last_correction_norm_ <= correction_tolerance;
 
         if (first_iteration_converged ||
-            (residual_converged && (!correction_norm || correction_converged))) {
+            (residual_converged && correction_converged)) {
             last_step_length_ = Precision(0);
 
             if (on_iteration) {
@@ -242,7 +245,7 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
 
         // Solve the caller-defined linearized Newton system
         solve_timer.start();
-        const VectorType full_correction = linear_solve(tangent, residual);
+        const DynamicVector full_correction = linear_solve(tangent, residual);
         solve_timer.stop();
 
         logging::error(!check_finite || full_correction.allFinite(),
@@ -251,7 +254,7 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
         // Without line search, the complete Newton correction is accepted
         // immediately
         Precision     accepted_step_length   = Precision(1);
-        VectorType accepted_correction    = full_correction;
+        DynamicVector accepted_correction    = full_correction;
         bool          step_accepted          = !line_search_enabled;
         Index         line_search_iterations = 0;
 
@@ -268,8 +271,8 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
             // Trial acceptance only needs the residual norm. A tangent object
             // is kept for the backwards-compatible path where no residual-only
             // callback has been supplied by the nonlinear strategy.
-            VectorType trial_residual{};
-            MatrixType  trial_tangent{};
+            DynamicVector trial_residual{};
+            SparseMatrix  trial_tangent{};
 
             // Indicates whether an external transactional trial state has been
             // opened and still requires commit or rollback
@@ -305,7 +308,7 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
              * the infinite trial norm is returned.
              */
             const auto evaluate_trial = [&](Precision step_length) {
-                const VectorType trial_state = x + step_length * full_correction;
+                const DynamicVector trial_state = x + step_length * full_correction;
 
                 try {
                     // Open a fresh trial transaction before evaluating the
@@ -431,9 +434,7 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
         // Store the accepted step length and evaluate the problem-specific
         // correction measure before updating the nonlinear state
         last_step_length_     = accepted_step_length;
-        last_correction_norm_ = correction_norm
-            ? correction_norm(x, accepted_correction)
-            : accepted_correction.norm();
+        last_correction_norm_ = correction_norm(x, accepted_correction);
 
         logging::error(!check_finite || std::isfinite(last_correction_norm_),
             "NewtonSolver: correction norm is NaN or Inf");
@@ -465,61 +466,12 @@ bool NewtonSolver<VectorType, MatrixType>::solve(
 }
 
 /**
- * @brief Solves a dense local system with optional kinematic admissibility.
- *
- * Adapts the local callback to the common Newton kernel. Rejected line-search
- * trials never request a Jacobian, and invalid states are not evaluated.
- * The Jacobian scale is updated only by a full evaluation at an accepted state.
- */
-template<typename VectorType, typename MatrixType>
-bool NewtonSolver<VectorType, MatrixType>::solve(
-    VectorType& x,
-    const EvaluateLocal& evaluate,
-    const Admissible& admissible
-) {
-    logging::error(static_cast<bool>(evaluate),
-        "NewtonSolver requires a local evaluate callback");
-
-    Precision scale = 1;
-
-    return solve(
-        x,
-        [&](const VectorType& state, VectorType& r, MatrixType& J) {
-            logging::error(!admissible || admissible(state),
-                "NewtonSolver: inadmissible local state");
-
-            evaluate(state, r, &J);
-
-            scale = J.diagonal().cwiseAbs().maxCoeff();
-            logging::error(scale > Precision(0) && std::isfinite(scale),
-                "NewtonSolver: invalid local Jacobian scale");
-        },
-        [](const MatrixType& J, const VectorType& r) -> VectorType {
-            return -J.partialPivLu().solve(r);
-        },
-        [&](const VectorType& r) { return r.norm() / scale; },
-        {},
-        {},
-        [&](const VectorType& state, VectorType& r) {
-            if (admissible && !admissible(state)) {
-                r = VectorType::Constant(state.size(),
-                    std::numeric_limits<Precision>::infinity());
-                return;
-            }
-
-            evaluate(state, r, nullptr);
-        }
-    );
-}
-
-/**
  * Returns the number of residual evaluations performed by the most recent
  * nonlinear solve.
  *
  * @return Number of completed Newton iterations.
  */
-template<typename VectorType, typename MatrixType>
-Index NewtonSolver<VectorType, MatrixType>::iterations() const {
+Index NewtonSolver::iterations() const {
     return iterations_;
 }
 
@@ -531,8 +483,7 @@ Index NewtonSolver<VectorType, MatrixType>::iterations() const {
  *
  * @return Last accepted line-search step length.
  */
-template<typename VectorType, typename MatrixType>
-Precision NewtonSolver<VectorType, MatrixType>::last_step_length() const {
+Precision NewtonSolver::last_step_length() const {
     return last_step_length_;
 }
 
@@ -545,8 +496,7 @@ Precision NewtonSolver<VectorType, MatrixType>::last_step_length() const {
  *
  * @return Null-terminated failure-reason identifier.
  */
-template<typename VectorType, typename MatrixType>
-const char* NewtonSolver<VectorType, MatrixType>::failure_reason() const {
+const char* NewtonSolver::failure_reason() const {
     if (failed_by_divergence_) {
         return "DIVERGENCE";
     }
@@ -576,8 +526,7 @@ const char* NewtonSolver<VectorType, MatrixType>::failure_reason() const {
  * Configuration values and callback objects remain unchanged so the solver can
  * be reused with the same numerical settings.
  */
-template<typename VectorType, typename MatrixType>
-void NewtonSolver<VectorType, MatrixType>::reset_state_() {
+void NewtonSolver::reset_state_() {
     // Reset iteration and convergence diagnostics
     iterations_ = 0;
 
@@ -606,8 +555,7 @@ void NewtonSolver<VectorType, MatrixType>::reset_state_() {
  * Stores the previously evaluated residual norm before the current norm is
  * assigned.
  */
-template<typename VectorType, typename MatrixType>
-void NewtonSolver<VectorType, MatrixType>::update_residual_history_() {
+void NewtonSolver::update_residual_history_() {
     previous_residual_norm_ = last_residual_norm_;
 }
 
@@ -633,8 +581,7 @@ void NewtonSolver<VectorType, MatrixType>::update_residual_history_() {
  * has failed to decrease by at least the configured amount across the whole
  * sequence.
  */
-template<typename VectorType, typename MatrixType>
-void NewtonSolver<VectorType, MatrixType>::update_failure_state_() {
+void NewtonSolver::update_failure_state_() {
     const Precision epsilon = std::numeric_limits<Precision>::epsilon();
 
     // CalculiX-inspired convergence-rate forecast.
@@ -708,8 +655,7 @@ void NewtonSolver<VectorType, MatrixType>::update_failure_state_() {
  * or one tiny correction while still cutting increments that are demonstrably
  * wasting nonlinear iterations.
  */
-template<typename VectorType, typename MatrixType>
-bool NewtonSolver<VectorType, MatrixType>::should_stop_early_() {
+bool NewtonSolver::should_stop_early_() {
     if (!early_failure_detection) {
         return false;
     }
@@ -765,4 +711,6 @@ bool NewtonSolver<VectorType, MatrixType>::should_stop_early_() {
     return false;
 }
 
-} // namespace fem::math
+} // namespace tools
+} // namespace loadcase
+} // namespace fem

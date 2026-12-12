@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "../../math/newton_solver.h"
+#include "newton_solver.h"
 #include "nonlinear_increment_manager.h"
 
 #include <functional>
@@ -121,7 +121,7 @@ public:
     )>;
 
     // Transaction callback for stateful nonlinear subsystems
-    using TrialCallback = math::NewtonSolver<>::TrialCallback;
+    using TrialCallback = NewtonSolver::TrialCallback;
 
     // Optional post-convergence update for discontinuous nonlinear state. It
     // returns true when the active set is already consistent with the converged
@@ -154,7 +154,7 @@ public:
 
 private:
     // Newton iteration machinery and last accepted equilibrium path state
-    math::NewtonSolver<> newton_;
+    NewtonSolver newton_;
 
     DynamicVector q_accepted_;
     Precision     lambda_accepted_ = Precision(0);

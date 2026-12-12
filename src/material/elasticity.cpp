@@ -14,8 +14,6 @@
 
 #include "elasticity.h"
 
-#include "../math/newton_solver.h"
-
 #include "../continuum/kinematics/cauchy_green_right.h"
 #include "../continuum/strain/strain_green_lagrange.h"
 #include "../continuum/stress/stress_pk2.h"
@@ -23,13 +21,18 @@
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
 
+#include <cmath>
+#include <stdexcept>
+
 namespace fem::material {
 
+/** @brief Returns the default number of material history variables. */
 Index Elasticity::state_size() const {
     // Stateless materials do not require any history variables.
     return 0;
 }
 
+/** @brief Initializes the default stateless material history. */
 void Elasticity::initialize_state(Precision* state) const {
     // Nothing to initialize unless the material provides its own history.
     (void) state;
@@ -128,9 +131,10 @@ void Elasticity::evaluate_uniaxial_stress(
  *     dE = -A^T (A D A^T)^-1 A S,
  *     D_red = D - D A^T (A D A^T)^-1 A D.
  *
- * The initial metric is repaired if necessary, and Newton steps are halved
- * until the metric is positive definite and the residual decreases or
- * converges. Each trial starts from the same committed material history.
+ * The initial metric is repaired if necessary. Full Newton steps are tried
+ * first and halved only if the metric or material response is invalid, or the
+ * free-stress residual fails to decrease. Every evaluation starts from the
+ * same committed material history.
  * Symmetrization is performed only after condensation of the exact tangent.
  *
  * @param strain Prescribed Green-Lagrange strain; free entries are start values.
@@ -177,63 +181,73 @@ void Elasticity::evaluate_reduced(
             "Elasticity: no admissible initial metric for stress reduction");
     }
 
-    // Split the strain into fixed prescribed components Ep and unknown free
-    // components q. A has orthonormal rows, so P = I - A^T A projects onto
-    // the prescribed subspace without modifying its components.
-    const Mat6 P = Mat6::Identity() - A.transpose() * A;
-    const Vec6 Ep = P * E;
-    Vector q = A * E;
+    constexpr Index max_iterations = 50;
+    constexpr Index max_halvings = 20;
+    constexpr Precision tolerance = Precision(1e-10);
 
-    // Full material tangent D = dS/dE at the current Newton state.
+    // Evaluate the starting state. Every trial below uses the same old_state;
+    // a successful evaluation overwrites the separate output history row.
     Mat6 D;
+    evaluate_impl(GreenLagrangeStrain(E), old_state, new_state, stress, &D);
 
-    // Reconstruct E(q) = Ep + A^T q; only q changes during Newton.
-    const auto strain_at = [&](const Vector& q) {
-        return GreenLagrangeStrain(Vec6(Ep + A.transpose() * q));
-    };
+    // Solve A S(E) = 0 by Newton iteration directly on the full strain vector.
+    // The correction lies in the range of A^T, so prescribed strains stay fixed.
+    for (Index i = 0; ; ++i) {
+        const Vector r = A * stress.voigt();
+        const Matrix J = A * D * A.transpose();
+        const Precision norm = r.norm();
+        const Precision scale = J.diagonal().cwiseAbs().maxCoeff();
 
-    // Define the local nonlinear system r(q) = A S(E(q)) = 0.
-    // The chain rule gives J = dr/dq = A D A^T.
-    const auto evaluate = [&](const Vector& q, Vector& r, Matrix* J) {
-        PK2Stress S;
+        logging::error(std::isfinite(norm) && J.allFinite() && scale > Precision(0),
+            "Elasticity: invalid stress reduction residual or tangent");
 
-        // Line-search trials request only stresses (J == nullptr), so they
-        // must not overwrite the material history or the full tangent D.
-        // Every constitutive evaluation starts from the same old_state.
-        evaluate_impl(
-            strain_at(q), old_state, J ? new_state : nullptr,
-            S, J ? &D : nullptr
-        );
-
-        // Extract the stress components that must vanish.
-        r = A * S.voigt();
-
-        if (J) {
-            // Retain the full stress and tangent at the current Newton state.
-            stress = S;
-            *J = A * D * A.transpose();
+        // Scale the stress residual by the local stiffness to remove units.
+        if (norm <= tolerance * scale) {
+            break;
         }
-    };
 
-    // Use the dense Newton overload with stiffness-scaled residual convergence.
-    // The iteration budget allows a convergence check after 50 corrections.
-    // Global early-failure heuristics are not needed for this local solve.
-    math::NewtonSolver<Vector, Matrix> solver;
-    solver.maximum_iterations = 51;
-    solver.residual_tolerance = Precision(1e-10);
-    solver.maximum_line_search_iterations = 20;
-    solver.early_failure_detection = false;
+        // Check convergence again after the last permitted correction.
+        logging::error(i < max_iterations,
+            "Elasticity: stress reduction did not converge within ", max_iterations, " iterations");
 
-    // Solve for q while rejecting trial strains with a non-positive-definite
-    // metric C = I + 2E before evaluating the material law.
-    const bool converged = solver.solve(
-        q, evaluate,
-        [&](const Vector& q) { return strain_at(q).is_valid(); }
-    );
+        const Vec6 dE = -A.transpose() * J.partialPivLu().solve(r);
+        logging::error(dE.allFinite(), "Elasticity: invalid stress reduction correction");
 
-    // Do not return an unconverged constitutive response.
-    logging::error(converged,
-        "Elasticity: stress reduction failed: ", solver.failure_reason());
+        // Try the full Newton step first. Halve it only if the trial is invalid
+        // or fails to reduce the free stresses. Reuse the accepted tangent and
+        // stress at the next iteration instead of evaluating them again.
+        bool accepted = false;
+        Precision alpha = 1;
+
+        for (Index k = 0; k < max_halvings; ++k, alpha *= Precision(0.5)) {
+            const Vec6 trial = E + alpha * dE;
+            const GreenLagrangeStrain trial_strain(trial);
+
+            if (!trial_strain.is_valid()) {
+                continue;
+            }
+
+            try {
+                evaluate_impl(trial_strain, old_state, new_state, stress, &D);
+            } catch (const std::runtime_error&) {
+                // A failed constitutive return map is also an invalid trial.
+                continue;
+            }
+
+            const Precision trial_norm = (A * stress.voigt()).norm();
+            if (D.allFinite() && std::isfinite(trial_norm) &&
+                (trial_norm < norm || trial_norm <= tolerance * scale)) {
+                E = trial;
+                accepted = true;
+                break;
+            }
+        }
+
+        logging::error(accepted, "Elasticity: stress reduction line search failed");
+    }
+
+    // Project onto the prescribed components to enforce exact zeros.
+    const Mat6 P = Mat6::Identity() - A.transpose() * A;
 
     // Remove the remaining numerical residual from the free stresses.
     stress = PK2Stress(Vec6(P * stress.voigt()));

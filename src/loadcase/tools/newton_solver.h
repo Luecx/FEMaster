@@ -33,12 +33,14 @@
 
 #pragma once
 
-#include "../core/timer.h"
-#include "../core/types_eig.h"
+#include "../../core/timer.h"
+#include "../../core/types_eig.h"
 
 #include <functional>
 
-namespace fem::math {
+namespace fem {
+namespace loadcase {
+namespace tools {
 
 /**
  * @brief Generic Newton solver for nonlinear algebraic systems.
@@ -94,55 +96,43 @@ namespace fem::math {
  * A solver object may be reused for multiple nonlinear solves. Diagnostic and
  * failure state is reset at the beginning of every call to `solve`.
  */
-template<typename VectorType = DynamicVector, typename MatrixType = SparseMatrix>
 class NewtonSolver {
 public:
     // Residual and tangent evaluation at the supplied nonlinear state. The
     // callback must overwrite both output objects with the system associated
     // with the current state vector.
     using Evaluate = std::function<void(
-        const VectorType& x,
-        VectorType&       residual,
-        MatrixType&        tangent
+        const DynamicVector& x,
+        DynamicVector&       residual,
+        SparseMatrix&        tangent
     )>;
-
-    // Dense local-system callback: a null Jacobian requests only residuals.
-    using EvaluateLocal = std::function<void(
-        const VectorType& x,
-        VectorType& residual,
-        MatrixType* jacobian
-    )>;
-
-    // Optional admissibility predicate for local states and line-search trials.
-    using Admissible = std::function<bool(const VectorType& x)>;
 
     // Residual-only evaluation at a supplied nonlinear trial state. Line search
     // uses this optional callback when available because trial acceptance only
     // depends on the residual norm, not on a freshly assembled tangent.
     using EvaluateResidual = std::function<void(
-        const VectorType& x,
-        VectorType&       residual
+        const DynamicVector& x,
+        DynamicVector&       residual
     )>;
 
     // Linearized-system solution. The callback returns the correction applied
     // directly to the current state through x += dx.
-    using LinearSolve = std::function<VectorType(
-        const MatrixType&  tangent,
-        const VectorType& residual
+    using LinearSolve = std::function<DynamicVector(
+        const SparseMatrix&  tangent,
+        const DynamicVector& residual
     )>;
 
     // Problem-specific residual convergence measure
     using Norm = std::function<Precision(
-        const VectorType& vector
+        const DynamicVector& vector
     )>;
 
-    // Optional correction convergence measure; empty selects residual-only convergence.
-    // The current state is
+    // Problem-specific correction convergence measure. The current state is
     // supplied in addition to the accepted correction so relative displacement
     // or solution norms can be evaluated.
     using CorrectionNorm = std::function<Precision(
-        const VectorType& x,
-        const VectorType& dx
+        const DynamicVector& x,
+        const DynamicVector& dx
     )>;
 
     // Per-iteration reporting callback. When convergence is detected before a
@@ -209,22 +199,13 @@ public:
     // converged solution on success and the last accepted Newton state on
     // failure.
     bool solve(
-        VectorType&           x,
+        DynamicVector&           x,
         const Evaluate&          evaluate,
         const LinearSolve&       linear_solve,
         const Norm&              residual_norm,
         const CorrectionNorm&    correction_norm,
         const IterationCallback& on_iteration = {},
         const EvaluateResidual&  evaluate_residual = {}
-    );
-
-    // Dense local solve using pivoted LU and residual-only convergence.
-    // The residual norm is scaled by the maximum absolute Jacobian diagonal,
-    // frozen during each line search. The final evaluation includes the Jacobian.
-    bool solve(
-        VectorType& x,
-        const EvaluateLocal& evaluate,
-        const Admissible& admissible = {}
     );
 
     // Diagnostics required by nonlinear path controllers
@@ -271,6 +252,6 @@ private:
     bool should_stop_early_();
 };
 
-} // namespace fem::math
-
-#include "newton_solver.ipp"
+} // namespace tools
+} // namespace loadcase
+} // namespace fem
