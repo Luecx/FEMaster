@@ -13,6 +13,7 @@
 #include "deformation_gradient.h"
 #include "../../core/logging.h"
 
+#include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
 #include <Eigen/LU>
 
@@ -41,6 +42,11 @@ const Mat3& CauchyGreen::tensor() const {
 
 Mat3& CauchyGreen::tensor() {
     return tensor_;
+}
+
+/** @brief Checks whether the symmetric metric is finite and positive definite. */
+bool CauchyGreen::is_positive_definite() const {
+    return tensor_.allFinite() && Eigen::LLT<Mat3>(tensor_).info() == Eigen::Success;
 }
 
 /**

@@ -50,6 +50,9 @@ struct CauchyGreen {
     [[nodiscard]] const Mat3& tensor() const;
     [[nodiscard]] Mat3&       tensor();
 
+    // Checks whether the symmetric metric is finite and positive definite.
+    [[nodiscard]] bool is_positive_definite() const;
+
     // Returns the volume ratio J = sqrt(det)
     [[nodiscard]] Precision           jacobian()   const;
 

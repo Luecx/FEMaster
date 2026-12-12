@@ -20,6 +20,16 @@ namespace {
 using namespace fem;
 
 struct StatefulElasticity final : material::Elasticity {
+    void evaluate_impl(
+        const GreenLagrangeStrain&,
+        const Precision*,
+        Precision*,
+        PK2Stress&,
+        Mat6*
+    ) const override {
+        FAIL() << "State management test must not evaluate material response";
+    }
+
     Index state_size() const override {
         return 3;
     }

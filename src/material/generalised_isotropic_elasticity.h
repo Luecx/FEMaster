@@ -45,12 +45,13 @@ struct GeneralisedIsotropicElasticity : Elasticity {
 
     // Finite-strain response with the identical constant material operator,
     // interpreted as the mapping from Green-Lagrange strain to PK2 stress.
-protected:
-    void evaluate_exact(const GreenLagrangeStrain& strain,
-                  const Precision*           old_state,
-                  Precision*                 new_state,
-                  PK2Stress&                 stress,
-                  Mat6*                      tangent) const override;
+    void evaluate_impl(
+        const GreenLagrangeStrain& strain,
+        const Precision* old_state,
+        Precision* new_state,
+        PK2Stress& stress,
+        Mat6* tangent
+    ) const override;
 
 private:
 
