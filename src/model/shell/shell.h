@@ -142,6 +142,14 @@ struct ShellElement : StructuralElement {
         return res;
     }
 
+    DynamicVector integration_weights() override {
+        const auto& scheme = integration_scheme();
+        DynamicVector weights(scheme.count());
+        for (Index ip = 0; ip < scheme.count(); ++ip)
+            weights(ip) = scheme.get_point(ip).w;
+        return weights;
+    }
+
     Index num_ip() const override {
         return integration_scheme().count();
     }
@@ -163,11 +171,11 @@ struct ShellElement : StructuralElement {
     }
 
     void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
+        FieldView        strain,
+        FieldView        stress,
         const Field&     target_displacement,
         const Field*     target_temperature,
-        const RowMatrix& rst,
+        Precision        zeta,
         const Field*     base_displacement,
         const Field*     base_temperature
     ) override {
@@ -175,7 +183,7 @@ struct ShellElement : StructuralElement {
         (void) stress;
         (void) target_displacement;
         (void) target_temperature;
-        (void) rst;
+        (void) zeta;
         (void) base_displacement;
         (void) base_temperature;
         logging::error(false,

@@ -346,24 +346,17 @@ void FRTShell<N>::physical_stress_strain_at(
  */
 template<Index N>
 void FRTShell<N>::compute_stress_strain(
-    Field*           strain,
-    Field*           stress,
+    FieldView        strain,
+        FieldView        stress,
     const Field&     target_displacement,
     const Field*     target_temperature,
-    const RowMatrix& rst,
+    Precision        zeta,
     const Field*     base_displacement,
     const Field*     base_temperature
 ) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
-
-    logging::error(strain != nullptr || stress != nullptr,
-        "FRTShell: compute_stress_strain requires at least one output field");
-    logging::error((!strain || strain->domain == FieldDomain::ELEMENT_NODAL)
-                && (!stress || stress->domain == FieldDomain::ELEMENT_NODAL),
-        "FRTShell: stress/strain recovery requires ELEMENT_NODAL output");
-    logging::error(rst.cols() >= 3,
-        "FRTShell: stress/strain coordinates require r, s and t columns");
+    this->validate_stress_views(strain, stress);
+    const RowMatrix rst = this->stress_strain_ip_rst();
+    logging::error(rst.rows() == this->num_ip(), "FRTShell: invalid IP recovery coordinates");
 
     const Vec6N q0 = base_displacement
         ? element_displacement_vector(*base_displacement)
@@ -391,24 +384,69 @@ void FRTShell<N>::compute_stress_strain(
             delta,
             rst(point, 0),
             rst(point, 1),
-            rst(point, 2),
+            zeta,
             strain_value,
             stress_value
         );
 
-        const Index row = offset + point;
+        const Index row = point;
 
         if (strain) {
-            for (Index component = 0; component < strain->components; ++component) {
-                (*strain)(row, component) = component < 6 ? strain_value(component) : Precision(0);
+            for (Index component = 0; component < strain.components; ++component) {
+                strain(row, component) = component < 6 ? strain_value(component) : Precision(0);
             }
         }
 
         if (stress) {
-            for (Index component = 0; component < stress->components; ++component) {
-                (*stress)(row, component) = component < 6 ? stress_value(component) : Precision(0);
+            for (Index component = 0; component < stress.components; ++component) {
+                stress(row, component) = component < 6 ? stress_value(component) : Precision(0);
             }
         }
+    }
+}
+
+/** @brief Returns the cached in-plane IP-to-node recovery operator. */
+template<Index N>
+const RowMatrix& FRTShell<N>::extrapolation_matrix() {
+    const RowMatrix ip_rst = this->stress_strain_ip_rst();
+    const RowMatrix nodal_rst = this->stress_strain_nodal_rst();
+    using math::ExtrapolationBasis;
+
+    if constexpr (N == 3 || N == 6) {
+        static const RowMatrix E = math::extrapolate(
+            ip_rst,
+            nodal_rst,
+            {ExtrapolationBasis::F1, ExtrapolationBasis::FR, ExtrapolationBasis::FS}
+        );
+        return E;
+    } else if constexpr (N == 4) {
+        static const RowMatrix E = math::extrapolate(
+            ip_rst,
+            nodal_rst,
+            {
+                ExtrapolationBasis::F1,
+                ExtrapolationBasis::FR,
+                ExtrapolationBasis::FS,
+                ExtrapolationBasis::FRS
+            }
+        );
+        return E;
+    } else {
+        static const RowMatrix E = math::extrapolate(
+            ip_rst,
+            nodal_rst,
+            {
+                ExtrapolationBasis::F1,
+                ExtrapolationBasis::FR,
+                ExtrapolationBasis::FS,
+                ExtrapolationBasis::FRR,
+                ExtrapolationBasis::FSS,
+                ExtrapolationBasis::FRS,
+                ExtrapolationBasis::FRRS,
+                ExtrapolationBasis::FSSR
+            }
+        );
+        return E;
     }
 }
 
@@ -454,7 +492,6 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
     if (!has_j2) return false;
 
     const RowMatrix ip_rst    = this->stress_strain_ip_rst();
-    const RowMatrix nodal_rst = this->stress_strain_nodal_rst();
     RowMatrix ip_peeq         = RowMatrix::Zero(ip_rst.rows(), 1);
 
     // A virgin J2 shell has zero accumulated plastic strain before nonlinear
@@ -481,48 +518,7 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
         }
     }
 
-    // Reconstruct the reduced scalar field at the natural shell nodes. The
-    // operator depends only on topology and quadrature, so build it once per
-    // concrete FRT shell topology instead of refactorizing it for every element.
-    using math::ExtrapolationBasis;
-    RowMatrix nodal_peeq;
-
-    if constexpr (N == 3 || N == 6) {
-        static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
-            {ExtrapolationBasis::F1, ExtrapolationBasis::FR, ExtrapolationBasis::FS}
-        );
-        nodal_peeq = E * ip_peeq;
-    } else if constexpr (N == 4) {
-        static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
-            {
-                ExtrapolationBasis::F1,
-                ExtrapolationBasis::FR,
-                ExtrapolationBasis::FS,
-                ExtrapolationBasis::FRS
-            }
-        );
-        nodal_peeq = E * ip_peeq;
-    } else {
-        static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
-            {
-                ExtrapolationBasis::F1,
-                ExtrapolationBasis::FR,
-                ExtrapolationBasis::FS,
-                ExtrapolationBasis::FRR,
-                ExtrapolationBasis::FSS,
-                ExtrapolationBasis::FRS,
-                ExtrapolationBasis::FRRS,
-                ExtrapolationBasis::FSSR
-            }
-        );
-        nodal_peeq = E * ip_peeq;
-    }
+    const RowMatrix nodal_peeq = this->extrapolation_matrix() * ip_peeq;
     for (Index node = 0; node < N; ++node) {
         peeq(offset + node, 0) = nodal_peeq(node, 0);
     }

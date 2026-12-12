@@ -58,9 +58,17 @@ struct SolidElement : StructuralElement, ThermalElement{
 protected:
     // Topology-specific reference-space recovery from constitutive integration
     // points to element nodes. Concrete solids cache this constant matrix.
-    virtual const RowMatrix& extrapolation_matrix() = 0;
+    const RowMatrix& extrapolation_matrix() override = 0;
 
 public:
+    DynamicVector integration_weights() override {
+        const auto& scheme = integration_scheme_stiffness();
+        DynamicVector weights(scheme.count());
+        for (Index ip = 0; ip < scheme.count(); ++ip)
+            weights(ip) = scheme.get_point(ip).w;
+        return weights;
+    }
+
     // Construct the persistent connectivity; the model supplies section and field bindings
     SolidElement(Index elem_id, std::array<Index, N> node_ids)
         : StructuralElement(elem_id),
@@ -226,11 +234,11 @@ public:
     // Linearize strain and Cauchy stress about the supplied displacement state.
     // Null denotes zero; passing displacement itself recovers the exact response.
     void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
+        FieldView        strain,
+        FieldView        stress,
         const Field&     target_displacement,
         const Field*     target_temperature,
-        const RowMatrix& rst,
+        Precision        zeta,
         const Field*     base_displacement,
         const Field*     base_temperature
     ) override;

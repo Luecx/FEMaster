@@ -260,12 +260,14 @@ struct Model {
         Field&       target_displacement,
         const Field* target_temperature = nullptr,
         const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr);
+        const Field* base_temperature = nullptr,
+        FieldDomain  domain = FieldDomain::ELEMENT_NODAL);
     std::tuple<Field, Field> compute_stress_top_bot(
         Field&       target_displacement,
         const Field* target_temperature,
         const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr);
+        const Field* base_temperature = nullptr,
+        FieldDomain  domain = FieldDomain::ELEMENT_NODAL);
     Field compute_compliance(Field& displacement);
     Field compute_compliance_angle_derivative(Field& displacement);
     Field compute_volumes();

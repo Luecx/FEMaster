@@ -632,12 +632,14 @@ struct FRTShell : ShellElement<N> {
     // Recovery remains independent of local resultants used during matrix
     // assembly and does not modify persistent trial material history.
     // Reference or exact recovery; intermediate expansion points are unsupported.
+    const RowMatrix& extrapolation_matrix() override;
+
     void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
+        FieldView        strain,
+        FieldView        stress,
         const Field&     target_displacement,
         const Field*     target_temperature,
-        const RowMatrix& rst,
+        Precision        zeta,
         const Field*     base_displacement,
         const Field*     base_temperature
     ) override;

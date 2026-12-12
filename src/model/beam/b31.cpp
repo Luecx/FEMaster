@@ -891,19 +891,16 @@ BeamStressResultants B31::resultant_about_reference(const BeamStressResultants& 
 }
 
 void B31::compute_stress_strain(
-    Field*           strain,
-    Field*           stress,
+    FieldView        strain,
+        FieldView        stress,
     const Field&     target_displacement,
     const Field*     target_temperature,
-    const RowMatrix& rst,
+    Precision        zeta,
     const Field*     base_displacement,
     const Field*     base_temperature
 ) {
-    logging::error(strain != nullptr || stress != nullptr,
-        "B31: compute_stress_strain requires at least one output field");
-    logging::error((!strain || strain->domain == FieldDomain::ELEMENT_NODAL)
-                && (!stress || stress->domain == FieldDomain::ELEMENT_NODAL),
-        "B31: stress/strain recovery requires ELEMENT_NODAL output");
+    (void) zeta;
+    this->validate_stress_views(strain, stress);
 
     const Vec12 q0 = element_displacement(base_displacement);
     const Vec12 q  = element_displacement(&target_displacement);
@@ -920,11 +917,9 @@ void B31::compute_stress_strain(
         target_temperature_resultants,
         delta);
 
-    const Index offset = this->elem_nodal_offset;
-
-    for (Index row_local = 0; row_local < rst.rows(); ++row_local) {
-        const Index point = row_local == 0 ? 0 : 1;
-        const Index row = offset + row_local;
+    for (Index row_local = 0; row_local < num_ip(); ++row_local) {
+        const Index point = row_local;
+        const Index row = row_local;
         const BeamGeneralizedStrain generalized_strain(Vec6(
             base_state.point[point].strain.values()
             + base_state.point[point].B * delta));
@@ -932,22 +927,22 @@ void B31::compute_stress_strain(
             resultant_about_reference(resultants[point]);
 
         if (strain) {
-            for (Index component = 0; component < strain->components; ++component) {
-                (*strain)(row, component) = Precision(0);
+            for (Index component = 0; component < strain.components; ++component) {
+                strain(row, component) = Precision(0);
             }
-            const Index count = std::min<Index>(strain->components, n_strain);
+            const Index count = std::min<Index>(strain.components, n_strain);
             for (Index component = 0; component < count; ++component) {
-                (*strain)(row, component) = generalized_strain.values()(component);
+                strain(row, component) = generalized_strain.values()(component);
             }
         }
 
         if (stress) {
-            for (Index component = 0; component < stress->components; ++component) {
-                (*stress)(row, component) = Precision(0);
+            for (Index component = 0; component < stress.components; ++component) {
+                stress(row, component) = Precision(0);
             }
-            const Index count = std::min<Index>(stress->components, n_strain);
+            const Index count = std::min<Index>(stress.components, n_strain);
             for (Index component = 0; component < count; ++component) {
-                (*stress)(row, component) = generalized_resultant.values()(component);
+                stress(row, component) = generalized_resultant.values()(component);
             }
         }
     }

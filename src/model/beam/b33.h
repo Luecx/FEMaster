@@ -170,34 +170,37 @@ struct B33 : BeamElement<2> {
         return Trot.transpose() * M_ref * Trot;
     }
 
-    RowMatrix stress_strain_ip_rst() override {
-        RowMatrix rst(1, 3);
-        rst.setZero();
+    Index num_ip() const override { return 2; }
+
+    RowMatrix stress_strain_nodal_rst() override {
+        RowMatrix rst = RowMatrix::Zero(2, 3);
+        rst(0, 0) = -1;
+        rst(1, 0) = 1;
         return rst;
     }
+    RowMatrix stress_strain_ip_rst() override { return stress_strain_nodal_rst(); }
+    const RowMatrix& extrapolation_matrix() override {
+        static const RowMatrix matrix = RowMatrix::Identity(2, 2);
+        return matrix;
+    }
+    DynamicVector integration_weights() override { return DynamicVector::Ones(2); }
 
     void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
+        FieldView        strain,
+        FieldView        stress,
         const Field&     target_displacement,
         const Field*     target_temperature,
-        const RowMatrix& rst,
+        Precision        zeta,
         const Field*     base_displacement,
         const Field*     base_temperature
     ) override {
-        // First element-nodal result row belonging to this element.
-        Index offset = this->elem_nodal_offset;
+        (void) zeta;
+        this->validate_stress_views(strain, stress);
 
         (void) base_temperature;
         // Linear recovery accepts both representations of the reference state,
         // matching the tangent and section-force evaluation of the same beam.
         validate_reference_base_displacement(base_displacement);
-        logging::error(strain != nullptr || stress != nullptr,
-            "B33: compute_stress_strain requires at least one output field");
-        logging::error((!strain || strain->domain == FieldDomain::ELEMENT_NODAL)
-                    && (!stress || stress->domain == FieldDomain::ELEMENT_NODAL),
-            "B33: stress/strain recovery requires ELEMENT_NODAL output");
-
         const Precision E = get_elasticity()->youngs;
         const Precision A = get_profile()->area_;
         const Precision L = length();
@@ -234,15 +237,15 @@ struct B33 : BeamElement<2> {
 
         const Precision axial_force = E * A * (axial_strain - thermal_strain);
 
-        for (Eigen::Index i = 0; i < rst.rows(); ++i) {
-            const Index row = offset + i;
+        for (Eigen::Index i = 0; i < num_ip(); ++i) {
+            const Index row = i;
             if (strain) {
-                for (Index j = 0; j < strain->components; ++j) (*strain)(row, j) = Precision(0);
-                (*strain)(row, 0) = axial_strain;
+                for (Index j = 0; j < strain.components; ++j) strain(row, j) = Precision(0);
+                strain(row, 0) = axial_strain;
             }
             if (stress) {
-                for (Index j = 0; j < stress->components; ++j) (*stress)(row, j) = Precision(0);
-                (*stress)(row, 0) = axial_force;
+                for (Index j = 0; j < stress.components; ++j) stress(row, j) = Precision(0);
+                stress(row, 0) = axial_force;
             }
         }
     }

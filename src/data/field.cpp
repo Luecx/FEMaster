@@ -342,6 +342,26 @@ const Precision* Field::data() const {
     return values.data();
 }
 
+/** @brief Returns a writable view of consecutive rows. */
+FieldView Field::view(Index offset, Index count) & {
+    logging::error(offset >= 0 && offset <= rows && count >= 0 && count <= rows - offset,
+                   "Field: invalid view range");
+    return {std::span<Precision>(data(), static_cast<std::size_t>(values.size()))
+                .subspan(static_cast<std::size_t>(offset) * components,
+                         static_cast<std::size_t>(count) * components),
+            domain, count, components};
+}
+
+/** @brief Returns a read-only view of consecutive rows. */
+ConstFieldView Field::view(Index offset, Index count) const & {
+    logging::error(offset >= 0 && offset <= rows && count >= 0 && count <= rows - offset,
+                   "Field: invalid view range");
+    return {std::span<const Precision>(data(), static_cast<std::size_t>(values.size()))
+                .subspan(static_cast<std::size_t>(offset) * components,
+                         static_cast<std::size_t>(count) * components),
+            domain, count, components};
+}
+
 /**
  * @brief Sets all field values to zero.
  *

@@ -131,6 +131,12 @@ struct T3 : StructuralElement {
     // Natural-coordinate locations used for nodal and integration-point recovery.
     // The axial solution is constant over the element for the supported truss
     // formulation, but both locations are exposed for generic result pipelines.
+    const RowMatrix& extrapolation_matrix() override {
+        static const RowMatrix matrix = RowMatrix::Ones(N, 1);
+        return matrix;
+    }
+    DynamicVector integration_weights() override { return DynamicVector::Ones(1); }
+
     RowMatrix stress_strain_nodal_rst() override;
     RowMatrix stress_strain_ip_rst() override;
 
@@ -172,11 +178,11 @@ struct T3 : StructuralElement {
         const Field* base_temperature
     );
     void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
+        FieldView        strain,
+        FieldView        stress,
         const Field&     target_displacement,
         const Field*     target_temperature,
-        const RowMatrix& rst,
+        Precision        zeta,
         const Field*     base_displacement,
         const Field*     base_temperature
     ) override;

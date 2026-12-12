@@ -31,20 +31,56 @@
 #include "model.h"
 
 #include <utility>
+#include <cmath>
 #include <vector>
 
 namespace fem::model {
+namespace {
+
+/** @brief Projects integration-point results to the requested output domain. */
+Field project_stress_field(ModelData& data, Field ip, FieldDomain domain,
+                           const std::string& suffix) {
+    if (domain == FieldDomain::ELEMENT_IP) return ip;
+    logging::error(domain == FieldDomain::ELEMENT_NODAL || domain == FieldDomain::NODE ||
+                   domain == FieldDomain::ELEMENT, "Unsupported stress recovery domain");
+
+    const bool average = domain == FieldDomain::ELEMENT;
+    const auto output_domain = average ? FieldDomain::ELEMENT : FieldDomain::ELEMENT_NODAL;
+    Field output = data.create_field_((average ? "ELEMENT_" : "ELEMENT_NODAL_") + suffix,
+                                     output_domain, ip.components, true);
+    parallel::for_index(static_cast<Index>(data.elements.size()), global_config.max_threads,
+        [&](Index elem_idx, Index /*worker*/) {
+            const auto& element = data.elements[elem_idx];
+            if (!element) return;
+            auto sel = element->as<StructuralElement>();
+            if (!sel || sel->num_ip() == 0 || sel->extrapolation_matrix().size() == 0) return;
+            const auto source = static_cast<const Field&>(ip).view(sel->elem_ip_offset, sel->num_ip());
+            Eigen::Map<const RowMatrix> values(source.values.data(), source.rows, source.components);
+            if (average) {
+                const DynamicVector weights = sel->integration_weights();
+                if (weights.size() == 0) return;
+                logging::error(weights.size() == source.rows && std::abs(weights.sum()) > 0,
+                               "Invalid integration weights for element ", sel->label());
+                const auto dest = output.view(elem_idx, 1);
+                Eigen::Map<RowMatrix> result(dest.values.data(), dest.rows, dest.components);
+                result = (weights.transpose() * values) / weights.sum();
+            } else {
+                const RowMatrix& E = sel->extrapolation_matrix();
+                logging::error(E.rows() == sel->n_nodes() && E.cols() == source.rows,
+                               "Invalid extrapolation matrix for element ", sel->label());
+                const auto dest = output.view(sel->elem_nodal_offset, sel->n_nodes());
+                Eigen::Map<RowMatrix> result(dest.values.data(), dest.rows, dest.components);
+                result.noalias() = E * values;
+            }
+        }, Index(8));
+    if (domain == FieldDomain::NODE) return output.nodal_avg(data, suffix);
+    return output;
+}
+} // namespace
 
 /**
- * Recovers unaveraged element-nodal stress and strain.
- *
- * Every supporting structural element supplies its natural nodal recovery
- * coordinates and writes six-component stress and strain values into
- * `ELEMENT_NODAL` storage. The compiled element-nodal offsets keep parallel
- * writes disjoint. Unwritten element-local rows remain NaN and are omitted
- * by Field::nodal_avg() when a global nodal result is requested.
- *
- * Elements without nodal recovery coordinates do not participate.
+ * Recovers stress and strain at IPs and projects to the requested domain.
+ * Local views keep parallel writes disjoint. The default result remains element-nodal.
  *
  * @param displacement Global nodal displacement field used for recovery.
  * @param linearization Displacement expansion state; null denotes zero.
@@ -54,44 +90,28 @@ std::tuple<Field, Field> Model::compute_stress(
     Field&       target_displacement,
     const Field* target_temperature,
     const Field* base_displacement,
-    const Field* base_temperature
+    const Field* base_temperature,
+    FieldDomain  domain
 ) {
-    // Validate and access the compiled element-nodal enumeration
-    logging::error(_data->element_nodal_offsets != nullptr,
-        "element nodal offset field has not been initialized");
-
     const Index element_count = static_cast<Index>(_data->elements.size());
+    Field stress = _data->create_field_("ELEMENT_IP_STRESS", FieldDomain::ELEMENT_IP, 6, true);
+    Field strain = _data->create_field_("ELEMENT_IP_STRAIN", FieldDomain::ELEMENT_IP, 6, true);
 
-    // Allocate disjoint element-nodal recovery fields
-    Field element_stress = _data->create_field_("ELEMENT_NODAL_STRESS", FieldDomain::ELEMENT_NODAL, 6);
-    Field element_strain = _data->create_field_("ELEMENT_NODAL_STRAIN", FieldDomain::ELEMENT_NODAL, 6);
-
-    // Recover element-nodal values into non-overlapping compiled row ranges
     parallel::for_index(element_count, global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
             const auto& element = _data->elements[elem_idx];
             if (!element) return;
-
-            if (auto sel = element->as<StructuralElement>()) {
-                RowMatrix rst = sel->stress_strain_nodal_rst();
-                if (rst.rows() == 0) return;
-
-                logging::error(rst.rows() == sel->n_nodes(),
-                    "Element ", sel->label(), " returned ", rst.rows(),
-                    " nodal stress coordinates, expected ", sel->n_nodes());
-                sel->compute_stress_strain(
-                    &element_strain,
-                    &element_stress,
-                    target_displacement,
-                    target_temperature,
-                    rst,
-                    base_displacement,
-                    base_temperature
-                );
-            }
+            auto sel = element->as<StructuralElement>();
+            if (!sel || sel->extrapolation_matrix().size() == 0) return;
+            sel->compute_stress_strain(
+                strain.view(sel->elem_ip_offset, sel->num_ip()),
+                stress.view(sel->elem_ip_offset, sel->num_ip()),
+                target_displacement, target_temperature, Precision(0),
+                base_displacement, base_temperature);
         }, Index(8));
 
-    return {std::move(element_stress), std::move(element_strain)};
+    return {project_stress_field(*_data, std::move(stress), domain, "STRESS"),
+            project_stress_field(*_data, std::move(strain), domain, "STRAIN")};
 }
 
 /**
@@ -141,13 +161,8 @@ Field Model::compute_peeq_nodal() {
 }
 
 /**
- * Recovers element-nodal stress on the top and bottom shell faces.
- *
- * Shell recovery coordinates use the formulation-provided natural nodal points
- * with the through-thickness coordinate set to `+1` for the top face and `-1`
- * for the bottom face. Non-shell structural elements use their unchanged nodal
- * recovery coordinates for both fields. Unwritten rows remain NaN and are
- * omitted by Field::nodal_avg() when nodal results are requested.
+ * Recovers shell face stress at in-plane IPs and projects each face independently.
+ * Non-shell structural elements retain the same response for both fields.
  *
  * @param displacement Global nodal displacement field used for recovery.
  * @param linearization Displacement expansion state; null denotes zero.
@@ -157,53 +172,31 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
     Field&       target_displacement,
     const Field* target_temperature,
     const Field* base_displacement,
-    const Field* base_temperature
+    const Field* base_temperature,
+    FieldDomain  domain
 ) {
-    // Validate and access the compiled element-nodal enumeration
-    logging::error(_data->element_nodal_offsets != nullptr,
-        "element nodal offset field has not been initialized");
-
     const Index element_count = static_cast<Index>(_data->elements.size());
+    Field top = _data->create_field_("ELEMENT_IP_STRESS_TOP", FieldDomain::ELEMENT_IP, 6, true);
+    Field bot = _data->create_field_("ELEMENT_IP_STRESS_BOT", FieldDomain::ELEMENT_IP, 6, true);
 
-    // Allocate separate element-nodal fields for both faces
-    Field element_top = _data->create_field_("ELEMENT_NODAL_STRESS_TOP", FieldDomain::ELEMENT_NODAL, 6);
-    Field element_bot = _data->create_field_("ELEMENT_NODAL_STRESS_BOT", FieldDomain::ELEMENT_NODAL, 6);
-
-    // Evaluate both faces in each element's disjoint compiled row range
     parallel::for_index(element_count, global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
             const auto& element = _data->elements[elem_idx];
             if (!element) return;
-
-            if (auto sel = element->as<StructuralElement>()) {
-                const RowMatrix base_rst = sel->stress_strain_nodal_rst();
-                if (base_rst.rows() == 0) return;
-
-                RowMatrix rst_bot = base_rst;
-                RowMatrix rst_top = base_rst;
-
-                // Select the two natural thickness faces for shell formulations
-                if (sel->is_shell()) {
-                    for (Index i = 0; i < base_rst.rows(); ++i) {
-                        rst_bot(i, 2) = -1;
-                        rst_top(i, 2) =  1;
-                    }
-                }
-
-                sel->compute_stress_strain(
-                    nullptr, &element_bot,
-                    target_displacement, target_temperature,
-                    rst_bot,
-                    base_displacement, base_temperature);
-                sel->compute_stress_strain(
-                    nullptr, &element_top,
-                    target_displacement, target_temperature,
-                    rst_top,
-                    base_displacement, base_temperature);
-            }
+            auto sel = element->as<StructuralElement>();
+            if (!sel || sel->extrapolation_matrix().size() == 0) return;
+            sel->compute_stress_strain({},
+                bot.view(sel->elem_ip_offset, sel->num_ip()),
+                target_displacement, target_temperature, Precision(-1),
+                base_displacement, base_temperature);
+            sel->compute_stress_strain({},
+                top.view(sel->elem_ip_offset, sel->num_ip()),
+                target_displacement, target_temperature, Precision(1),
+                base_displacement, base_temperature);
         }, Index(8));
 
-    return {std::move(element_top), std::move(element_bot)};
+    return {project_stress_field(*_data, std::move(top), domain, "STRESS_TOP"),
+            project_stress_field(*_data, std::move(bot), domain, "STRESS_BOT")};
 }
 
 /**

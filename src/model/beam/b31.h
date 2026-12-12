@@ -68,15 +68,21 @@ struct B31 : BeamElement<2> {
 
     Index num_ip() const override { return 2; }
 
+    const RowMatrix& extrapolation_matrix() override {
+        static const RowMatrix matrix = RowMatrix::Identity(N, N);
+        return matrix;
+    }
+    DynamicVector integration_weights() override { return DynamicVector::Ones(N); }
+
     RowMatrix stress_strain_nodal_rst() override;
     RowMatrix stress_strain_ip_rst() override;
 
     void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
+        FieldView        strain,
+        FieldView        stress,
         const Field&     target_displacement,
         const Field*     target_temperature,
-        const RowMatrix& rst,
+        Precision        zeta,
         const Field*     base_displacement,
         const Field*     base_temperature
     ) override;

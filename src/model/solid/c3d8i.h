@@ -162,11 +162,11 @@ public:
     // Stress and strain recovery reconstructs the stationary enhanced state
     // before evaluating the constitutive response at the requested locations.
     void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
+        FieldView        strain,
+        FieldView        stress,
         const Field&     target_displacement,
         const Field*     target_temperature,
-        const RowMatrix& rst,
+        Precision        zeta,
         const Field*     base_displacement,
         const Field*     base_temperature) override;
 

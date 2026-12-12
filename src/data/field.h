@@ -29,6 +29,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <span>
+#include "../core/logging.h"
 #include <vector>
 
 namespace fem {
@@ -57,6 +59,31 @@ enum class FieldDomain : std::uint8_t {
     // Rows for material points in the compiled offset layout.
     ELEMENT_MP
 };
+
+/**
+ * @brief Non-owning contiguous row range of a field.
+ *
+ * The field must outlive the view and retain its storage.
+ * An empty view denotes an unrequested output.
+ */
+template<typename T>
+struct BasicFieldView {
+    std::span<T> values{};
+    FieldDomain domain = FieldDomain::UNKNOWN;
+    Index rows = 0;
+    Index components = 0;
+
+    explicit operator bool() const { return !values.empty(); }
+
+    T& operator()(Index row, Index component) const {
+        logging::error(row >= 0 && row < rows && component >= 0 && component < components,
+                       "FieldView: index outside local field");
+        return values[static_cast<std::size_t>(row) * components + component];
+    }
+};
+
+using FieldView = BasicFieldView<Precision>;
+using ConstFieldView = BasicFieldView<const Precision>;
 
 /**
  * @brief Owns a dense row-major matrix of Precision scalar values.
@@ -175,6 +202,10 @@ struct Field {
     // Returns the contiguous row-major storage
     [[nodiscard]] Precision*       data();
     [[nodiscard]] const Precision* data() const;
+
+    [[nodiscard]] FieldView view(Index offset, Index count) &;
+    [[nodiscard]] ConstFieldView view(Index offset, Index count) const &;
+    ConstFieldView view(Index offset, Index count) const && = delete;
 
     // Initializes all field values
     void set_zero();
