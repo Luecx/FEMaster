@@ -31,7 +31,6 @@
 #include "model.h"
 
 #include <utility>
-#include <cmath>
 #include <vector>
 
 namespace fem::model {
@@ -50,46 +49,6 @@ Field create_ip_stress_field(ModelData& data, const std::string& name) {
     return field;
 }
 
-/** @brief Projects integration-point results to the requested output domain. */
-Field project_stress_field(ModelData& data, Field ip, FieldDomain domain,
-                           const std::string& suffix) {
-    if (domain == FieldDomain::ELEMENT_IP) return ip;
-    logging::error(domain == FieldDomain::ELEMENT_NODAL || domain == FieldDomain::NODE ||
-                   domain == FieldDomain::ELEMENT, "Unsupported stress recovery domain");
-
-    const bool average = domain == FieldDomain::ELEMENT;
-    const auto output_domain = average ? FieldDomain::ELEMENT : FieldDomain::ELEMENT_NODAL;
-    Field output = data.create_field_((average ? "ELEMENT_" : "ELEMENT_NODAL_") + suffix,
-                                     output_domain, ip.components, true);
-    parallel::for_index(static_cast<Index>(data.elements.size()), global_config.max_threads,
-        [&](Index elem_idx, Index /*worker*/) {
-            const auto& element = data.elements[elem_idx];
-            if (!element) return;
-            auto sel = element->as<StructuralElement>();
-            if (!sel || sel->num_ip() == 0 || !ip.has_valid_row(sel->elem_ip_offset)) return;
-            const auto source = static_cast<const Field&>(ip).view(sel->elem_ip_offset, sel->num_ip());
-            Eigen::Map<const RowMatrix> values(source.values.data(), source.rows, source.components);
-            if (average) {
-                const DynamicVector weights = sel->integration_weights();
-                if (weights.size() == 0) return;
-                logging::error(weights.size() == source.rows && std::abs(weights.sum()) > 0,
-                               "Invalid integration weights for element ", sel->label());
-                const auto dest = output.view(elem_idx, 1);
-                Eigen::Map<RowMatrix> result(dest.values.data(), dest.rows, dest.components);
-                result = (weights.transpose() * values) / weights.sum();
-            } else {
-                const RowMatrix& E = sel->extrapolation_matrix();
-                if (E.size() == 0) return;
-                logging::error(E.rows() == sel->n_nodes() && E.cols() == source.rows,
-                               "Invalid extrapolation matrix for element ", sel->label());
-                const auto dest = output.view(sel->elem_nodal_offset, sel->n_nodes());
-                Eigen::Map<RowMatrix> result(dest.values.data(), dest.rows, dest.components);
-                result.noalias() = E * values;
-            }
-        }, Index(8));
-    if (domain == FieldDomain::NODE) return output.nodal_avg(data, suffix);
-    return output;
-}
 } // namespace
 
 /**
@@ -124,8 +83,22 @@ std::tuple<Field, Field> Model::compute_stress(
                 base_displacement, base_temperature);
         }, Index(8));
 
-    return {project_stress_field(*_data, std::move(stress), domain, "STRESS"),
-            project_stress_field(*_data, std::move(strain), domain, "STRAIN")};
+    switch (domain) {
+        case FieldDomain::ELEMENT_IP:
+            return {std::move(stress), std::move(strain)};
+        case FieldDomain::ELEMENT_NODAL:
+            return {stress.ip_extrapolate(*_data, "ELEMENT_NODAL_STRESS"),
+                    strain.ip_extrapolate(*_data, "ELEMENT_NODAL_STRAIN")};
+        case FieldDomain::ELEMENT:
+            return {stress.ip_avg(*_data, "ELEMENT_STRESS"),
+                    strain.ip_avg(*_data, "ELEMENT_STRAIN")};
+        case FieldDomain::NODE:
+            return {stress.ip_extrapolate(*_data).nodal_avg(*_data, "STRESS"),
+                    strain.ip_extrapolate(*_data).nodal_avg(*_data, "STRAIN")};
+        default:
+            logging::error(false, "Unsupported stress recovery domain");
+            return {};
+    }
 }
 
 /**
@@ -209,8 +182,22 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
                 base_displacement, base_temperature);
         }, Index(8));
 
-    return {project_stress_field(*_data, std::move(top), domain, "STRESS_TOP"),
-            project_stress_field(*_data, std::move(bot), domain, "STRESS_BOT")};
+    switch (domain) {
+        case FieldDomain::ELEMENT_IP:
+            return {std::move(top), std::move(bot)};
+        case FieldDomain::ELEMENT_NODAL:
+            return {top.ip_extrapolate(*_data, "ELEMENT_NODAL_STRESS_TOP"),
+                    bot.ip_extrapolate(*_data, "ELEMENT_NODAL_STRESS_BOT")};
+        case FieldDomain::ELEMENT:
+            return {top.ip_avg(*_data, "ELEMENT_STRESS_TOP"),
+                    bot.ip_avg(*_data, "ELEMENT_STRESS_BOT")};
+        case FieldDomain::NODE:
+            return {top.ip_extrapolate(*_data).nodal_avg(*_data, "STRESS_TOP"),
+                    bot.ip_extrapolate(*_data).nodal_avg(*_data, "STRESS_BOT")};
+        default:
+            logging::error(false, "Unsupported stress recovery domain");
+            return {};
+    }
 }
 
 /**

@@ -784,6 +784,91 @@ void Field::validate_compatible(const Field& other,
 }
 
 /**
+ * @brief Extrapolates integration-point values to the element nodes.
+ *
+ * The element supplies a reference-space IP-to-node operator. Elements without
+ * an operator or a complete source block leave their output rows undefined.
+ */
+Field Field::ip_extrapolate(const ModelData& model_data, const std::string& target_name) const {
+    logging::error(domain == FieldDomain::ELEMENT_IP,
+        "Field '", name, "': IP extrapolation requires ELEMENT_IP input");
+    logging::error(rows == model_data.field_rows(FieldDomain::ELEMENT_IP),
+        "Field '", name, "': row count does not match element IP offsets");
+
+    Field output = model_data.create_field_(
+        target_name.empty() ? name : target_name, FieldDomain::ELEMENT_NODAL, components);
+
+    parallel::for_index(static_cast<Index>(model_data.elements.size()), global_config.max_threads,
+        [&](Index elem_idx, Index /*worker*/) {
+            const auto& element = model_data.elements[elem_idx];
+            if (!element || element->num_ip() == 0) return;
+
+            const RowMatrix& E = element->extrapolation_matrix();
+            if (E.size() == 0) return;
+            logging::error(E.rows() == element->n_nodes() && E.cols() == element->num_ip(),
+                "Invalid extrapolation matrix for element ", element->label());
+
+            const auto source = view(element->elem_ip_offset, element->num_ip());
+            bool complete = true;
+            for (Index ip = 0; ip < source.rows; ++ip) {
+                complete &= has_valid_row(element->elem_ip_offset + ip);
+            }
+            if (!complete) return;
+
+            const auto dest = output.view(element->elem_nodal_offset, element->n_nodes());
+            Eigen::Map<const RowMatrix> values(source.values.data(), source.rows, source.components);
+            Eigen::Map<RowMatrix> result(dest.values.data(), dest.rows, dest.components);
+            result.noalias() = E * values;
+        }, Index(8));
+
+    return output;
+}
+
+/**
+ * @brief Averages integration-point values using relative quadrature weights.
+ *
+ * The average is defined on the reference element: no Jacobian or physical
+ * volume weighting is applied. Missing source blocks and unsupported elements
+ * leave their output row undefined.
+ */
+Field Field::ip_avg(const ModelData& model_data, const std::string& target_name) const {
+    logging::error(domain == FieldDomain::ELEMENT_IP,
+        "Field '", name, "': IP averaging requires ELEMENT_IP input");
+    logging::error(rows == model_data.field_rows(FieldDomain::ELEMENT_IP),
+        "Field '", name, "': row count does not match element IP offsets");
+
+    Field output = model_data.create_field_(
+        target_name.empty() ? name : target_name, FieldDomain::ELEMENT, components);
+
+    parallel::for_index(static_cast<Index>(model_data.elements.size()), global_config.max_threads,
+        [&](Index elem_idx, Index /*worker*/) {
+            const auto& element = model_data.elements[elem_idx];
+            if (!element || element->num_ip() == 0) return;
+
+            const DynamicVector weights = element->integration_weights();
+            if (weights.size() == 0) return;
+            const Precision sum = weights.sum();
+            logging::error(weights.size() == element->num_ip() && weights.allFinite()
+                           && std::isfinite(sum) && sum != Precision(0),
+                "Invalid integration weights for element ", element->label());
+
+            const auto source = view(element->elem_ip_offset, element->num_ip());
+            bool complete = true;
+            for (Index ip = 0; ip < source.rows; ++ip) {
+                complete &= has_valid_row(element->elem_ip_offset + ip);
+            }
+            if (!complete) return;
+
+            const auto dest = output.view(elem_idx, 1);
+            Eigen::Map<const RowMatrix> values(source.values.data(), source.rows, source.components);
+            Eigen::Map<RowMatrix> result(dest.values.data(), dest.rows, dest.components);
+            result = (weights.transpose() * values) / sum;
+        }, Index(8));
+
+    return output;
+}
+
+/**
  * Projects element-local nodal values onto global nodes by equal averaging.
  *
  * Nodes with no valid contributing element remain NaN, distinguishing missing

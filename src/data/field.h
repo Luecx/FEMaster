@@ -229,6 +229,13 @@ struct Field {
     // rows and components through the supplied diagnostic label.
     void check_finite(const std::string& label) const;
 
+    // Extrapolate or average complete ELEMENT_IP blocks using element operators.
+    // Missing values or unsupported operators leave the target rows undefined.
+    [[nodiscard]] Field ip_extrapolate(const ModelData&   model_data,
+                                       const std::string& target_name = {}) const;
+    [[nodiscard]] Field ip_avg(const ModelData&   model_data,
+                                const std::string& target_name = {}) const;
+
     // Average or sum valid ELEMENT_NODAL rows at connected global nodes;
     // unwritten all-NaN rows do not contribute.
     [[nodiscard]] Field nodal_avg(const ModelData&   model_data,

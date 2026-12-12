@@ -164,13 +164,6 @@ struct StructuralElement : ElementInterface {
     virtual RowMatrix stress_strain_nodal_rst() { return RowMatrix(0, 3); }
     virtual RowMatrix stress_strain_ip_rst() { return RowMatrix(0, 3); }
 
-    // Optional IP-to-node recovery and relative reference quadrature weights.
-    virtual const RowMatrix& extrapolation_matrix() {
-        static const RowMatrix empty;
-        return empty;
-    }
-    virtual DynamicVector integration_weights() { return DynamicVector{}; }
-
     void validate_stress_views(FieldView strain, FieldView stress) const {
         logging::error(strain || stress, "Stress recovery requires an output field");
         for (const FieldView output : {strain, stress}) {
