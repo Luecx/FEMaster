@@ -304,15 +304,24 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
  *
  * T3 currently supports reference recovery, exact recovery at the supplied
  * displacement and affine continuation about a supplied linearization state.
+ * Both values are written at the single midpoint IP.
+ *
+ * @param strain Optional local ELEMENT_IP strain view.
+ * @param stress Optional local ELEMENT_IP stress view.
+ * @param target_displacement Requested nodal displacement state u.
+ * @param target_temperature Requested nodal temperature state T.
+ * @param zeta Unused thickness coordinate for truss elements.
+ * @param base_displacement Base displacement state u0; null denotes zero.
+ * @param base_temperature Base temperature state T0.
  */
 void T3::compute_stress_strain(
-    FieldView        strain,
-        FieldView        stress,
-    const Field&     target_displacement,
-    const Field*     target_temperature,
-    Precision        zeta,
-    const Field*     base_displacement,
-    const Field*     base_temperature
+    FieldView    strain,
+    FieldView    stress,
+    const Field& target_displacement,
+    const Field* target_temperature,
+    Precision    zeta,
+    const Field* base_displacement,
+    const Field* base_temperature
 ) {
     (void) zeta;
     this->validate_stress_views(strain, stress);
@@ -324,22 +333,11 @@ void T3::compute_stress_strain(
             base_displacement,
             base_temperature);
 
-    // The axial strain and stress are constant over the two-node truss.
-    for (Index i = 0; i < num_ip(); ++i) {
-        const Index row = i;
-
-        if (strain) {
-            for (Index component = 0; component < strain.components; ++component)
-                strain(row, component) = Precision(0);
-
-            strain(row, 0) = strain_value;
-        }
-
-        if (stress) {
-            for (Index component = 0; component < stress.components; ++component)
-                stress(row, component) = Precision(0);
-
-            stress(row, 0) = stress_value;
+    // The axial strain and stress are constant over the two-node truss
+    for (Index ip = 0; ip < num_ip(); ++ip) {
+        for (Index component = 0; component < 6; ++component) {
+            if (strain) strain(ip, component) = component == 0 ? strain_value : Precision(0);
+            if (stress) stress(ip, component) = component == 0 ? stress_value : Precision(0);
         }
     }
 }

@@ -142,11 +142,13 @@ struct ShellElement : StructuralElement {
         return res;
     }
 
+    // Relative reference quadrature weights of the in-plane IPs
     DynamicVector integration_weights() override {
-        const auto& scheme = integration_scheme();
+        const auto&   scheme = integration_scheme();
         DynamicVector weights(scheme.count());
-        for (Index ip = 0; ip < scheme.count(); ++ip)
+        for (Index ip = 0; ip < scheme.count(); ++ip) {
             weights(ip) = scheme.get_point(ip).w;
+        }
         return weights;
     }
 
@@ -171,13 +173,13 @@ struct ShellElement : StructuralElement {
     }
 
     void compute_stress_strain(
-        FieldView        strain,
-        FieldView        stress,
-        const Field&     target_displacement,
-        const Field*     target_temperature,
-        Precision        zeta,
-        const Field*     base_displacement,
-        const Field*     base_temperature
+        FieldView    strain,
+        FieldView    stress,
+        const Field& target_displacement,
+        const Field* target_temperature,
+        Precision    zeta,
+        const Field* base_displacement,
+        const Field* base_temperature
     ) override {
         (void) strain;
         (void) stress;

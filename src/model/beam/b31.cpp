@@ -890,14 +890,33 @@ BeamStressResultants B31::resultant_about_reference(const BeamStressResultants& 
     return shear_point_resultant.shifted(offset_ref_to_sp);
 }
 
+/**
+ * Recovers generalized section strain and resultants at the two recovery IPs.
+ *
+ * The recovery IPs coincide with the element nodes. The generalized strain is
+ * continued linearly from the base state q0,
+ *
+ *     epsilon ~= epsilon0 + B0 (q - q0),
+ *
+ * and the resultants follow the same continuation. Moments are reported about
+ * the section reference point.
+ *
+ * @param strain Optional local ELEMENT_IP generalized strain view.
+ * @param stress Optional local ELEMENT_IP section resultant view.
+ * @param target_displacement Requested nodal displacement state q.
+ * @param target_temperature Requested nodal temperature state T.
+ * @param zeta Unused thickness coordinate for beam elements.
+ * @param base_displacement Base displacement state q0; null denotes zero.
+ * @param base_temperature Base temperature state T0.
+ */
 void B31::compute_stress_strain(
-    FieldView        strain,
-        FieldView        stress,
-    const Field&     target_displacement,
-    const Field*     target_temperature,
-    Precision        zeta,
-    const Field*     base_displacement,
-    const Field*     base_temperature
+    FieldView    strain,
+    FieldView    stress,
+    const Field& target_displacement,
+    const Field* target_temperature,
+    Precision    zeta,
+    const Field* base_displacement,
+    const Field* base_temperature
 ) {
     (void) zeta;
     this->validate_stress_views(strain, stress);
@@ -917,32 +936,32 @@ void B31::compute_stress_strain(
         target_temperature_resultants,
         delta);
 
-    for (Index row_local = 0; row_local < num_ip(); ++row_local) {
-        const Index point = row_local;
-        const Index row = row_local;
+    // The two nodal kinematic points are the recovery IPs of the element
+    for (Index ip = 0; ip < num_ip(); ++ip) {
+        // Continue the generalized strain linearly from the base state
         const BeamGeneralizedStrain generalized_strain(Vec6(
-            base_state.point[point].strain.values()
-            + base_state.point[point].B * delta));
+            base_state.point[ip].strain.values()
+            + base_state.point[ip].B * delta));
         const BeamStressResultants generalized_resultant =
-            resultant_about_reference(resultants[point]);
+            resultant_about_reference(resultants[ip]);
 
+        // Write the generalized strain into the leading components
         if (strain) {
-            for (Index component = 0; component < strain.components; ++component) {
-                strain(row, component) = Precision(0);
-            }
             const Index count = std::min<Index>(strain.components, n_strain);
-            for (Index component = 0; component < count; ++component) {
-                strain(row, component) = generalized_strain.values()(component);
+            for (Index component = 0; component < strain.components; ++component) {
+                strain(ip, component) = component < count
+                    ? generalized_strain.values()(component)
+                    : Precision(0);
             }
         }
 
+        // Write the section resultants about the reference point
         if (stress) {
-            for (Index component = 0; component < stress.components; ++component) {
-                stress(row, component) = Precision(0);
-            }
             const Index count = std::min<Index>(stress.components, n_strain);
-            for (Index component = 0; component < count; ++component) {
-                stress(row, component) = generalized_resultant.values()(component);
+            for (Index component = 0; component < stress.components; ++component) {
+                stress(ip, component) = component < count
+                    ? generalized_resultant.values()(component)
+                    : Precision(0);
             }
         }
     }

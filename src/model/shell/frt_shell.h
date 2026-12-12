@@ -631,18 +631,20 @@ struct FRTShell : ShellElement<N> {
     // Recovery remains independent of local resultants used during matrix
     // assembly and does not modify persistent trial material history.
     // Reference or exact recovery; intermediate expansion points are unsupported.
-    const RowMatrix& extrapolation_matrix() override;
-
     void compute_stress_strain(
-        FieldView        strain,
-        FieldView        stress,
-        const Field&     target_displacement,
-        const Field*     target_temperature,
-        Precision        zeta,
-        const Field*     base_displacement,
-        const Field*     base_temperature
+        FieldView    strain,
+        FieldView    stress,
+        const Field& target_displacement,
+        const Field* target_temperature,
+        Precision    zeta,
+        const Field* base_displacement,
+        const Field* base_temperature
     ) override;
     bool compute_peeq(Field& peeq) override;
+
+    // In-plane IP-to-node recovery operator shared by stress and PEEQ output
+    const RowMatrix& extrapolation_matrix() override;
+
     void compute_compliance(
         Field& displacement,
         Field& result

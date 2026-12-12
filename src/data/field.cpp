@@ -342,24 +342,62 @@ const Precision* Field::data() const {
     return values.data();
 }
 
-/** @brief Returns a writable view of consecutive rows. */
+/**
+ * @brief Returns a writable view of consecutive rows.
+ *
+ * The view covers the rows `[offset, offset + count)` and shares the field
+ * storage, so writes through local row `i` modify global row `offset + i`.
+ * No values are copied. An empty range yields an empty view.
+ *
+ * @param offset First global row of the view.
+ * @param count Number of rows in the view.
+ * @return Writable view with the domain and component count of this field.
+ */
 FieldView Field::view(Index offset, Index count) & {
-    logging::error(offset >= 0 && offset <= rows && count >= 0 && count <= rows - offset,
-                   "Field: invalid view range");
-    return {std::span<Precision>(data(), static_cast<std::size_t>(values.size()))
-                .subspan(static_cast<std::size_t>(offset) * components,
-                         static_cast<std::size_t>(count) * components),
+    validate_range(offset, count);
+
+    // Select the row-major value range of the requested rows
+    const std::span<Precision> storage(data(), static_cast<std::size_t>(values.size()));
+    return {storage.subspan(static_cast<std::size_t>(offset * components),
+                            static_cast<std::size_t>(count  * components)),
             domain, count, components};
 }
 
-/** @brief Returns a read-only view of consecutive rows. */
+/**
+ * @brief Returns a read-only view of consecutive rows.
+ *
+ * Read-only counterpart of the writable overload with identical row selection.
+ *
+ * @param offset First global row of the view.
+ * @param count Number of rows in the view.
+ * @return Read-only view with the domain and component count of this field.
+ */
 ConstFieldView Field::view(Index offset, Index count) const & {
-    logging::error(offset >= 0 && offset <= rows && count >= 0 && count <= rows - offset,
-                   "Field: invalid view range");
-    return {std::span<const Precision>(data(), static_cast<std::size_t>(values.size()))
-                .subspan(static_cast<std::size_t>(offset) * components,
-                         static_cast<std::size_t>(count) * components),
+    validate_range(offset, count);
+
+    // Select the row-major value range of the requested rows
+    const std::span<const Precision> storage(data(), static_cast<std::size_t>(values.size()));
+    return {storage.subspan(static_cast<std::size_t>(offset * components),
+                            static_cast<std::size_t>(count  * components)),
             domain, count, components};
+}
+
+/**
+ * @brief Validates a row range of this field.
+ *
+ * A range is valid if `0 <= offset <= rows` and `0 <= count <= rows - offset`.
+ * Empty ranges, including one starting at `rows`, are accepted.
+ *
+ * @param offset First row of the range.
+ * @param count Number of rows in the range.
+ */
+void Field::validate_range(Index offset, Index count) const {
+    logging::error(offset >= 0 && offset <= rows,
+        "Field '", name, "': view offset ", offset, " is outside the field");
+    logging::error(count >= 0,
+        "Field '", name, "': view row count ", count, " is negative");
+    logging::error(count <= rows - offset,
+        "Field '", name, "': view of ", count, " rows at offset ", offset, " exceeds the field");
 }
 
 /**
@@ -786,83 +824,124 @@ void Field::validate_compatible(const Field& other,
 /**
  * @brief Extrapolates integration-point values to the element nodes.
  *
- * The element supplies a reference-space IP-to-node operator. Elements without
- * an operator or a complete source block leave their output rows undefined.
+ * Every element supplies a reference-space operator `E` that maps its IP
+ * values to its nodes,
+ *
+ *     S_nodal = E * S_ip,
+ *
+ * with `E` of size `n_nodes x num_ip`. Elements without an operator or without
+ * a complete source block leave their output rows undefined (NaN).
+ *
+ * @param model_data Compiled elements and their IP and element-nodal offsets.
+ * @param target_name Optional output field name, defaults to the source name.
+ * @return ELEMENT_NODAL field with the same number of components.
  */
 Field Field::ip_extrapolate(const ModelData& model_data, const std::string& target_name) const {
-    logging::error(domain == FieldDomain::ELEMENT_IP,
-        "Field '", name, "': IP extrapolation requires ELEMENT_IP input");
-    logging::error(rows == model_data.field_rows(FieldDomain::ELEMENT_IP),
-        "Field '", name, "': row count does not match element IP offsets");
-
-    Field output = model_data.create_field_(
-        target_name.empty() ? name : target_name, FieldDomain::ELEMENT_NODAL, components);
-
-    parallel::for_index(static_cast<Index>(model_data.elements.size()), global_config.max_threads,
-        [&](Index elem_idx, Index /*worker*/) {
-            const auto& element = model_data.elements[elem_idx];
-            if (!element || element->num_ip() == 0) return;
-
-            const RowMatrix& E = element->extrapolation_matrix();
-            if (E.size() == 0) return;
-            logging::error(E.rows() == element->n_nodes() && E.cols() == element->num_ip(),
-                "Invalid extrapolation matrix for element ", element->label());
-
-            const auto source = view(element->elem_ip_offset, element->num_ip());
-            bool complete = true;
-            for (Index ip = 0; ip < source.rows; ++ip) {
-                complete &= has_valid_row(element->elem_ip_offset + ip);
-            }
-            if (!complete) return;
-
-            const auto dest = output.view(element->elem_nodal_offset, element->n_nodes());
-            Eigen::Map<const RowMatrix> values(source.values.data(), source.rows, source.components);
-            Eigen::Map<RowMatrix> result(dest.values.data(), dest.rows, dest.components);
-            result.noalias() = E * values;
-        }, Index(8));
-
-    return output;
+    return ip_project(model_data, target_name, false);
 }
 
 /**
- * @brief Averages integration-point values using relative quadrature weights.
+ * @brief Averages integration-point values over each element.
+ *
+ * Every element supplies relative quadrature weights `w` of its IPs,
+ *
+ *     S_avg = (w^T S_ip) / sum_i w_i.
  *
  * The average is defined on the reference element: no Jacobian or physical
- * volume weighting is applied. Missing source blocks and unsupported elements
- * leave their output row undefined.
+ * volume weighting is applied. Elements without weights or without a complete
+ * source block leave their output row undefined (NaN).
+ *
+ * @param model_data Compiled elements and their IP offsets.
+ * @param target_name Optional output field name, defaults to the source name.
+ * @return ELEMENT field with the same number of components.
  */
 Field Field::ip_avg(const ModelData& model_data, const std::string& target_name) const {
+    return ip_project(model_data, target_name, true);
+}
+
+/**
+ * @brief Projects integration-point blocks with element-supplied operators.
+ *
+ * Each element reads its IP block `[elem_ip_offset, elem_ip_offset + num_ip)`
+ * through a local view and writes either its element-nodal rows (extrapolation)
+ * or its single element row (averaging). The row ranges of different elements
+ * are disjoint, so the elements are processed in parallel without locking.
+ * Blocks containing an unwritten row are skipped as a whole.
+ *
+ * @param model_data Compiled elements and their IP and element-nodal offsets.
+ * @param target_name Optional output field name, defaults to the source name.
+ * @param average Average with integration weights; otherwise extrapolate.
+ * @return ELEMENT field when averaging, ELEMENT_NODAL field otherwise.
+ */
+Field Field::ip_project(const ModelData&   model_data,
+                        const std::string& target_name,
+                        bool               average) const {
+    // Validate the source layout against the compiled IP enumeration
     logging::error(domain == FieldDomain::ELEMENT_IP,
-        "Field '", name, "': IP averaging requires ELEMENT_IP input");
+        "Field '", name, "': IP projection requires ELEMENT_IP input");
     logging::error(rows == model_data.field_rows(FieldDomain::ELEMENT_IP),
         "Field '", name, "': row count does not match element IP offsets");
 
-    Field output = model_data.create_field_(
-        target_name.empty() ? name : target_name, FieldDomain::ELEMENT, components);
+    // Undefined rows stay NaN for elements without operator or complete source
+    const FieldDomain target_domain = average ? FieldDomain::ELEMENT : FieldDomain::ELEMENT_NODAL;
+    const std::string result_name   = target_name.empty() ? name : target_name;
+    Field             output        = model_data.create_field_(result_name, target_domain, components);
 
     parallel::for_index(static_cast<Index>(model_data.elements.size()), global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
             const auto& element = model_data.elements[elem_idx];
             if (!element || element->num_ip() == 0) return;
 
-            const DynamicVector weights = element->integration_weights();
-            if (weights.size() == 0) return;
-            const Precision sum = weights.sum();
-            logging::error(weights.size() == element->num_ip() && weights.allFinite()
-                           && std::isfinite(sum) && sum != Precision(0),
-                "Invalid integration weights for element ", element->label());
+            const Index ip_count  = element->num_ip();
+            const Index ip_offset = element->elem_ip_offset;
 
-            const auto source = view(element->elem_ip_offset, element->num_ip());
-            bool complete = true;
-            for (Index ip = 0; ip < source.rows; ++ip) {
-                complete &= has_valid_row(element->elem_ip_offset + ip);
+            // Query the element operator; an empty operator means unsupported
+            const RowMatrix* E          = nullptr;
+            DynamicVector    weights;
+            Precision        weight_sum = Precision(0);
+
+            if (average) {
+                weights = element->integration_weights();
+                if (weights.size() == 0) return;
+                weight_sum = weights.sum();
+
+                logging::error(weights.size() == ip_count,
+                    "Field '", name, "': element ", element->label(), " returns ", weights.size(),
+                    " integration weights for ", ip_count, " IPs");
+                logging::error(weights.allFinite() && std::isfinite(weight_sum) && weight_sum != Precision(0),
+                    "Field '", name, "': element ", element->label(), " returns invalid integration weights");
+            } else {
+                E = &element->extrapolation_matrix();
+                if (E->size() == 0) return;
+
+                logging::error(E->rows() == element->n_nodes(),
+                    "Field '", name, "': extrapolation matrix of element ", element->label(),
+                    " has ", E->rows(), " rows for ", element->n_nodes(), " nodes");
+                logging::error(E->cols() == ip_count,
+                    "Field '", name, "': extrapolation matrix of element ", element->label(),
+                    " has ", E->cols(), " columns for ", ip_count, " IPs");
             }
-            if (!complete) return;
 
-            const auto dest = output.view(elem_idx, 1);
+            // Skip blocks with unwritten rows instead of propagating partial values
+            for (Index ip = 0; ip < ip_count; ++ip) {
+                if (!has_valid_row(ip_offset + ip)) return;
+            }
+
+            // Map the local source and target blocks without copying
+            const auto source = view(ip_offset, ip_count);
+            const auto target = average
+                ? output.view(elem_idx, 1)
+                : output.view(element->elem_nodal_offset, element->n_nodes());
+
             Eigen::Map<const RowMatrix> values(source.values.data(), source.rows, source.components);
-            Eigen::Map<RowMatrix> result(dest.values.data(), dest.rows, dest.components);
-            result = (weights.transpose() * values) / sum;
+            Eigen::Map<RowMatrix>       result(target.values.data(), target.rows, target.components);
+
+            // S_avg = w^T S_ip / sum(w)  or  S_nodal = E S_ip
+            if (average) {
+                result = (weights.transpose() * values) / weight_sum;
+            } else {
+                result.noalias() = *E * values;
+            }
         }, Index(8));
 
     return output;

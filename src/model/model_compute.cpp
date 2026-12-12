@@ -34,30 +34,29 @@
 #include <vector>
 
 namespace fem::model {
-namespace {
-
-/** @brief Allocates IP stress storage, including models without integration points. */
-Field create_ip_stress_field(ModelData& data, const std::string& name) {
-    if (data.field_rows(FieldDomain::ELEMENT_IP) > 0)
-        return data.create_field_(name, FieldDomain::ELEMENT_IP, 6, true);
-
-    Field field;
-    field.name = name;
-    field.domain = FieldDomain::ELEMENT_IP;
-    field.components = 6;
-    field.values = FieldMatrix(0, 6);
-    return field;
-}
-
-} // namespace
 
 /**
- * Recovers stress and strain at IPs and projects to the requested domain.
- * Local views keep parallel writes disjoint. The default result remains element-nodal.
+ * Recovers stress and strain at the integration points and projects them to the
+ * requested output domain.
  *
- * @param displacement Global nodal displacement field used for recovery.
- * @param linearization Displacement expansion state; null denotes zero.
- * @return Element-nodal stress and strain fields.
+ * Every structural element writes its IP values into its own row range of the
+ * ELEMENT_IP fields through local views, which keeps parallel writes disjoint.
+ * The IP fields are then
+ *
+ *   - returned unchanged for ELEMENT_IP,
+ *   - extrapolated to the element nodes for ELEMENT_NODAL,
+ *   - averaged with the integration weights for ELEMENT,
+ *   - extrapolated and averaged at the global nodes for NODE.
+ *
+ * Elements without IP recovery or without the required operator leave their
+ * rows undefined (NaN).
+ *
+ * @param target_displacement Requested nodal displacement state u.
+ * @param target_temperature Requested nodal temperature state T; null if absent.
+ * @param base_displacement Base displacement state u0; null denotes zero.
+ * @param base_temperature Base temperature state T0; null denotes stress-free.
+ * @param domain Output domain of the returned fields.
+ * @return Stress and strain fields in the requested domain.
  */
 std::tuple<Field, Field> Model::compute_stress(
     Field&       target_displacement,
@@ -67,22 +66,31 @@ std::tuple<Field, Field> Model::compute_stress(
     FieldDomain  domain
 ) {
     const Index element_count = static_cast<Index>(_data->elements.size());
-    Field stress = create_ip_stress_field(*_data, "ELEMENT_IP_STRESS");
-    Field strain = create_ip_stress_field(*_data, "ELEMENT_IP_STRAIN");
 
+    // Allocate undefined IP storage; unsupported elements remain NaN
+    Field stress = _data->create_field_("ELEMENT_IP_STRESS", FieldDomain::ELEMENT_IP, 6);
+    Field strain = _data->create_field_("ELEMENT_IP_STRAIN", FieldDomain::ELEMENT_IP, 6);
+
+    // Recover IP values into each element's disjoint local row range
     parallel::for_index(element_count, global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
             const auto& element = _data->elements[elem_idx];
             if (!element) return;
+
             auto sel = element->as<StructuralElement>();
             if (!sel || sel->num_ip() == 0) return;
+
             sel->compute_stress_strain(
                 strain.view(sel->elem_ip_offset, sel->num_ip()),
                 stress.view(sel->elem_ip_offset, sel->num_ip()),
-                target_displacement, target_temperature, Precision(0),
-                base_displacement, base_temperature);
+                target_displacement,
+                target_temperature,
+                Precision(0),
+                base_displacement,
+                base_temperature);
         }, Index(8));
 
+    // Project the IP fields to the requested output domain
     switch (domain) {
         case FieldDomain::ELEMENT_IP:
             return {std::move(stress), std::move(strain)};
@@ -96,7 +104,8 @@ std::tuple<Field, Field> Model::compute_stress(
             return {stress.ip_extrapolate(*_data).nodal_avg(*_data, "STRESS"),
                     strain.ip_extrapolate(*_data).nodal_avg(*_data, "STRAIN")};
         default:
-            logging::error(false, "Unsupported stress recovery domain");
+            logging::error(false,
+                "Unsupported stress recovery domain");
             return {};
     }
 }
@@ -148,12 +157,20 @@ Field Model::compute_peeq_nodal() {
 }
 
 /**
- * Recovers shell face stress at in-plane IPs and projects each face independently.
- * Non-shell structural elements retain the same response for both fields.
+ * Recovers top and bottom shell face stress at the in-plane integration points
+ * and projects both faces independently to the requested output domain.
  *
- * @param displacement Global nodal displacement field used for recovery.
- * @param linearization Displacement expansion state; null denotes zero.
- * @return Element-nodal top and bottom stress fields.
+ * Shell formulations evaluate the stress at the thickness coordinate zeta = +1
+ * (top) and zeta = -1 (bottom). Non-shell structural elements ignore zeta and
+ * return the same response for both fields. Both faces use the same element
+ * operators for extrapolation and averaging.
+ *
+ * @param target_displacement Requested nodal displacement state u.
+ * @param target_temperature Requested nodal temperature state T; null if absent.
+ * @param base_displacement Base displacement state u0; null denotes zero.
+ * @param base_temperature Base temperature state T0; null denotes stress-free.
+ * @param domain Output domain of the returned fields.
+ * @return Top and bottom stress fields in the requested domain.
  */
 std::tuple<Field, Field> Model::compute_stress_top_bot(
     Field&       target_displacement,
@@ -163,25 +180,39 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
     FieldDomain  domain
 ) {
     const Index element_count = static_cast<Index>(_data->elements.size());
-    Field top = create_ip_stress_field(*_data, "ELEMENT_IP_STRESS_TOP");
-    Field bot = create_ip_stress_field(*_data, "ELEMENT_IP_STRESS_BOT");
 
+    // Allocate undefined IP storage for both faces
+    Field top = _data->create_field_("ELEMENT_IP_STRESS_TOP", FieldDomain::ELEMENT_IP, 6);
+    Field bot = _data->create_field_("ELEMENT_IP_STRESS_BOT", FieldDomain::ELEMENT_IP, 6);
+
+    // Recover both faces into each element's disjoint local row range
     parallel::for_index(element_count, global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
             const auto& element = _data->elements[elem_idx];
             if (!element) return;
+
             auto sel = element->as<StructuralElement>();
             if (!sel || sel->num_ip() == 0) return;
-            sel->compute_stress_strain({},
+
+            sel->compute_stress_strain(
+                {},
                 bot.view(sel->elem_ip_offset, sel->num_ip()),
-                target_displacement, target_temperature, Precision(-1),
-                base_displacement, base_temperature);
-            sel->compute_stress_strain({},
+                target_displacement,
+                target_temperature,
+                Precision(-1),
+                base_displacement,
+                base_temperature);
+            sel->compute_stress_strain(
+                {},
                 top.view(sel->elem_ip_offset, sel->num_ip()),
-                target_displacement, target_temperature, Precision(1),
-                base_displacement, base_temperature);
+                target_displacement,
+                target_temperature,
+                Precision(1),
+                base_displacement,
+                base_temperature);
         }, Index(8));
 
+    // Project both faces independently to the requested output domain
     switch (domain) {
         case FieldDomain::ELEMENT_IP:
             return {std::move(top), std::move(bot)};
@@ -195,7 +226,8 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
             return {top.ip_extrapolate(*_data).nodal_avg(*_data, "STRESS_TOP"),
                     bot.ip_extrapolate(*_data).nodal_avg(*_data, "STRESS_BOT")};
         default:
-            logging::error(false, "Unsupported stress recovery domain");
+            logging::error(false,
+                "Unsupported stress recovery domain");
             return {};
     }
 }

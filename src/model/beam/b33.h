@@ -170,29 +170,32 @@ struct B33 : BeamElement<2> {
         return Trot.transpose() * M_ref * Trot;
     }
 
+    // Two recovery IPs at the element ends; they do not enter the stiffness
     Index num_ip() const override { return 2; }
 
     RowMatrix stress_strain_nodal_rst() override {
         RowMatrix rst = RowMatrix::Zero(2, 3);
-        rst(0, 0) = -1;
-        rst(1, 0) = 1;
+        rst(0, 0) = Precision(-1);
+        rst(1, 0) = Precision( 1);
         return rst;
     }
-    RowMatrix stress_strain_ip_rst() override { return stress_strain_nodal_rst(); }
+    RowMatrix stress_strain_ip_rst()    override { return stress_strain_nodal_rst(); }
+
+    // Recovery IPs coincide with the nodes; equal weights per end
     const RowMatrix& extrapolation_matrix() override {
         static const RowMatrix matrix = RowMatrix::Identity(2, 2);
         return matrix;
     }
-    DynamicVector integration_weights() override { return DynamicVector::Ones(2); }
+    DynamicVector    integration_weights()  override { return DynamicVector::Ones(2); }
 
     void compute_stress_strain(
-        FieldView        strain,
-        FieldView        stress,
-        const Field&     target_displacement,
-        const Field*     target_temperature,
-        Precision        zeta,
-        const Field*     base_displacement,
-        const Field*     base_temperature
+        FieldView    strain,
+        FieldView    stress,
+        const Field& target_displacement,
+        const Field* target_temperature,
+        Precision    zeta,
+        const Field* base_displacement,
+        const Field* base_temperature
     ) override {
         (void) zeta;
         this->validate_stress_views(strain, stress);
@@ -237,15 +240,11 @@ struct B33 : BeamElement<2> {
 
         const Precision axial_force = E * A * (axial_strain - thermal_strain);
 
-        for (Eigen::Index i = 0; i < num_ip(); ++i) {
-            const Index row = i;
-            if (strain) {
-                for (Index j = 0; j < strain.components; ++j) strain(row, j) = Precision(0);
-                strain(row, 0) = axial_strain;
-            }
-            if (stress) {
-                for (Index j = 0; j < stress.components; ++j) stress(row, j) = Precision(0);
-                stress(row, 0) = axial_force;
+        // Axial strain and force are constant; write them at both recovery IPs
+        for (Index ip = 0; ip < num_ip(); ++ip) {
+            for (Index component = 0; component < 6; ++component) {
+                if (strain) strain(ip, component) = component == 0 ? axial_strain : Precision(0);
+                if (stress) stress(ip, component) = component == 0 ? axial_force  : Precision(0);
             }
         }
     }

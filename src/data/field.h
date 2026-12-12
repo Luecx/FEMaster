@@ -23,14 +23,14 @@
 
 #pragma once
 
+#include "../core/logging.h"
 #include "../core/types_eig.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <string>
 #include <span>
-#include "../core/logging.h"
+#include <string>
 #include <vector>
 
 namespace fem {
@@ -63,26 +63,33 @@ enum class FieldDomain : std::uint8_t {
 /**
  * @brief Non-owning contiguous row range of a field.
  *
- * The field must outlive the view and retain its storage.
- * An empty view denotes an unrequested output.
+ * A view addresses `rows x components` values of its owning field in the same
+ * row-major layout, so local row 0 is the first row of the selected range.
+ * Elements write their results through local indices and need no global
+ * offsets. The field must outlive the view and retain its storage. An empty
+ * view denotes an unrequested output.
  */
 template<typename T>
 struct BasicFieldView {
-    std::span<T> values{};
-    FieldDomain domain = FieldDomain::UNKNOWN;
-    Index rows = 0;
-    Index components = 0;
+    std::span<T> values     {};
+    FieldDomain  domain     = FieldDomain::UNKNOWN;
+    Index        rows       = 0;
+    Index        components = 0;
 
+    // True if the view addresses storage
     explicit operator bool() const { return !values.empty(); }
 
+    // Returns a checked value at a local row and component
     T& operator()(Index row, Index component) const {
-        logging::error(row >= 0 && row < rows && component >= 0 && component < components,
-                       "FieldView: index outside local field");
-        return values[static_cast<std::size_t>(row) * components + component];
+        logging::error(row >= 0 && row < rows,
+            "FieldView: local row ", row, " is outside the view");
+        logging::error(component >= 0 && component < components,
+            "FieldView: component ", component, " is outside the view");
+        return values[static_cast<std::size_t>(row * components + component)];
     }
 };
 
-using FieldView = BasicFieldView<Precision>;
+using FieldView      = BasicFieldView<Precision>;
 using ConstFieldView = BasicFieldView<const Precision>;
 
 /**
@@ -203,9 +210,10 @@ struct Field {
     [[nodiscard]] Precision*       data();
     [[nodiscard]] const Precision* data() const;
 
-    [[nodiscard]] FieldView view(Index offset, Index count) &;
+    // Returns a view of consecutive rows; temporaries cannot be viewed
+    [[nodiscard]] FieldView      view(Index offset, Index count) &;
     [[nodiscard]] ConstFieldView view(Index offset, Index count) const &;
-    ConstFieldView view(Index offset, Index count) const && = delete;
+                  ConstFieldView view(Index offset, Index count) const && = delete;
 
     // Initializes all field values
     void set_zero();
@@ -233,8 +241,8 @@ struct Field {
     // Missing values or unsupported operators leave the target rows undefined.
     [[nodiscard]] Field ip_extrapolate(const ModelData&   model_data,
                                        const std::string& target_name = {}) const;
-    [[nodiscard]] Field ip_avg(const ModelData&   model_data,
-                                const std::string& target_name = {}) const;
+    [[nodiscard]] Field ip_avg        (const ModelData&   model_data,
+                                       const std::string& target_name = {}) const;
 
     // Average or sum valid ELEMENT_NODAL rows at connected global nodes;
     // unwritten all-NaN rows do not contribute.
@@ -271,6 +279,14 @@ struct Field {
 private:
     // Validates domain and dimensions for an element-wise operation
     void validate_compatible(const Field& other, const char* operation) const;
+
+    // Validates a row range shared by both view overloads
+    void validate_range(Index offset, Index count) const;
+
+    // Shared projection behind ip_extrapolate and ip_avg
+    [[nodiscard]] Field ip_project(const ModelData&   model_data,
+                                   const std::string& target_name,
+                                   bool               average) const;
 
     // Shared gather behind nodal_avg and nodal_sum
     [[nodiscard]] Field nodal_gather(const ModelData&   model_data,

@@ -81,11 +81,13 @@ struct ElementInterface : public Castable {
 
     virtual Index num_mp_per_ip() const { return 1; }
 
-    // Optional IP-to-node recovery and relative reference quadrature weights.
+    // Optional IP-to-node recovery operator (n_nodes x num_ip); empty if unsupported
     virtual const RowMatrix& extrapolation_matrix() {
         static const RowMatrix empty;
         return empty;
     }
+
+    // Optional relative reference quadrature weights (num_ip); empty if unsupported
     virtual DynamicVector integration_weights() { return DynamicVector{}; }
 
     virtual SurfacePtr surface(Index) { return nullptr; }

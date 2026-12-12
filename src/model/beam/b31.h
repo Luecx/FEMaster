@@ -68,23 +68,24 @@ struct B31 : BeamElement<2> {
 
     Index num_ip() const override { return 2; }
 
+    // Recovery IPs coincide with the nodes; equal weights per end
     const RowMatrix& extrapolation_matrix() override {
         static const RowMatrix matrix = RowMatrix::Identity(N, N);
         return matrix;
     }
-    DynamicVector integration_weights() override { return DynamicVector::Ones(N); }
+    DynamicVector    integration_weights()  override { return DynamicVector::Ones(N); }
 
     RowMatrix stress_strain_nodal_rst() override;
-    RowMatrix stress_strain_ip_rst() override;
+    RowMatrix stress_strain_ip_rst()    override;
 
     void compute_stress_strain(
-        FieldView        strain,
-        FieldView        stress,
-        const Field&     target_displacement,
-        const Field*     target_temperature,
-        Precision        zeta,
-        const Field*     base_displacement,
-        const Field*     base_temperature
+        FieldView    strain,
+        FieldView    stress,
+        const Field& target_displacement,
+        const Field* target_temperature,
+        Precision    zeta,
+        const Field* base_displacement,
+        const Field* base_temperature
     ) override;
 
     bool compute_section_forces(

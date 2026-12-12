@@ -219,6 +219,15 @@ Mat3 FRTShell<N>::deformation_gradient_increment_at(
  *
  * The section evaluates PK2 stress and its tangent at epsilon0. Cauchy stress is
  * then linearized consistently with respect to both Delta S and Delta F.
+ * Geometry and committed material history are read at the given in-plane IP.
+ *
+ * @param data Evaluation data at the exact base state.
+ * @param target_temperature Requested nodal temperature state T.
+ * @param displacement_increment Element displacement increment Delta q.
+ * @param ip In-plane integration point index.
+ * @param zeta Natural thickness coordinate (-1 bottom, 0 midsurface, +1 top).
+ * @param strain_out Recovered physical strain.
+ * @param stress_out Recovered Cauchy stress.
  */
 template<Index N>
 void FRTShell<N>::physical_stress_strain_at(
@@ -327,17 +336,26 @@ void FRTShell<N>::physical_stress_strain_at(
  * the exact finite-rotation state q0 supplied through linearization.
  *
  * A null linearization denotes q0 = 0. Passing displacement itself recovers the
- * exact nonlinear state because Delta q then vanishes.
+ * exact nonlinear state because Delta q then vanishes. Values are written at
+ * all in-plane IPs for the requested thickness position.
+ *
+ * @param strain Optional local ELEMENT_IP strain view.
+ * @param stress Optional local ELEMENT_IP Cauchy stress view.
+ * @param target_displacement Requested nodal displacement state q.
+ * @param target_temperature Requested nodal temperature state T.
+ * @param zeta Natural thickness coordinate (-1 bottom, 0 midsurface, +1 top).
+ * @param base_displacement Base displacement state q0; null denotes zero.
+ * @param base_temperature Base temperature state T0.
  */
 template<Index N>
 void FRTShell<N>::compute_stress_strain(
-    FieldView        strain,
-        FieldView        stress,
-    const Field&     target_displacement,
-    const Field*     target_temperature,
-    Precision        zeta,
-    const Field*     base_displacement,
-    const Field*     base_temperature
+    FieldView    strain,
+    FieldView    stress,
+    const Field& target_displacement,
+    const Field* target_temperature,
+    Precision    zeta,
+    const Field* base_displacement,
+    const Field* base_temperature
 ) {
     this->validate_stress_views(strain, stress);
 
@@ -357,40 +375,49 @@ void FRTShell<N>::compute_stress_strain(
     const EvaluationData data = init_evaluation(
         state, base_temperature, true, true, false, true);
 
-    for (Index point = 0; point < this->num_ip(); ++point) {
+    for (Index ip = 0; ip < this->num_ip(); ++ip) {
         Vec6 strain_value;
         Vec6 stress_value;
 
+        // Evaluate the physical state at the in-plane IP and thickness position
         physical_stress_strain_at(
             data,
             target_temperature,
             delta,
-            point,
+            ip,
             zeta,
             strain_value,
             stress_value
         );
 
-        const Index row = point;
-
-        if (strain) {
-            for (Index component = 0; component < strain.components; ++component) {
-                strain(row, component) = component < 6 ? strain_value(component) : Precision(0);
-            }
-        }
-
-        if (stress) {
-            for (Index component = 0; component < stress.components; ++component) {
-                stress(row, component) = component < 6 ? stress_value(component) : Precision(0);
-            }
+        // Write the IP values into the local output rows
+        for (Index component = 0; component < 6; ++component) {
+            if (strain) strain(ip, component) = strain_value(component);
+            if (stress) stress(ip, component) = stress_value(component);
         }
     }
 }
 
-/** @brief Returns the cached in-plane IP-to-node recovery operator. */
+/**
+ * @brief Returns the cached in-plane IP-to-node recovery operator.
+ *
+ * The operator fits a polynomial basis in the natural coordinates (r,s) to the
+ * in-plane IP values and evaluates it at the nodes,
+ *
+ *     S_nodal = E * S_ip.
+ *
+ * The basis follows the topology: linear for S3/S6, bilinear for S4 and the
+ * serendipity basis for S8. The thickness coordinate does not enter, so top,
+ * midsurface and bottom values use the same operator. E depends only on the
+ * topology and quadrature and is built once per concrete shell type.
+ *
+ * @return Matrix of size N x num_ip.
+ */
 template<Index N>
 const RowMatrix& FRTShell<N>::extrapolation_matrix() {
     using math::ExtrapolationBasis;
+
+    // Build the least-squares operator once for the concrete topology
 
     if constexpr (N == 3 || N == 6) {
         static const RowMatrix E = math::extrapolate(

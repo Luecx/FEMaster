@@ -95,13 +95,13 @@ void SolidElement<N>::evaluate_material(
  */
 template<Index N>
 void SolidElement<N>::compute_stress_strain(
-    FieldView        strain,
-        FieldView        stress,
-    const Field&     target_displacement,
-    const Field*     target_temperature,
-    Precision        zeta,
-    const Field*     base_displacement,
-    const Field*     base_temperature
+    FieldView    strain,
+    FieldView    stress,
+    const Field& target_displacement,
+    const Field* target_temperature,
+    Precision    zeta,
+    const Field* base_displacement,
+    const Field* base_temperature
 ) {
     (void) zeta;
     this->validate_stress_views(strain, stress);
@@ -213,6 +213,7 @@ void SolidElement<N>::compute_stress_strain(
         ip_stress.row(ip) = CauchyStress(recovered_stress).voigt().transpose();
     }
 
+    // Write the IP values into the local output rows
     for (Index ip = 0; ip < scheme.count(); ++ip) {
         for (Index component = 0; component < 6; ++component) {
             if (strain) strain(ip, component) = ip_strain(ip, component);
