@@ -81,6 +81,5 @@ private:
     // Full deformation gradient F
     Mat3 tensor_{Mat3::Identity()};
 };
-};
 
 } // namespace fem
