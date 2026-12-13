@@ -55,11 +55,11 @@ namespace fem::bc {
  * A follower traction without a requested load tangent would be linearized
  * inconsistently and is reported as an error.
  *
- * @param model_data Reference and current nodal geometry and compiled surfaces.
- * @param load Global nodal force field modified in place.
- * @param load_tangent Optional load-tangent triplets receiving df/du.
+ * @param model_data     Reference and current nodal geometry and compiled surfaces.
+ * @param load           Global nodal force field modified in place.
+ * @param load_tangent   Optional load-tangent triplets receiving df/du.
  * @param system_dof_ids Global equation numbering of the load tangent.
- * @param scale Multiplier of the nominal traction.
+ * @param scale          Multiplier of the nominal traction.
  */
 void DLoad::apply(
     model::ModelData&        model_data,
@@ -73,8 +73,10 @@ void DLoad::apply(
     // Validate the definition and the configuration required by the flag
     logging::error(region_ != nullptr,
         "DLOAD: target surface region is not initialized");
-    logging::error(model_data.positions != nullptr && model_data.positions_reference != nullptr,
-        "DLOAD: positions fields are not initialized");
+    logging::error(model_data.positions != nullptr,
+        "DLOAD: current positions field is not initialized");
+    logging::error(model_data.positions_reference != nullptr,
+        "DLOAD: reference positions field is not initialized");
     logging::error(!follower_ || load_tangent != nullptr,
         "DLOAD: follower traction requires a load tangent and is only supported in nonlinear analyses");
 
@@ -84,6 +86,7 @@ void DLoad::apply(
         if (std::isfinite(values_[i])) traction[i] = scale * values_[i];
     }
 
+    // A vanishing scaled traction contributes neither load nor tangent
     if (traction.isZero()) return;
 
     // Dead traction acts on the reference surface, follower traction on the
@@ -98,17 +101,18 @@ void DLoad::apply(
         if (!orientation_) return traction;
 
         const auto axes = orientation_->basis(position);
-
         return axes * traction;
     };
     const TenField traction_gradient = [&](const Vec3& position) -> Mat3 {
         return orientation_->vector_gradient(position, traction);
     };
 
+    // Element-local force vector and load tangent, reused for every surface
     DynamicVector force;
     DynamicMatrix stiffness;
 
     for (Index surface_id : *region_) {
+        // Surfaces removed from the compiled model are skipped
         const auto& surface = model_data.surfaces[surface_id];
         if (!surface) continue;
 
@@ -131,6 +135,7 @@ void DLoad::apply(
             }
         }
 
+        // Dead traction has no load tangent
         if (!tangent) continue;
 
         // Scatter the 3x3 nodal blocks of df/dx into the global load tangent
@@ -155,12 +160,13 @@ void DLoad::apply(
 std::string DLoad::str() const {
     std::ostringstream os;
 
-    // Report the stored traction before amplitude scaling or transformation.
+    // Report the stored traction before amplitude scaling or transformation
     os << "DLOAD: target=SFSET "
        << (region_ ? region_->name : std::string("?")) << " ("
        << (region_ ? region_->size() : 0) << "), values=["
        << values_[0] << ", " << values_[1] << ", " << values_[2] << "]";
 
+    // Optional orientation and amplitude references
     if (orientation_) os << ", orientation=" << orientation_->name;
     if (amplitude_  ) os << ", amplitude="   << amplitude_  ->name;
 

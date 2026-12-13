@@ -51,7 +51,7 @@ struct CLoad : Condition {
     // Types
     using Ptr = std::shared_ptr<CLoad>;
 
-    // Nominal generalized components. NaN omits a component.
+    // Nominal generalized components. NaN omits a component
     Vec6 values_ = {NAN, NAN, NAN, NAN, NAN, NAN};
 
     // Target nodes receiving the same nominal generalized load

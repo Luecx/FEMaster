@@ -78,7 +78,7 @@ struct Condition : Printable {
     // named groups without coupling their lifetime to an analysis object.
     using Ptr = std::shared_ptr<Condition>;
 
-    // Optional reusable amplitude sampled by the calling assembly.
+    // Optional reusable amplitude sampled by the calling assembly
     Amplitude::Ptr amplitude_ = nullptr;
 
     // Configuration in which the condition is evaluated. A follower load reads

@@ -71,12 +71,15 @@ struct Temperature : Condition {
     Precision temperature_ = Precision(0);
 
     // Construction from node, surface or element targets
-    Temperature(model::NodeRegion::Ptr node_region, Precision temperature)
-        : node_region_(std::move(node_region)), temperature_(temperature) {}
+    Temperature(model::NodeRegion::Ptr    node_region,    Precision temperature)
+        : node_region_(std::move(node_region)),
+          temperature_(temperature) {}
     Temperature(model::SurfaceRegion::Ptr surface_region, Precision temperature)
-        : surface_region_(std::move(surface_region)), temperature_(temperature) {}
+        : surface_region_(std::move(surface_region)),
+          temperature_   (temperature) {}
     Temperature(model::ElementRegion::Ptr element_region, Precision temperature)
-        : element_region_(std::move(element_region)), temperature_(temperature) {}
+        : element_region_(std::move(element_region)),
+          temperature_   (temperature) {}
     ~Temperature() override = default;
 
     // Resolve the configured node, surface or element region to its global nodes

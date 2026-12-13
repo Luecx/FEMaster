@@ -50,7 +50,7 @@ struct VLoad : Condition {
     // Types
     using Ptr = std::shared_ptr<VLoad>;
 
-    // Nominal generalized components. NaN omits a component.
+    // Nominal generalized components. NaN omits a component
     Vec3 values_ = {NAN, NAN, NAN};
 
     // Target structural elements over whose physical volumes the load is integrated
