@@ -51,8 +51,8 @@ namespace fem::bc {
  * surfaces may share nodes, so OpenMP scattering uses atomic accumulation.
  *
  * @param model_data Compiled surfaces and reference nodal positions.
- * @param load Scalar nodal thermal load modified in place.
- * @param scale Amplitude or step multiplier evaluated by the analysis.
+ * @param load       Scalar nodal thermal load modified in place.
+ * @param scale      Amplitude or step multiplier evaluated by the analysis.
  */
 void HeatFlux::apply(
     model::ModelData&      model_data,
@@ -63,20 +63,24 @@ void HeatFlux::apply(
     TripletList&,
     Precision              scale
 ) {
+    // Effective heat flux including the caller's multiplier
+    const Precision flux = scale * heat_flux_;
+
+    // Validate the target, the reference geometry, the scalar field and the flux
     logging::error(region_ != nullptr,
         "HEATFLUX: target surface region is not set");
     logging::error(model_data.positions_reference != nullptr,
         "HEATFLUX: reference positions are not initialized");
-    logging::error(load.domain == model::FieldDomain::NODE && load.components == 1,
-        "HEATFLUX: target field must be a NODE field with exactly one component");
+    logging::error(load.domain == model::FieldDomain::NODE,
+        "HEATFLUX: target field must be a NODE field");
+    logging::error(load.components == 1,
+        "HEATFLUX: target field must have exactly one component");
     logging::error(std::isfinite(heat_flux_),
         "HEATFLUX: prescribed heat flux must be finite");
-
-    const Precision flux = scale * heat_flux_;
-
     logging::error(std::isfinite(flux),
         "HEATFLUX: effective heat flux must be finite");
 
+    // A vanishing flux contributes no load
     if (flux == Precision(0)) return;
 
     // Integrate each surface independently; accumulate shared nodal RHS entries
@@ -86,6 +90,7 @@ void HeatFlux::apply(
     const Index node_count    = load.rows;
     Precision*  rhs_data      = load.data();
 
+    // Limit the number of workers to the available surfaces
 #ifdef _OPENMP
     const Index worker_count = std::max<Index>(
         1,
@@ -95,6 +100,7 @@ void HeatFlux::apply(
     const Index worker_count = 1;
 #endif
 
+    // First exception raised by any worker, rethrown after the parallel loop
     std::atomic_bool   failed{false};
     std::exception_ptr failure = nullptr;
 
@@ -104,11 +110,13 @@ void HeatFlux::apply(
     // Each worker integrates a local surface vector; atomic additions preserve
     // contributions from adjacent surfaces sharing the same thermal node.
     for (Index surface_index = 0; surface_index < surface_count; ++surface_index) {
+        // Skip the remaining work once a worker has failed
         if (failed.load(std::memory_order_relaxed)) {
             continue;
         }
 
         try {
+            // Validate the compiled surface before integrating over it
             const Index surface_id = surface_ids[surface_index];
             logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
                 "HEATFLUX: surface ", surface_id, " is outside the compiled surface domain");
@@ -117,19 +125,24 @@ void HeatFlux::apply(
             logging::error(surface != nullptr,
                 "HEATFLUX: surface ", surface_id, " is not initialized");
 
+            // Integrate the local nodal contribution over the reference surface
             const DynamicVector local = surface->integrate_scalar_shape_vector(
                 *model_data.positions_reference,
                 [flux](const Vec3&) -> Precision { return flux; }
             );
 
-            logging::error(local.size() == surface->n_nodes && local.allFinite(),
-                "HEATFLUX: local surface load is invalid on surface ", surface_id);
+            // Validate the integrated local contribution
 
+            logging::error(local.size() == surface->n_nodes,
+                "HEATFLUX: local surface load does not match the connectivity of surface ", surface_id);
+            logging::error(local.allFinite(),
+                "HEATFLUX: local surface load contains NaN or Inf on surface ", surface_id);
+
+            // Scatter atomically because neighboring surfaces may share nodes
             for (Index local_node = 0; local_node < surface->n_nodes; ++local_node) {
                 const Index node_id = surface->nodes()[local_node];
                 logging::error(node_id >= 0 && node_id < node_count,
-                    "HEATFLUX: surface references node ", node_id,
-                    " outside the thermal RHS domain");
+                    "HEATFLUX: surface references node ", node_id, " outside the thermal RHS domain");
 
                 const Precision contribution = local(local_node);
 #ifdef _OPENMP
@@ -138,6 +151,7 @@ void HeatFlux::apply(
                 rhs_data[node_id] += contribution;
             }
         } catch (...) {
+            // Record the first failure; later failures are dropped
             failed.store(true, std::memory_order_relaxed);
 #ifdef _OPENMP
             #pragma omp critical
@@ -150,6 +164,7 @@ void HeatFlux::apply(
         }
     }
 
+    // Propagate the first worker failure to the caller
     if (failure) {
         std::rethrow_exception(failure);
     }
@@ -164,11 +179,12 @@ void HeatFlux::apply(
 std::string HeatFlux::str() const {
     std::ostringstream os;
 
-    // Report the stored flux before temporal scaling or surface integration.
+    // Report the stored flux before temporal scaling or surface integration
     os << "HEATFLUX: target=SFSET "
        << (region_ ? region_->name : std::string("?")) << " ("
        << (region_ ? region_->size() : 0) << "), value=" << heat_flux_;
 
+    // Optional amplitude reference
     if (amplitude_) os << ", amplitude=" << amplitude_->name;
 
     return os.str();

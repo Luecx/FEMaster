@@ -61,24 +61,26 @@ inline constexpr std::array<ConditionFamily, 6> STRUCTURAL_LOAD_FAMILIES = {
  * family; distinct overlapping prescriptions remain additive.
  */
 struct ConditionState {
+    // Membership of shared condition definitions within one family
     using Conditions = std::unordered_set<Condition::Ptr>;
 
+    // One membership set per condition family, indexed by ConditionFamily
     std::array<Conditions, N_CONDITION_FAMILIES> conditions;
 
-    // Membership and access grouped by input-history family
-    bool add(ConditionFamily family, Condition::Ptr condition) {
+    // Membership changes of one family. Both report whether the set changed,
+    // so callers can detect duplicate insertions and missing removals.
+    bool add   (ConditionFamily family, Condition::Ptr condition) {
         return conditions[family].insert(std::move(condition)).second;
     }
-
     bool remove(ConditionFamily family, const Condition::Ptr& condition) {
         return conditions[family].erase(condition) != 0;
     }
 
-    bool contains(ConditionFamily family, const Condition::Ptr& condition) const {
+    // Read-only membership queries of one family
+    bool              contains(ConditionFamily family, const Condition::Ptr& condition) const {
         return conditions[family].find(condition) != conditions[family].end();
     }
-
-    const Conditions& get(ConditionFamily family) const {
+    const Conditions& get     (ConditionFamily family) const {
         return conditions[family];
     }
 };

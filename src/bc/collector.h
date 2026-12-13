@@ -19,7 +19,7 @@
 
 namespace fem::bc {
 
-// Named definition storage; physical meaning is selected by the owning registry.
+// Named definition storage; physical meaning is selected by the owning registry
 using LoadCollector    = model::Collection<Condition::Ptr>;
 using SupportCollector = model::Collection<Condition::Ptr>;
 using ThermalCollector = model::Collection<Condition::Ptr>;

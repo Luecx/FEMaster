@@ -52,7 +52,7 @@ struct DLoad : Condition {
     // Types
     using Ptr = std::shared_ptr<DLoad>;
 
-    // Nominal generalized components. NaN omits a component.
+    // Nominal generalized components. NaN omits a component
     Vec3 values_ = {NAN, NAN, NAN};
 
     // Target finite-element surfaces over which the traction is integrated

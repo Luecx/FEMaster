@@ -61,11 +61,11 @@ namespace fem::bc {
  * displacements. A follower pressure without a requested load tangent would be
  * linearized inconsistently and is reported as an error.
  *
- * @param model_data Reference and current nodal geometry and compiled surfaces.
- * @param load Global nodal force field modified in place.
- * @param load_tangent Optional load-tangent triplets receiving df/du.
+ * @param model_data     Reference and current nodal geometry and compiled surfaces.
+ * @param load           Global nodal force field modified in place.
+ * @param load_tangent   Optional load-tangent triplets receiving df/du.
  * @param system_dof_ids Global equation numbering of the load tangent.
- * @param scale Multiplier of the nominal pressure.
+ * @param scale          Multiplier of the nominal pressure.
  */
 void PLoad::apply(
     model::ModelData&        model_data,
@@ -81,13 +81,15 @@ void PLoad::apply(
         "PLOAD: target surface region is not initialized");
     logging::error(std::isfinite(pressure_),
         "PLOAD: pressure must be finite");
-    logging::error(model_data.positions != nullptr && model_data.positions_reference != nullptr,
-        "PLOAD: positions fields are not initialized");
+    logging::error(model_data.positions != nullptr,
+        "PLOAD: current positions field is not initialized");
+    logging::error(model_data.positions_reference != nullptr,
+        "PLOAD: reference positions field is not initialized");
     logging::error(!follower_ || load_tangent != nullptr,
         "PLOAD: follower pressure requires a load tangent and is only supported in nonlinear analyses");
 
+    // A vanishing scaled pressure contributes neither load nor tangent
     const Precision pressure = scale * pressure_;
-
     if (pressure == Precision(0)) return;
 
     // Dead pressure acts on the reference surface, follower pressure follows
@@ -95,10 +97,12 @@ void PLoad::apply(
     const auto&  positions = follower_ ? *model_data.positions : *model_data.positions_reference;
     TripletList* tangent   = follower_ ? load_tangent : nullptr;
 
+    // Element-local force vector and load tangent, reused for every surface
     DynamicVector force;
     DynamicMatrix stiffness;
 
     for (Index surface_id : *region_) {
+        // Surfaces removed from the compiled model are skipped
         const auto& surface = model_data.surfaces[surface_id];
         if (!surface) continue;
 
@@ -115,6 +119,7 @@ void PLoad::apply(
             }
         }
 
+        // Dead pressure has no load tangent
         if (!tangent) continue;
 
         // Scatter the 3x3 nodal blocks of df/dx into the global load tangent
@@ -138,11 +143,12 @@ void PLoad::apply(
 std::string PLoad::str() const {
     std::ostringstream os;
 
-    // Report the stored pressure without temporal scaling or integration.
+    // Report the stored pressure without temporal scaling or integration
     os << "PLOAD: target=SFSET "
        << (region_ ? region_->name : std::string("?")) << " ("
        << (region_ ? region_->size() : 0) << "), p=" << pressure_;
 
+    // Optional amplitude reference
     if (amplitude_) os << ", amplitude=" << amplitude_->name;
 
     return os.str();

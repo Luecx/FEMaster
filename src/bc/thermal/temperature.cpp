@@ -58,7 +58,7 @@ namespace fem::bc {
  *
  * No RHS load, stiffness contribution or system numbering is modified.
  *
- * @param model_data Compiled nodal, element and surface connectivity.
+ * @param model_data  Compiled nodal, element and surface connectivity.
  * @param constraints Receives one prescribed-temperature row per unique node.
  */
 void Temperature::apply(
@@ -83,6 +83,7 @@ void Temperature::apply(
     logging::error(model_data.positions != nullptr,
         "TEMPERATURE: model positions are not initialized");
 
+    // Size of the compiled nodal domain
     const Index node_count = model_data.positions->rows;
 
     // Atomic flags allow parallel region expansion even when multiple selected
@@ -96,9 +97,11 @@ void Temperature::apply(
         selected[node].store(false, std::memory_order_relaxed);
     }
 
+    // First exception raised by any worker, rethrown after the parallel loop
     std::atomic_bool   failed{false};
     std::exception_ptr failure = nullptr;
 
+    // Mark one node after validating it against the compiled nodal domain
     auto mark_node = [&](Index node_id) {
         logging::error(node_id >= 0 && node_id < node_count,
             "TEMPERATURE: node ", node_id, " is outside the compiled node domain");
@@ -106,7 +109,7 @@ void Temperature::apply(
         selected[node_id].store(true, std::memory_order_relaxed);
     };
 
-    // Direct node selections need no topology expansion.
+    // Direct node selections need no topology expansion
     if (node_region_) {
         const auto& node_ids = node_region_->data();
         const Index count    = static_cast<Index>(node_ids.size());
@@ -115,6 +118,7 @@ void Temperature::apply(
         #pragma omp parallel for schedule(static, 4096) num_threads(global_config.max_threads) if(global_config.max_threads > 1)
 #endif
         for (Index index = 0; index < count; ++index) {
+            // Skip the remaining work once a worker has failed
             if (failed.load(std::memory_order_relaxed)) {
                 continue;
             }
@@ -122,6 +126,7 @@ void Temperature::apply(
             try {
                 mark_node(node_ids[index]);
             } catch (...) {
+                // Record the first failure; later failures are dropped
                 failed.store(true, std::memory_order_relaxed);
 #ifdef _OPENMP
                 #pragma omp critical
@@ -135,7 +140,7 @@ void Temperature::apply(
         }
     }
 
-    // Resolve element selections to their global nodal connectivity.
+    // Resolve element selections to their global nodal connectivity
     if (element_region_) {
         const auto& element_ids = element_region_->data();
         const Index count       = static_cast<Index>(element_ids.size());
@@ -144,11 +149,13 @@ void Temperature::apply(
         #pragma omp parallel for schedule(static, 1024) num_threads(global_config.max_threads) if(global_config.max_threads > 1)
 #endif
         for (Index index = 0; index < count; ++index) {
+            // Skip the remaining work once a worker has failed
             if (failed.load(std::memory_order_relaxed)) {
                 continue;
             }
 
             try {
+                // Validate the compiled element before expanding its nodes
                 const Index element_id = element_ids[index];
                 logging::error(element_id >= 0 && element_id < static_cast<Index>(model_data.elements.size()),
                     "TEMPERATURE: element ", element_id,
@@ -162,6 +169,7 @@ void Temperature::apply(
                     mark_node(node_id);
                 }
             } catch (...) {
+                // Record the first failure; later failures are dropped
                 failed.store(true, std::memory_order_relaxed);
 #ifdef _OPENMP
                 #pragma omp critical
@@ -175,7 +183,7 @@ void Temperature::apply(
         }
     }
 
-    // Resolve surface selections to their global nodal connectivity.
+    // Resolve surface selections to their global nodal connectivity
     if (surface_region_) {
         const auto& surface_ids = surface_region_->data();
         const Index count       = static_cast<Index>(surface_ids.size());
@@ -184,11 +192,13 @@ void Temperature::apply(
         #pragma omp parallel for schedule(static, 1024) num_threads(global_config.max_threads) if(global_config.max_threads > 1)
 #endif
         for (Index index = 0; index < count; ++index) {
+            // Skip the remaining work once a worker has failed
             if (failed.load(std::memory_order_relaxed)) {
                 continue;
             }
 
             try {
+                // Validate the compiled surface before expanding its nodes
                 const Index surface_id = surface_ids[index];
                 logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
                     "TEMPERATURE: surface ", surface_id,
@@ -202,6 +212,7 @@ void Temperature::apply(
                     mark_node(node_id);
                 }
             } catch (...) {
+                // Record the first failure; later failures are dropped
                 failed.store(true, std::memory_order_relaxed);
 #ifdef _OPENMP
                 #pragma omp critical
@@ -215,11 +226,12 @@ void Temperature::apply(
         }
     }
 
+    // Propagate the first worker failure to the caller
     if (failure) {
         std::rethrow_exception(failure);
     }
 
-    // Count each selected node once before reserving the equation list.
+    // Count each selected node once before reserving the equation list
     Index selected_count = 0;
 #ifdef _OPENMP
     #pragma omp parallel for reduction(+:selected_count) schedule(static, 4096) num_threads(global_config.max_threads) if(global_config.max_threads > 1)
@@ -236,15 +248,12 @@ void Temperature::apply(
     // Serial emission guarantees stable node-ID ordering despite parallel
     // selection, and avoids synchronization on the equation collection.
     for (Index node = 0; node < node_count; ++node) {
+        // Unselected nodes carry no prescription
         if (!selected[node].load(std::memory_order_relaxed)) {
             continue;
         }
 
-        const constraint::EquationEntry entry{
-            node,
-            Index(0),
-            Precision(1)
-        };
+        const constraint::EquationEntry entry{node, Index(0), Precision(1)};
         constraints.emplace_back(
             std::initializer_list<constraint::EquationEntry>{entry},
             temperature_
@@ -262,7 +271,7 @@ void Temperature::apply(
  * @return Human-readable temperature-condition description.
  */
 std::string Temperature::str() const {
-    // Report the semantic target without traversing or expanding connectivity.
+    // Report the semantic target without traversing or expanding connectivity
     std::string target = "(unknown)";
 
     if (node_region_) {
