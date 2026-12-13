@@ -109,7 +109,7 @@ void Temperature::apply(
     // Direct node selections need no topology expansion.
     if (node_region_) {
         const auto& node_ids = node_region_->data();
-        const Index count = static_cast<Index>(node_ids.size());
+        const Index count    = static_cast<Index>(node_ids.size());
 
 #ifdef _OPENMP
         #pragma omp parallel for schedule(static, 4096) num_threads(global_config.max_threads) if(global_config.max_threads > 1)
@@ -138,7 +138,7 @@ void Temperature::apply(
     // Resolve element selections to their global nodal connectivity.
     if (element_region_) {
         const auto& element_ids = element_region_->data();
-        const Index count = static_cast<Index>(element_ids.size());
+        const Index count       = static_cast<Index>(element_ids.size());
 
 #ifdef _OPENMP
         #pragma omp parallel for schedule(static, 1024) num_threads(global_config.max_threads) if(global_config.max_threads > 1)
@@ -150,8 +150,7 @@ void Temperature::apply(
 
             try {
                 const Index element_id = element_ids[index];
-                logging::error(element_id >= 0
-                            && element_id < static_cast<Index>(model_data.elements.size()),
+                logging::error(element_id >= 0 && element_id < static_cast<Index>(model_data.elements.size()),
                     "TEMPERATURE: element ", element_id,
                     " is outside the compiled element domain");
 
@@ -179,7 +178,7 @@ void Temperature::apply(
     // Resolve surface selections to their global nodal connectivity.
     if (surface_region_) {
         const auto& surface_ids = surface_region_->data();
-        const Index count = static_cast<Index>(surface_ids.size());
+        const Index count       = static_cast<Index>(surface_ids.size());
 
 #ifdef _OPENMP
         #pragma omp parallel for schedule(static, 1024) num_threads(global_config.max_threads) if(global_config.max_threads > 1)
@@ -191,8 +190,7 @@ void Temperature::apply(
 
             try {
                 const Index surface_id = surface_ids[index];
-                logging::error(surface_id >= 0
-                            && surface_id < static_cast<Index>(model_data.surfaces.size()),
+                logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
                     "TEMPERATURE: surface ", surface_id,
                     " is outside the compiled surface domain");
 

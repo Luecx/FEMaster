@@ -50,12 +50,12 @@ namespace bc {
  *               `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
-Support::Support(NodeRegionPtr             node_region,
-                 const Vec6&               values,
+Support::Support(NodeRegionPtr              node_region,
+                 const Vec6&                values,
                  cos::CoordinateSystem::Ptr coordinate_system)
-    : node_region_      (std::move(node_region)),
-      values_           (values),
-      coordinate_system_(std::move(coordinate_system)) {}
+    : node_region_      (std::move(node_region))
+    , values_           (values)
+    , coordinate_system_(std::move(coordinate_system)) {}
 
 /**
  * Constructs a support targeting all nodes connected to an element region.
@@ -69,12 +69,12 @@ Support::Support(NodeRegionPtr             node_region,
  *               `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
-Support::Support(ElementRegionPtr          element_region,
-                 const Vec6&               values,
+Support::Support(ElementRegionPtr           element_region,
+                 const Vec6&                values,
                  cos::CoordinateSystem::Ptr coordinate_system)
-    : element_region_   (std::move(element_region)),
-      values_           (values),
-      coordinate_system_(std::move(coordinate_system)) {}
+    : element_region_   (std::move(element_region))
+    , values_           (values)
+    , coordinate_system_(std::move(coordinate_system)) {}
 
 /**
  * Constructs a support targeting all nodes connected to a surface region.
@@ -88,12 +88,12 @@ Support::Support(ElementRegionPtr          element_region,
  *               `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
-Support::Support(SurfaceRegionPtr          surface_region,
-                 const Vec6&               values,
+Support::Support(SurfaceRegionPtr           surface_region,
+                 const Vec6&                values,
                  cos::CoordinateSystem::Ptr coordinate_system)
-    : surface_region_   (std::move(surface_region)),
-      values_           (values),
-      coordinate_system_(std::move(coordinate_system)) {}
+    : surface_region_   (std::move(surface_region))
+    , values_           (values)
+    , coordinate_system_(std::move(coordinate_system)) {}
 
 /**
  * Expands the configured target region and appends its nodal constraint rows.

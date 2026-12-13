@@ -132,11 +132,11 @@ void Convection::apply_rhs(
     const Precision h = effective_film_coefficient(scale);
     if (h == Precision(0)) return;
 
-    const Precision source = h * ambient_temperature_;
-    const auto& surface_ids   = region_->data();
-    const Index surface_count = static_cast<Index>(surface_ids.size());
-    const Index node_count    = rhs.rows;
-    Precision*  rhs_data      = rhs.data();
+    const Precision source        = h * ambient_temperature_;
+    const auto&     surface_ids   = region_->data();
+    const Index     surface_count = static_cast<Index>(surface_ids.size());
+    const Index     node_count    = rhs.rows;
+    Precision*      rhs_data      = rhs.data();
 
 #ifdef _OPENMP
     const Index worker_count = std::max<Index>(
@@ -162,8 +162,7 @@ void Convection::apply_rhs(
 
         try {
             const Index surface_id = surface_ids[surface_index];
-            logging::error(surface_id >= 0
-                        && surface_id < static_cast<Index>(model_data.surfaces.size()),
+            logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
                 "CONVECTION: surface ", surface_id, " is outside the compiled surface domain");
 
             const auto& surface = model_data.surfaces[surface_id];
@@ -284,8 +283,7 @@ void Convection::apply_matrix(
             auto& local_triplets = thread_triplets[static_cast<Index>(worker)];
 
             const Index surface_id = surface_ids[surface_index];
-            logging::error(surface_id >= 0
-                        && surface_id < static_cast<Index>(model_data.surfaces.size()),
+            logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
                 "CONVECTION: surface ", surface_id, " is outside the compiled surface domain");
 
             const auto& surface = model_data.surfaces[surface_id];

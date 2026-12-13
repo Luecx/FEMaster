@@ -93,14 +93,14 @@ private:
 public:
     // Construction from node, element or surface targets
     Support() = default;
-    Support(NodeRegionPtr node_region,
-            const Vec6& values,
+    Support(NodeRegionPtr              node_region,
+            const Vec6&                values,
             cos::CoordinateSystem::Ptr coordinate_system = nullptr);
-    Support(ElementRegionPtr element_region,
-            const Vec6& values,
+    Support(ElementRegionPtr           element_region,
+            const Vec6&                values,
             cos::CoordinateSystem::Ptr coordinate_system = nullptr);
-    Support(SurfaceRegionPtr surface_region,
-            const Vec6& values,
+    Support(SurfaceRegionPtr           surface_region,
+            const Vec6&                values,
             cos::CoordinateSystem::Ptr coordinate_system = nullptr);
     ~Support() override = default;
 

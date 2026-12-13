@@ -55,7 +55,7 @@ bool same_time(Precision lhs, Precision rhs) {
  * @return Iterator to the first sample whose time is not less than time.
  */
 std::vector<Amplitude::Sample>::const_iterator lower_sample(const std::vector<Amplitude::Sample>& samples,
-                                                            Precision time) {
+                                                            Precision                             time) {
     return std::lower_bound(samples.begin(), samples.end(), time,
         [](const Amplitude::Sample& sample, Precision sample_time) {
             // The comparator orders a stored sample against the scalar search
@@ -183,8 +183,8 @@ Precision evaluate_linear(const std::vector<Amplitude::Sample>& samples, Precisi
  * @param interpolation Rule used between stored support points.
  */
 Amplitude::Amplitude(const std::string& name, Interpolation interpolation)
-    : fem::Namable(name),
-      interpolation_(interpolation) {}
+    : fem::Namable(name)
+    , interpolation_(interpolation) {}
 
 /**
  * Selects the interpolation rule used for future amplitude evaluations.
