@@ -48,7 +48,7 @@ namespace fem::cos {
  */
 RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x)
     : CoordinateSystem(name) {
-    // Validate the supplied direction before normalization.
+    // Validate the supplied direction before normalization
     const Precision length = x.stableNorm();
     logging::error(x.allFinite(),
         "RECTANGULAR: invalid x direction in system ", name);
@@ -57,7 +57,7 @@ RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x)
     logging::error(length > 0,
         "RECTANGULAR: invalid x direction in system ", name);
 
-    // Normalize x and complete an arbitrary right-handed transverse pair.
+    // Normalize x and complete an arbitrary right-handed transverse pair
     basis_.col(0) = x / length;
     basis_.col(1) = basis_.col(0).unitOrthogonal();
     basis_.col(2) = basis_.col(0).cross(basis_.col(1));
@@ -77,7 +77,7 @@ RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x)
  */
 RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x, const Vec3& y)
     : CoordinateSystem(name) {
-    // Validate both supplied directions before normalization.
+    // Validate both supplied directions before normalization
     const Precision x_length = x.stableNorm();
     const Precision y_length = y.stableNorm();
     logging::error(x.allFinite(),
@@ -93,14 +93,14 @@ RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x, con
     logging::error(y_length > 0,
         "RECTANGULAR: invalid direction in system ", name);
 
-    // Normal of the x-y plane from the normalized directions, independent of their lengths.
+    // Normal of the x-y plane from the normalized directions, independent of their lengths
     const Vec3      e_x    = x / x_length;
     const Vec3      normal = e_x.cross(y / y_length);
     const Precision length = normal.norm();
     logging::error(length > 64 * std::numeric_limits<Precision>::epsilon(),
         "RECTANGULAR: collinear directions in system ", name);
 
-    // z is the unit normal; y = z cross x completes the right-handed triad.
+    // z is the unit normal; y = z cross x completes the right-handed triad
     const Vec3 e_z = normal / length;
     basis_.col(0) = e_x;
     basis_.col(1) = e_z.cross(e_x);
@@ -118,9 +118,8 @@ RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x, con
  * @param basis Local unit directions expressed as global Cartesian columns.
  */
 RectangularSystem::RectangularSystem(const std::string& name, const Basis& basis)
-    : CoordinateSystem(name)
-    , basis_(basis) {
-    // Require finite entries, B^T B = I and det(B) = +1 within working precision.
+    : CoordinateSystem(name), basis_(basis) {
+    // Require finite entries, B^T B = I and det(B) = +1 within working precision
     const Precision tolerance = 64 * std::numeric_limits<Precision>::epsilon();
     logging::error(basis_.allFinite(),
         "RECTANGULAR: expected a proper orthonormal basis in system ", name);

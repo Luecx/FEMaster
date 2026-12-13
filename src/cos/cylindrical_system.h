@@ -71,14 +71,14 @@ public:
     Basis basis          (const Vec3& position) const override;
     Mat3  vector_gradient(const Vec3& position, const Vec3& components) const override;
 
-    // Rotate the reference directions and rotate/translate the spatial origin.
+    // Rotate the reference directions and rotate/translate the spatial origin
     Ptr transformed(const Mat3& rotation, const Vec3& translation) const override;
 
 private:
-    // Spatial origin in global Cartesian coordinates.
+    // Spatial origin in global Cartesian coordinates
     Vec3  origin_;
 
-    // Right-handed unit directions at theta = 0, expressed as global columns.
+    // Right-handed unit directions at theta = 0, expressed as global columns
     Basis reference_basis_;
 };
 

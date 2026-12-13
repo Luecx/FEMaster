@@ -39,7 +39,7 @@ Mat3 rotation_x(Precision angle) {
     const Precision c = std::cos(angle);
     const Precision s = std::sin(angle);
 
-    // Assemble the analytical matrix in row-major component order.
+    // Assemble the analytical matrix in row-major component order
     Mat3 rotation;
     rotation << 1, 0,  0,
                 0, c, -s,
@@ -60,7 +60,7 @@ Mat3 rotation_y(Precision angle) {
     const Precision c = std::cos(angle);
     const Precision s = std::sin(angle);
 
-    // Assemble the analytical matrix in row-major component order.
+    // Assemble the analytical matrix in row-major component order
     Mat3 rotation;
     rotation <<  c, 0, s,
                  0, 1, 0,
@@ -81,7 +81,7 @@ Mat3 rotation_z(Precision angle) {
     const Precision c = std::cos(angle);
     const Precision s = std::sin(angle);
 
-    // Assemble the analytical matrix in row-major component order.
+    // Assemble the analytical matrix in row-major component order
     Mat3 rotation;
     rotation << c, -s, 0,
                 s,  c, 0,
@@ -102,7 +102,7 @@ Mat3 rotation_x_derivative(Precision angle) {
     const Precision c = std::cos(angle);
     const Precision s = std::sin(angle);
 
-    // Entry-wise derivative of the x rotation matrix.
+    // Entry-wise derivative of the x rotation matrix
     Mat3 derivative;
     derivative << 0,  0,  0,
                   0, -s, -c,
@@ -123,7 +123,7 @@ Mat3 rotation_y_derivative(Precision angle) {
     const Precision c = std::cos(angle);
     const Precision s = std::sin(angle);
 
-    // Entry-wise derivative of the y rotation matrix.
+    // Entry-wise derivative of the y rotation matrix
     Mat3 derivative;
     derivative << -s, 0,  c,
                    0, 0,  0,
@@ -144,7 +144,7 @@ Mat3 rotation_z_derivative(Precision angle) {
     const Precision c = std::cos(angle);
     const Precision s = std::sin(angle);
 
-    // Entry-wise derivative of the z rotation matrix.
+    // Entry-wise derivative of the z rotation matrix
     Mat3 derivative;
     derivative << -s, -c, 0,
                    c, -s, 0,

@@ -36,7 +36,7 @@
 
 namespace fem::cos {
 
-// Local unit directions expressed in global Cartesian coordinates as columns.
+// Local unit directions expressed in global Cartesian coordinates as columns
 using Basis = Mat3;
 
 /**
@@ -60,7 +60,7 @@ public:
     // definition; const evaluation does not modify its geometric data.
     using Ptr = std::shared_ptr<CoordinateSystem>;
 
-    // Construction and polymorphic destruction.
+    // Construction and polymorphic destruction
     explicit CoordinateSystem(const std::string& name = "") : fem::Namable(name) {}
     virtual ~CoordinateSystem() = default;
 

@@ -717,8 +717,7 @@ void SolidElement<N>::compute_compliance_angle_derivative(Field& displacement, F
     const Index row    = this->elem_id;
     const Vec3  angles = angles_field->row_vec3(row);
 
-    const Mat3 additional_rotation = math::euler::rotation_matrix(
-        angles(0), angles(1), angles(2));
+    const Mat3 additional_rotation = math::euler::rotation_matrix(angles(0), angles(1), angles(2));
 
     const std::array<Mat3, 3> additional_rotation_derivatives {
         math::euler::derivative_rot_x(angles(0), angles(1), angles(2)),

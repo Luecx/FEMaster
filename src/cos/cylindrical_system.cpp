@@ -55,16 +55,13 @@ CylindricalSystem::CylindricalSystem(const std::string& name,
                                      const Vec3& origin,
                                      const Vec3& r_point,
                                      const Vec3& theta_point)
-    : CoordinateSystem(name)
-    , origin_(origin) {
-    // The origin must be finite; the defining directions are validated by RectangularSystem.
+    : CoordinateSystem(name), origin_(origin) {
+    // The origin must be finite; the defining directions are validated by RectangularSystem
     logging::error(origin.allFinite(),
         "CYLINDRICAL: invalid origin in system ", name);
 
-    // Build the right-handed reference triad from the origin-relative defining directions.
-    reference_basis_ = RectangularSystem(name,
-                                         Vec3(r_point     - origin),
-                                         Vec3(theta_point - origin)).basis(Vec3::Zero());
+    // Build the right-handed reference triad from the origin-relative defining directions
+    reference_basis_ = RectangularSystem(name, Vec3(r_point - origin), Vec3(theta_point - origin)).basis(Vec3::Zero());
 }
 
 /**
@@ -79,10 +76,10 @@ CylindricalSystem::CylindricalSystem(const std::string& name,
  * @return Local coordinates (r, theta, z).
  */
 Vec3 CylindricalSystem::to_local(const Vec3& point) const {
-    // Resolve the origin-relative point in the reference triad.
+    // Resolve the origin-relative point in the reference triad
     const Vec3 local = reference_basis_.transpose() * (point - origin_);
 
-    // Nonnegative radius from the transverse projections; the azimuth is fixed to zero on the axis.
+    // Nonnegative radius from the transverse projections; the azimuth is fixed to zero on the axis
     const Precision radius = std::hypot(local.x(), local.y());
     const Precision theta  = radius == 0 ? Precision(0) : std::atan2(local.y(), local.x());
     return Vec3(radius, theta, local.z());
@@ -98,11 +95,11 @@ Vec3 CylindricalSystem::to_local(const Vec3& point) const {
  * @return Global Cartesian point.
  */
 Vec3 CylindricalSystem::to_global(const Vec3& point) const {
-    // Read radial distance and azimuth in the local representation.
+    // Read radial distance and azimuth in the local representation
     const Precision r     = point.x();
     const Precision theta = point.y();
 
-    // Form Cartesian components in the reference triad, then rotate and restore the origin.
+    // Form Cartesian components in the reference triad, then rotate and restore the origin
     return origin_ + reference_basis_ * Vec3(r * std::cos(theta), r * std::sin(theta), point.z());
 }
 
@@ -118,21 +115,21 @@ Vec3 CylindricalSystem::to_global(const Vec3& point) const {
  * @return Local orthonormal directions as global Cartesian columns.
  */
 Basis CylindricalSystem::basis(const Vec3& position) const {
-    // Resolve the origin-relative point and its transverse distance from the axis.
+    // Resolve the origin-relative point and its transverse distance from the axis
     const Vec3      local  = reference_basis_.transpose() * (position - origin_);
     const Precision radius = std::hypot(local.x(), local.y());
 
-    // Reject the axis, including points indistinguishable from it at working precision.
+    // Reject the axis, including points indistinguishable from it at working precision
     logging::error(local.allFinite(),
         "CYLINDRICAL: basis is undefined on the axis of system ", name);
     logging::error(radius > 64 * std::numeric_limits<Precision>::epsilon() * local.stableNorm(),
         "CYLINDRICAL: basis is undefined on the axis of system ", name);
 
-    // Cosine and sine of the azimuth from the normalized transverse projections.
+    // Cosine and sine of the azimuth from the normalized transverse projections
     const Precision c = local.x() / radius;
     const Precision s = local.y() / radius;
 
-    // Rotate both transverse reference directions; the axial direction is constant.
+    // Rotate both transverse reference directions; the axial direction is constant
     Basis result;
     result.col(0) =  c * reference_basis_.col(0) + s * reference_basis_.col(1);
     result.col(1) = -s * reference_basis_.col(0) + c * reference_basis_.col(1);
@@ -156,7 +153,7 @@ Basis CylindricalSystem::basis(const Vec3& position) const {
  * @return Spatial Jacobian of the corresponding global vector.
  */
 Mat3 CylindricalSystem::vector_gradient(const Vec3& position, const Vec3& components) const {
-    // Evaluate the basis, which rejects the axis, and the transverse radius.
+    // Evaluate the basis, which rejects the axis, and the transverse radius
     const Basis     axes   = basis(position);
     const Precision radius = to_local(position).x();
 
@@ -179,15 +176,15 @@ Mat3 CylindricalSystem::vector_gradient(const Vec3& position, const Vec3& compon
  * @return Independent transformed coordinate-system definition.
  */
 CoordinateSystem::Ptr CylindricalSystem::transformed(const Mat3& rotation, const Vec3& translation) const {
-    // Copy the definition to retain the name and leave shared consumers unchanged.
+    // Copy the definition to retain the name and leave shared consumers unchanged
     auto result = std::make_shared<CylindricalSystem>(*this);
 
-    // Place the spatial origin under the rigid transformation.
+    // Place the spatial origin under the rigid transformation
     result->origin_ = rotation * origin_ + translation;
     logging::error(result->origin_.allFinite(),
         "CYLINDRICAL: invalid transformed origin in system ", name);
 
-    // Rotate the reference triad directly; RectangularSystem validates the result.
+    // Rotate the reference triad directly; RectangularSystem validates the result
     result->reference_basis_ = RectangularSystem(name, Basis(rotation * reference_basis_)).basis(Vec3::Zero());
     return result;
 }

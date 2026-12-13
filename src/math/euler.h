@@ -26,12 +26,12 @@
 
 namespace fem::math::euler {
 
-// Right-handed rotations; angles are in radians.
+// Right-handed rotations; angles are in radians
 Mat3 rotation_x(Precision angle);
 Mat3 rotation_y(Precision angle);
 Mat3 rotation_z(Precision angle);
 
-// Analytical derivatives of the single-axis matrices with respect to angle.
+// Analytical derivatives of the single-axis matrices with respect to angle
 Mat3 rotation_x_derivative(Precision angle);
 Mat3 rotation_y_derivative(Precision angle);
 Mat3 rotation_z_derivative(Precision angle);
