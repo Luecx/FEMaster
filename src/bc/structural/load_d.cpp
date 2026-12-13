@@ -97,13 +97,12 @@ void DLoad::apply(
     const VecField traction_field = [&](const Vec3& position) -> Vec3 {
         if (!orientation_) return traction;
 
-        const Vec3 local_point = orientation_->to_local(position);
-        const auto axes        = orientation_->get_axes(local_point);
+        const auto axes        = orientation_->basis(position);
 
         return axes * traction;
     };
     const TenField traction_gradient = [&](const Vec3& position) -> Mat3 {
-        return orientation_->get_axes_gradient(position, traction);
+        return orientation_->vector_gradient(position, traction);
     };
 
     DynamicVector force;

@@ -243,6 +243,8 @@ TEST(Reader_Parser, OrientationAcceptsTypeOrSystemButNotBoth) {
         out << "*ORIENTATION, NAME=NATIVE, TYPE=RECTANGULAR\n1, 0, 0\n";
         out << "*ORIENTATION, NAME=LEGACY, TYPE=RECTANGULAR, DEFINITION=VECTOR\n";
         out << "0, 0, 1, 0, 1, 0\n";
+        out << "*ORIENTATION, NAME=LEGACY_THREE, TYPE=RECTANGULAR\n";
+        out << "1, 0, 0, 0, 1, 0, 0, 0, -1\n";
         out << "*ORIENTATION, NAME=ABAQUS, SYSTEM=RECTANGULAR, DEFINITION=COORDINATES\n";
         out << "1, 0, 0, 0, 1, 0\n";
         out << "*ORIENTATION, NAME=DEFAULT\n";
@@ -257,20 +259,23 @@ TEST(Reader_Parser, OrientationAcceptsTypeOrSystemButNotBoth) {
     ASSERT_TRUE(parser.model()._data->coordinate_systems.has("LEGACY"));
 
     // Preserve the direct vector interpretation used by the connector benchmarks.
-    const auto legacy_axes = parser.model()._data->coordinate_systems.get("LEGACY")->get_axes(Vec3::Zero());
+    const auto legacy_axes = parser.model()._data->coordinate_systems.get("LEGACY")->basis(Vec3::Zero());
     EXPECT_NEAR(legacy_axes(0, 0), Precision(0), 1e-12);
     EXPECT_NEAR(legacy_axes(1, 0), Precision(0), 1e-12);
     EXPECT_NEAR(legacy_axes(2, 0), Precision(1), 1e-12);
     EXPECT_NEAR(legacy_axes(1, 1), Precision(1), 1e-12);
+    ASSERT_TRUE(parser.model()._data->coordinate_systems.has("LEGACY_THREE"));
+    EXPECT_NEAR((parser.model()._data->coordinate_systems.get("LEGACY_THREE")->basis(Vec3::Zero())
+                 - Mat3::Identity()).norm(), 0.0, 1e-12);
     EXPECT_TRUE(parser.model()._data->coordinate_systems.has("ABAQUS"));
     ASSERT_TRUE(parser.model()._data->coordinate_systems.has("DEFAULT"));
     ASSERT_TRUE(parser.model()._data->coordinate_systems.has("COORDINATES"));
 
-    const auto default_axes = parser.model()._data->coordinate_systems.get("DEFAULT")->get_axes(Vec3::Zero());
+    const auto default_axes = parser.model()._data->coordinate_systems.get("DEFAULT")->basis(Vec3::Zero());
     EXPECT_NEAR(default_axes(0, 0), Precision(0), 1e-12);
     EXPECT_NEAR(default_axes(1, 0), Precision(1), 1e-12);
 
-    const auto coordinate_axes = parser.model()._data->coordinate_systems.get("COORDINATES")->get_axes(Vec3::Zero());
+    const auto coordinate_axes = parser.model()._data->coordinate_systems.get("COORDINATES")->basis(Vec3::Zero());
     EXPECT_NEAR(coordinate_axes(0, 0), Precision(1), 1e-12);
     EXPECT_NEAR(coordinate_axes(1, 0), Precision(0), 1e-12);
 

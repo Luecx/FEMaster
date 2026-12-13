@@ -43,8 +43,7 @@ Mat3 SolidSection::section_orientation_basis(const Vec3& position_reference) con
         return Mat3::Identity();
     }
 
-    const Vec3 point_local = orientation_->to_local(position_reference);
-    return orientation_->get_axes(point_local);
+    return orientation_->basis(position_reference);
 }
 
 /**

@@ -667,8 +667,7 @@ bool FRTShell<N>::compute_section_forces(
 
         Vec3 source_axis;
         if (section->orientation_) {
-            const Vec3 point_local      = section->orientation_->to_local(position);
-            const Mat3 orientation_axes = section->orientation_->get_axes(point_local);
+            const Mat3 orientation_axes = section->orientation_->basis(position);
             source_axis = orientation_axes.col(section->csys_axis_);
         } else {
             source_axis = Vec3::UnitX();

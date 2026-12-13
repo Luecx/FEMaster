@@ -82,14 +82,14 @@ void register_orientation(fem::io::dsl::Registry& registry, model::Model& model)
                 .range(fem::io::dsl::LineRange{}.min(1).max(3))
                 .pattern(fem::io::dsl::Pattern::make()
                     .allow_multiline()
-                    .fixed<fem::Precision, 9>().name("DATA").desc("Rectangular system vectors")
+                    .fixed<fem::Precision, 9>().name("DATA").desc("Rectangular system vectors (legacy third vector ignored)")
                 )
                 .bind([&model, name](const std::array<fem::Precision, 9>& values) {
+                    // Preserve the legacy nine-value syntax: the first two vectors define the frame.
                     model.add_coordinate_system(std::make_shared<cos::RectangularSystem>(
                         *name,
                         fem::Vec3{values[0], values[1], values[2]},
-                        fem::Vec3{values[3], values[4], values[5]},
-                        fem::Vec3{values[6], values[7], values[8]}
+                        fem::Vec3{values[3], values[4], values[5]}
                     ));
                 })
             )

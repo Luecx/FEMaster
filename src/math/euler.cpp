@@ -1,0 +1,91 @@
+/**
+ * @file euler.cpp
+ * @brief Euler rotations and their partial derivatives.
+ */
+#include "euler.h"
+
+#include <cmath>
+
+namespace fem::math::euler {
+
+/** @brief Rotation about x. */
+Mat3 rotation_x(Precision angle) {
+    const Precision c = std::cos(angle), s = std::sin(angle);
+    Mat3 rotation;
+    rotation << 1, 0, 0,
+                0, c, -s,
+                0, s, c;
+    return rotation;
+}
+
+/** @brief Rotation about y. */
+Mat3 rotation_y(Precision angle) {
+    const Precision c = std::cos(angle), s = std::sin(angle);
+    Mat3 rotation;
+    rotation << c, 0, s,
+                0, 1, 0,
+               -s, 0, c;
+    return rotation;
+}
+
+/** @brief Rotation about z. */
+Mat3 rotation_z(Precision angle) {
+    const Precision c = std::cos(angle), s = std::sin(angle);
+    Mat3 rotation;
+    rotation << c, -s, 0,
+                s, c, 0,
+                0, 0, 1;
+    return rotation;
+}
+
+/** @brief Derivative of the x rotation. */
+Mat3 rotation_x_derivative(Precision angle) {
+    const Precision c = std::cos(angle), s = std::sin(angle);
+    Mat3 derivative;
+    derivative << 0, 0, 0,
+                  0, -s, -c,
+                  0, c, -s;
+    return derivative;
+}
+
+/** @brief Derivative of the y rotation. */
+Mat3 rotation_y_derivative(Precision angle) {
+    const Precision c = std::cos(angle), s = std::sin(angle);
+    Mat3 derivative;
+    derivative << -s, 0, c,
+                   0, 0, 0,
+                  -c, 0, -s;
+    return derivative;
+}
+
+/** @brief Derivative of the z rotation. */
+Mat3 rotation_z_derivative(Precision angle) {
+    const Precision c = std::cos(angle), s = std::sin(angle);
+    Mat3 derivative;
+    derivative << -s, -c, 0,
+                   c, -s, 0,
+                   0, 0, 0;
+    return derivative;
+}
+
+/** @brief Composes the fixed Euler rotation product. */
+Mat3 rotation_matrix(Precision x, Precision y, Precision z) {
+    return rotation_x(x) * rotation_y(y) * rotation_z(z);
+}
+
+/** @brief Partial derivative with respect to the x angle. */
+Mat3 derivative_rot_x(Precision x, Precision y, Precision z) {
+    return rotation_x_derivative(x) * rotation_y(y) * rotation_z(z);
+}
+
+/** @brief Partial derivative with respect to the y angle. */
+Mat3 derivative_rot_y(Precision x, Precision y, Precision z) {
+    return rotation_x(x) * rotation_y_derivative(y) * rotation_z(z);
+}
+
+/** @brief Partial derivative with respect to the z angle. */
+Mat3 derivative_rot_z(Precision x, Precision y, Precision z) {
+    return rotation_x(x) * rotation_y(y) * rotation_z_derivative(z);
+}
+
+} // namespace fem::math::euler
