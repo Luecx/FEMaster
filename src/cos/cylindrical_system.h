@@ -2,10 +2,23 @@
  * @file cylindrical_system.h
  * @brief Defines a cylindrical frame with a spatial origin and rotating basis.
  *
- * CylindricalSystem stores a global origin and a reference orthonormal triad.
- * Point coordinates are (r, theta, z), with nonnegative radial distance and
- * angles in radians. Radial and tangential basis directions vary with azimuth.
- * Constitutive and tensor transformations remain the responsibility of consumers.
+ * The coordinate-system subsystem uses CylindricalSystem to orient material axes,
+ * loads and constraints by azimuth around an axial direction. The definition
+ * stores a global origin and an orthonormal reference triad; the evaluated
+ * radial and tangential directions rotate with the local angle. Constitutive
+ * and tensor transformations remain responsibilities of sections and other
+ * consumers of CoordinateSystem.
+ *
+ * Point mappings use local (r, theta, z) with theta in radians and r equal to
+ * the nonnegative transverse distance from the cylinder axis. Reconstruction
+ * includes the stored spatial origin. Basis evaluation takes a global Cartesian
+ * position and returns physical unit directions rather than coordinate derivatives.
+ *
+ * The azimuth is undefined on the cylinder axis, where basis evaluation and
+ * vector gradients cannot provide a unique transverse frame. Away from this
+ * singularity the analytical vector gradient accounts for the variation of
+ * radial and tangential directions, as required by follower-load tangents.
+ * Rigid placement rotates the reference triad and transforms the origin.
  *
  * @see CylindricalSystem
  * @see CoordinateSystem

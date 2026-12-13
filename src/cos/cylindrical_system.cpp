@@ -1,6 +1,30 @@
 /**
  * @file cylindrical_system.cpp
- * @brief Cylindrical point mappings, basis evaluation and vector gradients.
+ * @brief Implements cylindrical point mappings, basis evaluation, gradients and placement.
+ *
+ * The coordinate-system implementation constructs an orthonormal reference triad
+ * from the origin-relative defining directions using RectangularSystem. Point
+ * mappings resolve transverse Cartesian projections into a radial norm and an
+ * atan2 azimuth, and reconstruct global positions using the stored spatial origin.
+ * The axial direction remains constant throughout the frame.
+ *
+ * Basis evaluation normalizes the transverse projections to obtain the sine
+ * and cosine of the azimuth directly. The resulting radial, tangential and
+ * axial unit directions are returned as global Cartesian columns. The basis
+ * rejects points on or numerically indistinguishable from the cylinder axis.
+ *
+ * The spatial vector gradient differentiates these position-dependent directions
+ * with the local vector components held constant. Its analytical expression
+ * uses the azimuth gradient e_theta / r and supplies a Cartesian Jacobian for
+ * follower-load linearization. Rigid placement copies the definition and
+ * transforms the origin and reference triad directly, avoiding reconstruction
+ * through translated defining points. Sections and other consumers handle
+ * material and tensor transformations independently.
+ *
+ * @see CylindricalSystem
+ * @see RectangularSystem
+ * @see CoordinateSystem
+ *
  * @author Finn Eggers
  * @date 06.03.2025
  */

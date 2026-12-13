@@ -7,6 +7,12 @@
  * columns are local unit directions expressed in global Cartesian coordinates.
  * Sections and constraints apply these bases to their own vectors, tensors and DOFs.
  *
+ * Point mappings use the concrete local coordinate representation, whereas
+ * basis evaluation and vector gradients take global Cartesian positions. The
+ * distinction is important for curvilinear systems, in which local point
+ * coordinates are not Cartesian vector components. The spatial gradient of a
+ * vector with fixed local components supports consistent follower-load tangents.
+ *
  * Coordinate systems are persistent definitions independent of model compilation.
  * An instance placement creates an independent transformed definition instead of
  * modifying a shared source. Concrete systems determine whether a spatial origin

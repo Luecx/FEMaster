@@ -1,14 +1,26 @@
 /**
  * @file rectangular_system.h
- * @brief Defines constant Cartesian orientations.
+ * @brief Defines a constant right-handed Cartesian orientation.
  *
- * RectangularSystem represents a constant local basis without a spatial origin.
- * Constructors complete a right-handed orthonormal triad from one or two
- * directions, or accept an already orthonormal basis. Consumers remain
- * responsible for transforming their own tensors and DOFs.
+ * The coordinate-system subsystem uses RectangularSystem for a constant local
+ * basis without a spatial origin. Constructors complete a right-handed triad
+ * from one or two supplied directions or accept an already orthonormal basis.
+ * Explicitly supplied directions must be finite and nondegenerate; a supplied
+ * basis must be proper orthonormal. The definition stores only the basis matrix,
+ * since its transpose provides the inverse transformation.
+ *
+ * Point mappings and vector component transformations are pure rotations about
+ * the global origin. The basis does not depend on the evaluation position and
+ * the spatial gradient of a vector with fixed local components is zero.
+ * Consumers remain responsible for transforming their own tensors and DOFs.
+ *
+ * Rigid instance placement rotates the definition without applying translation.
+ * General Euler rotations and their analytical derivatives are implemented
+ * separately in math/euler.h for orientation-sensitive finite-element calculations.
  *
  * @see RectangularSystem
  * @see CoordinateSystem
+ * @see math::euler
  *
  * @author Finn Eggers
  * @date 06.03.2025

@@ -1,6 +1,23 @@
 /**
  * @file euler.cpp
- * @brief Euler rotations and their partial derivatives.
+ * @brief Implements Cartesian Euler rotations and their analytical derivatives.
+ *
+ * Single-axis rotations are assembled explicitly from sine and cosine of the
+ * supplied angle. Their derivatives follow directly from the trigonometric
+ * expressions and retain the same right-handed active rotation convention.
+ * All angles and differentiation variables are expressed in radians.
+ *
+ * The composed rotation is Rx(x) * Ry(y) * Rz(z), acting on column vectors.
+ * Each partial derivative follows the product rule by replacing exactly one
+ * rotation factor with its analytical derivative while leaving the other
+ * factors and their order unchanged. This provides orientation sensitivities
+ * without finite differences or coordinate-system construction.
+ *
+ * The implementation is independent of model definitions, material history
+ * and solver state. Finite-element consumers use these matrices to construct
+ * material orientations and differentiate orientation-dependent quantities.
+ *
+ * @see math::so3
  */
 #include "euler.h"
 

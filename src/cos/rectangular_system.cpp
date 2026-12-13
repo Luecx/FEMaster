@@ -1,6 +1,27 @@
 /**
  * @file rectangular_system.cpp
- * @brief Construction and evaluation of Cartesian orientations.
+ * @brief Implements Cartesian basis construction, point mappings and placement.
+ *
+ * The coordinate-system implementation constructs right-handed orthonormal axes
+ * from normalized directions and cross products, or validates a supplied basis
+ * matrix. With one prescribed axis the transverse directions are completed
+ * arbitrarily; with two prescribed axes their plane determines the orientation.
+ * Degenerate directions are rejected rather than silently replaced.
+ *
+ * The definition stores one basis matrix B. Local-to-global mappings use B and
+ * global-to-local mappings use B.transpose(), without a spatial offset. The
+ * basis is constant, so the spatial derivative of B times any fixed local vector
+ * vanishes. Rigid placement creates a rotated independent definition.
+ *
+ * Constitutive transformations and orientation sensitivities remain the
+ * responsibility of sections and elements. General Euler rotation matrices and
+ * their analytical derivatives reside in math/euler.cpp; this implementation
+ * changes no solver state.
+ *
+ * @see RectangularSystem
+ * @see CoordinateSystem
+ * @see math::euler
+ *
  * @author Finn Eggers
  * @date 06.03.2025
  */
