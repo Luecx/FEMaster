@@ -46,22 +46,27 @@ namespace fem::cos {
  * construct a proper orthonormal triad from these two directions using the
  * same validation and orthogonalization as RectangularSystem.
  *
- * @param name Immutable definition identifier.
- * @param origin Global Cartesian origin.
- * @param r_point Point defining the reference radial direction.
+ * @param name        Immutable definition identifier.
+ * @param origin      Global Cartesian origin.
+ * @param r_point     Point defining the reference radial direction.
  * @param theta_point Point defining the transverse plane and positive azimuth.
  */
 CylindricalSystem::CylindricalSystem(const std::string& name,
                                      const Vec3& origin,
                                      const Vec3& r_point,
                                      const Vec3& theta_point)
-    : CoordinateSystem(name), origin_(origin) {
-    // The origin must be finite; the defining directions are validated by RectangularSystem
-    logging::error(origin.allFinite(),
-        "CYLINDRICAL: invalid origin in system ", name);
+    : CoordinateSystem(name),
+      origin_         (origin) {
+    // Origin-relative defining directions
+    const Vec3 radial     = r_point     - origin;
+    const Vec3 tangential = theta_point - origin;
 
-    // Build the right-handed reference triad from the origin-relative defining directions
-    reference_basis_ = RectangularSystem(name, Vec3(r_point - origin), Vec3(theta_point - origin)).basis(Vec3::Zero());
+    // Validate the origin; RectangularSystem validates the defining directions
+    logging::error(origin.allFinite(),
+        "CYLINDRICAL: origin is not finite in system ", name);
+
+    // Build the right-handed reference triad from the defining directions
+    reference_basis_ = RectangularSystem(name, radial, tangential).basis(Vec3::Zero());
 }
 
 /**
@@ -119,9 +124,9 @@ Basis CylindricalSystem::basis(const Vec3& position) const {
     const Vec3      local  = reference_basis_.transpose() * (position - origin_);
     const Precision radius = std::hypot(local.x(), local.y());
 
-    // Reject the axis, including points indistinguishable from it at working precision
+    // Reject invalid points and the axis, including points indistinguishable from it
     logging::error(local.allFinite(),
-        "CYLINDRICAL: basis is undefined on the axis of system ", name);
+        "CYLINDRICAL: evaluation point is not finite in system ", name);
     logging::error(radius > 64 * std::numeric_limits<Precision>::epsilon() * local.stableNorm(),
         "CYLINDRICAL: basis is undefined on the axis of system ", name);
 
@@ -148,7 +153,7 @@ Basis CylindricalSystem::basis(const Vec3& position) const {
  * Its rows are global vector components and columns are global coordinates.
  * The basis evaluation rejects the singular axis before division by r.
  *
- * @param position Global Cartesian evaluation point.
+ * @param position   Global Cartesian evaluation point.
  * @param components Fixed local radial, tangential and axial vector components.
  * @return Spatial Jacobian of the corresponding global vector.
  */
@@ -171,7 +176,7 @@ Mat3 CylindricalSystem::vector_gradient(const Vec3& position, const Vec3& compon
  * any consumers sharing the source. Store the rotated triad directly rather
  * than reconstructing it by subtracting nearby translated points.
  *
- * @param rotation Proper orthonormal global rotation.
+ * @param rotation    Proper orthonormal global rotation.
  * @param translation Global translation.
  * @return Independent transformed coordinate-system definition.
  */
