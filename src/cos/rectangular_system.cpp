@@ -15,7 +15,15 @@
 
 namespace fem::cos {
 
-/** @brief Completes the transverse directions of a frame from its x direction. */
+/**
+ * @brief Completes the transverse directions of a frame from its x direction.
+ *
+ * Normalize the supplied direction and select an arbitrary orthogonal unit
+ * direction for y. Their cross product fixes z and the right-handed orientation.
+ *
+ * @param name Immutable definition identifier.
+ * @param x Finite nonzero global direction of the local x axis.
+ */
 RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x)
     : CoordinateSystem(name) {
     const Precision length = x.stableNorm();
@@ -27,7 +35,18 @@ RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x)
     basis_.col(2) = basis_.col(0).cross(basis_.col(1));
 }
 
-/** @brief Constructs a right-handed frame anchored by x and the x-y plane. */
+/**
+ * @brief Constructs a right-handed frame anchored by x and the x-y plane.
+ *
+ * Normalize both input directions before computing their cross product so the
+ * collinearity check depends on the angle between them, not on their lengths.
+ * The normalized cross product defines z; z cross x defines the transverse
+ * component of y and completes the orthonormal triad.
+ *
+ * @param name Immutable definition identifier.
+ * @param x Global direction anchoring the local x axis.
+ * @param y Global direction defining the desired x-y plane.
+ */
 RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x, const Vec3& y)
     : CoordinateSystem(name) {
     const Precision x_length = x.stableNorm();
@@ -48,7 +67,16 @@ RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x, con
     basis_.col(2) = e_z;
 }
 
-/** @brief Stores a supplied proper orthonormal basis. */
+/**
+ * @brief Stores a supplied proper orthonormal basis.
+ *
+ * Validate both orthonormality and positive handedness. The input is retained
+ * without modification when valid; reflections and nonorthogonal matrices
+ * are rejected instead of silently constructing a different orientation.
+ *
+ * @param name Immutable definition identifier.
+ * @param basis Local unit directions expressed as global Cartesian columns.
+ */
 RectangularSystem::RectangularSystem(const std::string& name, const Basis& basis)
     : CoordinateSystem(name), basis_(basis) {
     const Precision tolerance = 64 * std::numeric_limits<Precision>::epsilon();
@@ -58,27 +86,61 @@ RectangularSystem::RectangularSystem(const std::string& name, const Basis& basis
         "RECTANGULAR: expected a proper orthonormal basis in system ", name);
 }
 
-/** @brief Maps a global Cartesian point to local coordinates. */
+/**
+ * @brief Maps a global Cartesian point to local coordinates.
+ *
+ * For the orthonormal basis B, apply B.transpose(). There is no origin
+ * subtraction, so positions rotate about the global origin just like vectors.
+ *
+ * @param point Global Cartesian point.
+ * @return Local Cartesian coordinates.
+ */
 Vec3 RectangularSystem::to_local(const Vec3& point) const {
     return basis_.transpose() * point;
 }
 
-/** @brief Maps a local Cartesian point to global coordinates. */
+/**
+ * @brief Maps a local Cartesian point to global coordinates.
+ *
+ * Apply the constant basis B with no spatial offset.
+ *
+ * @param point Local Cartesian coordinates.
+ * @return Global Cartesian point.
+ */
 Vec3 RectangularSystem::to_global(const Vec3& point) const {
     return basis_ * point;
 }
 
-/** @brief Returns the constant local basis. */
+/**
+ * @brief Returns the constant local basis.
+ *
+ * The evaluation position has no effect; the stored matrix contains local
+ * unit directions as columns expressed in global Cartesian coordinates.
+ */
 Basis RectangularSystem::basis(const Vec3&) const {
     return basis_;
 }
 
-/** @brief Returns zero because the basis is independent of position. */
+/**
+ * @brief Returns zero because the basis is independent of position.
+ *
+ * The Cartesian basis is independent of position, so d(B(x) v)/dx is zero
+ * for every evaluation point and every choice of fixed local components.
+ */
 Mat3 RectangularSystem::vector_gradient(const Vec3&, const Vec3&) const {
     return Mat3::Zero();
 }
 
-/** @brief Creates a rotated copy of the orientation. */
+/**
+ * @brief Creates a rotated copy of the orientation.
+ *
+ * For a proper orthonormal rotation R, the new basis is R * B. The system has
+ * no spatial origin and therefore ignores the translation. The source remains
+ * unchanged and the copy retains its name.
+ *
+ * @param rotation Proper orthonormal global rotation.
+ * @return Independent rotated coordinate-system definition.
+ */
 CoordinateSystem::Ptr RectangularSystem::transformed(const Mat3& rotation, const Vec3&) const {
     return std::make_shared<RectangularSystem>(name, Basis(rotation * basis_));
 }

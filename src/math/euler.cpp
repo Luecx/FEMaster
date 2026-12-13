@@ -68,22 +68,40 @@ Mat3 rotation_z_derivative(Precision angle) {
     return derivative;
 }
 
-/** @brief Composes the fixed Euler rotation product. */
+/**
+ * @brief Composes the fixed Euler rotation product.
+ *
+ * The right-handed active rotation is Rx(x) * Ry(y) * Rz(z), acting on
+ * column vectors, so Rz acts first, then Ry and finally Rx. All angles
+ * are in radians. The analytical derivatives use this same convention.
+ */
 Mat3 rotation_matrix(Precision x, Precision y, Precision z) {
     return rotation_x(x) * rotation_y(y) * rotation_z(z);
 }
 
-/** @brief Partial derivative with respect to the x angle. */
+/**
+ * @brief Partial derivative with respect to the x angle.
+ *
+ * Differentiate Rx while preserving the ordered product Ry * Rz.
+ */
 Mat3 derivative_rot_x(Precision x, Precision y, Precision z) {
     return rotation_x_derivative(x) * rotation_y(y) * rotation_z(z);
 }
 
-/** @brief Partial derivative with respect to the y angle. */
+/**
+ * @brief Partial derivative with respect to the y angle.
+ *
+ * Differentiate the middle factor Ry, retaining Rx on the left and Rz on the right.
+ */
 Mat3 derivative_rot_y(Precision x, Precision y, Precision z) {
     return rotation_x(x) * rotation_y_derivative(y) * rotation_z(z);
 }
 
-/** @brief Partial derivative with respect to the z angle. */
+/**
+ * @brief Partial derivative with respect to the z angle.
+ *
+ * Differentiate Rz while preserving the ordered product Rx * Ry.
+ */
 Mat3 derivative_rot_z(Precision x, Precision y, Precision z) {
     return rotation_x(x) * rotation_y(y) * rotation_z_derivative(z);
 }

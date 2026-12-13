@@ -14,7 +14,18 @@
 
 namespace fem::cos {
 
-/** @brief Constructs the origin and reference triad from three global points. */
+/**
+ * @brief Constructs the origin and reference triad from three global points.
+ *
+ * Subtract the origin from the radial and tangential defining points and
+ * construct a proper orthonormal triad from these two directions using the
+ * same validation and orthogonalization as RectangularSystem.
+ *
+ * @param name Immutable definition identifier.
+ * @param origin Global Cartesian origin.
+ * @param r_point Point defining the reference radial direction.
+ * @param theta_point Point defining the transverse plane and positive azimuth.
+ */
 CylindricalSystem::CylindricalSystem(const std::string& name,
                                      const Vec3& origin,
                                      const Vec3& r_point,
@@ -25,7 +36,17 @@ CylindricalSystem::CylindricalSystem(const std::string& name,
         Vec3(theta_point - origin)).basis(Vec3::Zero());
 }
 
-/** @brief Returns the nonnegative radius, azimuth and axial coordinate. */
+/**
+ * @brief Returns the nonnegative radius, azimuth and axial coordinate.
+ *
+ * Project the origin-relative position onto the reference triad. The radius
+ * is the Euclidean norm of the transverse projections, not a signed projection
+ * onto the reference radial axis. atan2 determines the azimuth in radians,
+ * with zero selected when the computed radius is exactly zero.
+ *
+ * @param point Global Cartesian point.
+ * @return Local coordinates (r, theta, z).
+ */
 Vec3 CylindricalSystem::to_local(const Vec3& point) const {
     const Vec3 local = reference_basis_.transpose() * (point - origin_);
     const Precision radius = std::hypot(local.x(), local.y());
@@ -33,14 +54,32 @@ Vec3 CylindricalSystem::to_local(const Vec3& point) const {
     return Vec3(radius, theta, local.z());
 }
 
-/** @brief Reconstructs a global point from cylindrical coordinates. */
+/**
+ * @brief Reconstructs a global point from cylindrical coordinates.
+ *
+ * Convert (r, theta, z) into Cartesian components in the reference triad,
+ * then rotate and translate them into the global frame.
+ *
+ * @param point Local cylindrical coordinates (r, theta, z), angle in radians.
+ * @return Global Cartesian point.
+ */
 Vec3 CylindricalSystem::to_global(const Vec3& point) const {
     const Precision r = point.x();
     const Precision theta = point.y();
     return origin_ + reference_basis_ * Vec3(r * std::cos(theta), r * std::sin(theta), point.z());
 }
 
-/** @brief Evaluates the radial, tangential and axial unit directions at a global point. */
+/**
+ * @brief Evaluates the radial, tangential and axial unit directions at a global point.
+ *
+ * Normalize the transverse projections to obtain cos(theta) and sin(theta)
+ * directly, without evaluating the azimuth. Rotate the first two reference
+ * directions and retain the axial direction. Reject points on or numerically
+ * indistinguishable from the axis, where no unique transverse basis exists.
+ *
+ * @param position Global Cartesian evaluation point.
+ * @return Local orthonormal directions as global Cartesian columns.
+ */
 Basis CylindricalSystem::basis(const Vec3& position) const {
     const Vec3 local = reference_basis_.transpose() * (position - origin_);
     const Precision radius = std::hypot(local.x(), local.y());
@@ -59,7 +98,21 @@ Basis CylindricalSystem::basis(const Vec3& position) const {
     return result;
 }
 
-/** @brief Differentiates a vector with fixed local cylindrical components. */
+/**
+ * @brief Differentiates a vector with fixed local cylindrical components.
+ *
+ * For a local vector v = (v_r, v_theta, v_z), the global vector is
+ * w = v_r * e_r + v_theta * e_theta + v_z * e_z. Only the transverse basis
+ * directions vary with position. Their azimuth derivatives are e_theta
+ * and -e_r, respectively, and grad(theta) = e_theta / r. By the chain rule,
+ * the spatial Jacobian is (v_r * e_theta - v_theta * e_r) * e_theta^T / r.
+ * Its rows are global vector components and columns are global coordinates.
+ * The basis evaluation rejects the singular axis before division by r.
+ *
+ * @param position Global Cartesian evaluation point.
+ * @param components Fixed local radial, tangential and axial vector components.
+ * @return Spatial Jacobian of the corresponding global vector.
+ */
 Mat3 CylindricalSystem::vector_gradient(const Vec3& position, const Vec3& components) const {
     const Basis axes = basis(position);
     const Precision radius = to_local(position).x();
@@ -69,7 +122,18 @@ Mat3 CylindricalSystem::vector_gradient(const Vec3& position, const Vec3& compon
     return derivative * (axes.col(1) / radius).transpose();
 }
 
-/** @brief Creates an independently rotated and translated cylindrical frame. */
+/**
+ * @brief Creates an independently rotated and translated cylindrical frame.
+ *
+ * Apply the rigid placement to the origin and rotate the reference triad.
+ * Copy the original definition first to preserve its name and avoid changing
+ * any consumers sharing the source. Store the rotated triad directly rather
+ * than reconstructing it by subtracting nearby translated points.
+ *
+ * @param rotation Proper orthonormal global rotation.
+ * @param translation Global translation.
+ * @return Independent transformed coordinate-system definition.
+ */
 CoordinateSystem::Ptr CylindricalSystem::transformed(const Mat3& rotation, const Vec3& translation) const {
     auto result = std::make_shared<CylindricalSystem>(*this);
     result->origin_ = rotation * origin_ + translation;
