@@ -406,7 +406,7 @@ void FRTShell<N>::compute_stress_strain(
  *
  *     S_nodal = E * S_ip.
  *
- * The basis follows the topology: linear for S3/S6, bilinear for S4 and the
+ * The basis follows the topology: linear for S3, quadratic for S6, bilinear for S4 and the
  * serendipity basis for S8. The thickness coordinate does not enter, so top,
  * midsurface and bottom values use the same operator. E depends only on the
  * topology and quadrature and is built once per concrete shell type.
@@ -419,11 +419,25 @@ const RowMatrix& FRTShell<N>::extrapolation_matrix() {
 
     // Build the least-squares operator once for the concrete topology
 
-    if constexpr (N == 3 || N == 6) {
+    if constexpr (N == 3) {
         static const RowMatrix E = math::extrapolate(
             this->stress_strain_ip_rst(),
             this->stress_strain_nodal_rst(),
             {ExtrapolationBasis::F1, ExtrapolationBasis::FR, ExtrapolationBasis::FS}
+        );
+        return E;
+    } else if constexpr (N == 6) {
+        static const RowMatrix E = math::extrapolate(
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
+            {
+                ExtrapolationBasis::F1,
+                ExtrapolationBasis::FR,
+                ExtrapolationBasis::FS,
+                ExtrapolationBasis::FRR,
+                ExtrapolationBasis::FSS,
+                ExtrapolationBasis::FRS
+            }
         );
         return E;
     } else if constexpr (N == 4) {
