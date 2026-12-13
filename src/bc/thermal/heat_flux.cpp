@@ -132,7 +132,6 @@ void HeatFlux::apply(
             );
 
             // Validate the integrated local contribution
-
             logging::error(local.size() == surface->n_nodes,
                 "HEATFLUX: local surface load does not match the connectivity of surface ", surface_id);
             logging::error(local.allFinite(),

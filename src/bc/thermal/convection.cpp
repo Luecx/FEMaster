@@ -188,7 +188,6 @@ void Convection::apply_rhs(
             );
 
             // Validate the integrated local contribution
-
             logging::error(local.size() == surface->n_nodes,
                 "CONVECTION: local ambient source does not match the connectivity of surface ", surface_id);
             logging::error(local.allFinite(),
@@ -323,7 +322,6 @@ void Convection::apply_matrix(
             );
 
             // Validate the integrated local contribution
-
             logging::error(local.rows() == surface->n_nodes && local.cols() == surface->n_nodes,
                 "CONVECTION: local boundary matrix does not match surface connectivity");
             logging::error(local.allFinite(),
