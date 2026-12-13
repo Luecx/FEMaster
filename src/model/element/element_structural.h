@@ -162,7 +162,26 @@ struct StructuralElement : ElementInterface {
 
     // Natural-coordinate locations used by generic structural result recovery
     virtual RowMatrix stress_strain_nodal_rst() { return RowMatrix(0, 3); }
-    virtual RowMatrix stress_strain_ip_rst() { return RowMatrix(0, 3); }
+    virtual RowMatrix stress_strain_ip_rst()    { return RowMatrix(0, 3); }
+
+    // Validates the local output views passed to compute_stress_strain. At least
+    // one view must be requested; every requested view must cover exactly the
+    // element's IPs with six ELEMENT_IP components.
+    void validate_stress_views(FieldView strain, FieldView stress) const {
+        logging::error(strain || stress,
+            "Element ", label(), ": stress recovery requires an output view");
+
+        for (const FieldView output : {strain, stress}) {
+            if (!output) continue;
+
+            logging::error(output.domain == FieldDomain::ELEMENT_IP,
+                "Element ", label(), ": stress recovery requires an ELEMENT_IP view");
+            logging::error(output.rows == num_ip(),
+                "Element ", label(), ": stress view has ", output.rows, " rows for ", num_ip(), " IPs");
+            logging::error(output.components == 6,
+                "Element ", label(), ": stress view has ", output.components, " components, expected 6");
+        }
+    }
 
     // Some elements precompute step-local data and free it after the load case.
     virtual void step_begin() {}
@@ -195,8 +214,7 @@ struct StructuralElement : ElementInterface {
     virtual DynamicMatrix integrate_shape_products(bool scale_by_density) = 0;
 
 
-    // Recovers physical stress and strain for this element at the requested
-    // element-nodal recovery locations.
+    // Recovers stress and strain at the element integration points.
     //
     // target_displacement and target_temperature define the requested state
     // (u,T). base_displacement and base_temperature define the base state
@@ -212,32 +230,27 @@ struct StructuralElement : ElementInterface {
     // When target and base states are identical, i.e. (u,T) = (u0,T0), recovery
     // evaluates the exact stress and strain of that state.
     //
-    // rst contains the natural coordinates at which element-nodal results are
-    // requested. For ordinary nodal recovery these are the natural coordinates
-    // of the element nodes. Shell recovery may additionally modify the
-    // through-thickness coordinate to request top- or bottom-surface values.
-    //
-    // strain and stress, when non-null, must use the ELEMENT_NODAL domain.
-    // Implementations write into the element's disjoint row range beginning at
-    // elem_nodal_offset. The model-level recovery subsequently projects or
-    // averages these element-local values onto global nodes.
+    // zeta selects the shell thickness position (-1 bottom, 0 midsurface,
+    // +1 top); non-shell formulations ignore it.
+    // Nonempty outputs are local ELEMENT_IP views in native quadrature order.
+    // Model-level recovery handles extrapolation and averaging.
     //
     // The operation is state-neutral. It may read committed constitutive history
     // but must not modify persistent material state.
     virtual void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
-        const Field&     target_displacement,
-        const Field*     target_temperature,
-        const RowMatrix& rst,
-        const Field*     base_displacement,
-        const Field*     base_temperature
+        FieldView    strain,
+        FieldView    stress,
+        const Field& target_displacement,
+        const Field* target_temperature,
+        Precision    zeta,
+        const Field* base_displacement,
+        const Field* base_temperature
     ) {
         (void) strain;
         (void) stress;
         (void) target_displacement;
         (void) target_temperature;
-        (void) rst;
+        (void) zeta;
         (void) base_displacement;
         (void) base_temperature;
     }

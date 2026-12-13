@@ -580,8 +580,7 @@ struct FRTShell : ShellElement<N> {
         const EvaluationData& data,
         const Field*          target_temperature,
         const Vec6N&          displacement_increment,
-        Precision             r,
-        Precision             s,
+        Index                 ip,
         Precision             zeta,
         Vec6&                 strain_out,
         Vec6&                 stress_out
@@ -633,15 +632,19 @@ struct FRTShell : ShellElement<N> {
     // assembly and does not modify persistent trial material history.
     // Reference or exact recovery; intermediate expansion points are unsupported.
     void compute_stress_strain(
-        Field*           strain,
-        Field*           stress,
-        const Field&     target_displacement,
-        const Field*     target_temperature,
-        const RowMatrix& rst,
-        const Field*     base_displacement,
-        const Field*     base_temperature
+        FieldView    strain,
+        FieldView    stress,
+        const Field& target_displacement,
+        const Field* target_temperature,
+        Precision    zeta,
+        const Field* base_displacement,
+        const Field* base_temperature
     ) override;
     bool compute_peeq(Field& peeq) override;
+
+    // In-plane IP-to-node recovery operator shared by stress and PEEQ output
+    const RowMatrix& extrapolation_matrix() override;
+
     void compute_compliance(
         Field& displacement,
         Field& result

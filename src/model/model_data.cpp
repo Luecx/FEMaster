@@ -226,7 +226,8 @@ Field::Ptr ModelData::create_field(const std::string& name,
  * Creates an unregistered field value with model-derived row dimensions.
  *
  * This value-returning variant always allocates independent temporary storage
- * and never consults or modifies the named field registry.
+ * and never consults or modifies the named field registry. A domain without
+ * rows yields an empty field that keeps name, domain and component count.
  *
  * @param name Non-empty diagnostic field name.
  * @param domain Physical entity associated with each field row.
@@ -242,7 +243,19 @@ Field ModelData::create_field_(const std::string& name,
     logging::error(!name.empty(),
         "Field name cannot be empty");
 
-    Field field{name, domain, field_rows(domain), components};
+    // Empty domains, e.g. ELEMENT_IP without integration points, yield an
+    // empty field with the requested layout instead of a sized allocation
+    const Index row_count = field_rows(domain);
+    if (row_count == 0) {
+        Field field;
+        field.name       = name;
+        field.domain     = domain;
+        field.components = components;
+        field.values     = FieldMatrix(0, components);
+        return field;
+    }
+
+    Field field{name, domain, row_count, components};
 
     // Preserve zero initialization unless an undefined NaN field was requested
     if (fill_nan) {

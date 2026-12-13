@@ -37,6 +37,57 @@ TEST(Data_Field, InitAndAccess) {
     EXPECT_DOUBLE_EQ(field(0, 0), 1.0);
 }
 
+TEST(Data_Field, LocalViewsShareStorage) {
+    model::Field field("F", model::FieldDomain::ELEMENT_IP, 5, 3);
+    auto view = field.view(1, 2);
+    ASSERT_TRUE(static_cast<bool>(view));
+    EXPECT_EQ(view.domain, model::FieldDomain::ELEMENT_IP);
+    EXPECT_EQ(view.rows, 2);
+    EXPECT_EQ(view.components, 3);
+    view(1, 2) = 7.0;
+    EXPECT_DOUBLE_EQ(field(2, 2), 7.0);
+    EXPECT_DOUBLE_EQ(field(0, 2), 0.0);
+    EXPECT_DOUBLE_EQ(field(3, 2), 0.0);
+    const auto& const_field = field;
+    const auto read = const_field.view(2, 1);
+    EXPECT_DOUBLE_EQ(read(0, 2), 7.0);
+    EXPECT_FALSE(static_cast<bool>(field.view(5, 0)));
+}
+
+TEST(Data_Field, IntegrationPointProjectionsAreComponentIndependent) {
+    model::Model model;
+    for (Index i = 0; i < 4; ++i)
+        model.set_node(i, Precision(i), 0.0, 0.0);
+    model.set_element<model::T3>(0, 0, 1);
+    model.set_element<model::T3>(1, 2, 3);
+    model.compile();
+
+    auto ip = model._data->create_field_("ARBITRARY", model::FieldDomain::ELEMENT_IP, 2);
+    ASSERT_EQ(ip.rows, 2);
+    ip(0, 0) = 2.0;
+    ip(0, 1) = -3.0;
+
+    const auto nodal = ip.ip_extrapolate(*model._data);
+    const auto avg = ip.ip_avg(*model._data, "AVERAGE");
+    EXPECT_EQ(nodal.name, ip.name);
+    EXPECT_EQ(avg.name, "AVERAGE");
+    EXPECT_EQ(nodal.domain, model::FieldDomain::ELEMENT_NODAL);
+    EXPECT_EQ(avg.domain, model::FieldDomain::ELEMENT);
+    ASSERT_EQ(nodal.rows, 4);
+    ASSERT_EQ(avg.rows, 2);
+    EXPECT_EQ(nodal.components, 2);
+    EXPECT_EQ(avg.components, 2);
+    for (Index i = 0; i < 2; ++i) {
+        EXPECT_DOUBLE_EQ(nodal(i, 0), 2.0);
+        EXPECT_DOUBLE_EQ(nodal(i, 1), -3.0);
+    }
+    EXPECT_DOUBLE_EQ(avg(0, 0), 2.0);
+    EXPECT_DOUBLE_EQ(avg(0, 1), -3.0);
+    EXPECT_TRUE(nodal.is_nan_row(2));
+    EXPECT_TRUE(nodal.is_nan_row(3));
+    EXPECT_TRUE(avg.is_nan_row(1));
+}
+
 TEST(Data_Dict, StringDictAndRegion) {
     model::Dict<model::NodeRegion> dict;
 

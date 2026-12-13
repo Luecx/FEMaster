@@ -1040,39 +1040,30 @@ MapMatrix C3D8I::evaluate(
  *
  * Both paths use F_bar = F_c (I + sum alpha_m H_m), Green-Lagrange strain and PK2
  * constitutive stress. Affine recovery differentiates the complete Cauchy
- * push-forward, including det(F). Material history remains unchanged. Pointwise
- * results are extrapolated from the constitutive points to the element nodes.
+ * push-forward, including det(F). Material history remains unchanged. Results
+ * are written at the constitutive points; extrapolation is done by the model.
  *
- * @param strain Optional strain output field.
- * @param stress Optional Cauchy stress output field.
- * @param displacement Requested global nodal displacement.
- * @param rst Natural element-nodal output coordinates.
- * @param linearization Affine expansion displacement; null selects zero.
+ * @param strain Optional local ELEMENT_IP strain view.
+ * @param stress Optional local ELEMENT_IP Cauchy stress view.
+ * @param target_displacement Requested nodal displacement state u.
+ * @param target_temperature Requested nodal temperature state T.
+ * @param zeta Unused thickness coordinate for solid elements.
+ * @param base_displacement Affine expansion displacement u0; null selects zero.
+ * @param base_temperature Base temperature state T0.
  */
 void C3D8I::compute_stress_strain(
-    Field*           strain,
-    Field*           stress,
-    const Field&     target_displacement,
-    const Field*     target_temperature,
-    const RowMatrix& rst,
-    const Field*     base_displacement,
-    const Field*     base_temperature
+    FieldView    strain,
+    FieldView    stress,
+    const Field& target_displacement,
+    const Field* target_temperature,
+    Precision    zeta,
+    const Field* base_displacement,
+    const Field* base_temperature
 ) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
+    (void) zeta;
+    this->validate_stress_views(strain, stress);
 
     const bool exact_displacement = base_displacement == &target_displacement;
-
-    // Validate recovery coordinates
-    logging::error(strain != nullptr || stress != nullptr,
-        "C3D8I: stress/strain recovery requires at least one output field");
-    logging::error(rst.cols() >= 3,
-        "C3D8I: recovery coordinates require at least three columns");
-    logging::error((!strain || strain->domain == FieldDomain::ELEMENT_NODAL)
-                && (!stress || stress->domain == FieldDomain::ELEMENT_NODAL),
-        "C3D8I: stress/strain recovery requires ELEMENT_NODAL output");
-    logging::error(rst.rows() == N,
-        "C3D8I: stress/strain recovery requires element-nodal coordinates");
 
     const auto& scheme = this->integration_scheme_stiffness();
 
@@ -1205,16 +1196,11 @@ void C3D8I::compute_stress_strain(
         ip_stress.row(ip) = CauchyStress(recovered_stress).voigt().transpose();
     }
 
-    // Extrapolate constitutive-point values to the eight natural element nodes
-    const RowMatrix& E           = this->extrapolation_matrix();
-    const RowMatrix nodal_strain = E * ip_strain;
-    const RowMatrix nodal_stress = E * ip_stress;
-
-    for (Eigen::Index row = 0; row < rst.rows(); ++row) {
-        const Index global_row = offset + row;
+    // Write the IP values into the local output rows
+    for (Index ip = 0; ip < scheme.count(); ++ip) {
         for (Index component = 0; component < 6; ++component) {
-            if (strain) (*strain)(global_row, component) = nodal_strain(row, component);
-            if (stress) (*stress)(global_row, component) = nodal_stress(row, component);
+            if (strain) strain(ip, component) = ip_strain(ip, component);
+            if (stress) stress(ip, component) = ip_stress(ip, component);
         }
     }
 }

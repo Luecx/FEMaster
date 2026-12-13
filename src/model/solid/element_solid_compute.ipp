@@ -82,43 +82,31 @@ void SolidElement<N>::evaluate_material(
  * The Cauchy-stress continuation uses the target-temperature stress as its
  * anchor and the displacement derivative of the base state.
  *
- * Integration-point values are copied or extrapolated to topology node locations.
+ * Integration-point values are written directly to local output views.
  *
  * @param strain Optional total strain output.
  * @param stress Optional Cauchy stress output.
  * @param target_displacement Requested nodal displacement state u.
  * @param target_temperature Requested nodal temperature state T.
- * @param rst Natural element-nodal output coordinates.
+ * @param zeta Unused thickness coordinate for solid elements.
  * @param base_displacement Base displacement state u0; nullptr denotes zero.
  * @param base_temperature Base temperature state T0; nullptr denotes the
  *        material stress-free temperature.
  */
 template<Index N>
 void SolidElement<N>::compute_stress_strain(
-    Field*           strain,
-    Field*           stress,
-    const Field&     target_displacement,
-    const Field*     target_temperature,
-    const RowMatrix& rst,
-    const Field*     base_displacement,
-    const Field*     base_temperature
+    FieldView    strain,
+    FieldView    stress,
+    const Field& target_displacement,
+    const Field* target_temperature,
+    Precision    zeta,
+    const Field* base_displacement,
+    const Field* base_temperature
 ) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
+    (void) zeta;
+    this->validate_stress_views(strain, stress);
 
     const bool exact_displacement = base_displacement == &target_displacement;
-
-    // Validate output coordinates
-    logging::error(strain != nullptr || stress != nullptr,
-        "SolidElement: compute_stress_strain requires at least one output field");
-    logging::error(rst.cols() >= 3,
-        "SolidElement: stress/strain evaluation coordinates require at least 3 columns");
-
-    logging::error((!strain || strain->domain == FieldDomain::ELEMENT_NODAL)
-                && (!stress || stress->domain == FieldDomain::ELEMENT_NODAL),
-        "SolidElement: stress/strain recovery requires ELEMENT_NODAL output");
-    logging::error(rst.rows() == N,
-        "SolidElement: stress/strain recovery requires element-nodal coordinates");
 
     const auto& scheme = this->integration_scheme_stiffness();
 
@@ -225,20 +213,11 @@ void SolidElement<N>::compute_stress_strain(
         ip_stress.row(ip) = CauchyStress(recovered_stress).voigt().transpose();
     }
 
-    // Nodal values are reconstructed from the integration-point samples in
-    // natural coordinates using the topology-specific constant operator.
-    const RowMatrix& E      = this->extrapolation_matrix();
-    logging::error(E.rows() == rst.rows() && E.cols() == scheme.count(),
-        "SolidElement: invalid extrapolation matrix for element ", this->label());
-
-    const RowMatrix nodal_strain = E * ip_strain;
-    const RowMatrix nodal_stress = E * ip_stress;
-
-    for (Eigen::Index n = 0; n < rst.rows(); ++n) {
-        const Index row = offset + n;
-        for (Index component = 0; component < n_strain; ++component) {
-            if (strain) (*strain)(row, component) = nodal_strain(n, component);
-            if (stress) (*stress)(row, component) = nodal_stress(n, component);
+    // Write the IP values into the local output rows
+    for (Index ip = 0; ip < scheme.count(); ++ip) {
+        for (Index component = 0; component < 6; ++component) {
+            if (strain) strain(ip, component) = ip_strain(ip, component);
+            if (stress) stress(ip, component) = ip_stress(ip, component);
         }
     }
 }

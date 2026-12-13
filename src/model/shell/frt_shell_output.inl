@@ -219,18 +219,29 @@ Mat3 FRTShell<N>::deformation_gradient_increment_at(
  *
  * The section evaluates PK2 stress and its tangent at epsilon0. Cauchy stress is
  * then linearized consistently with respect to both Delta S and Delta F.
+ * Geometry and committed material history are read at the given in-plane IP.
+ *
+ * @param data Evaluation data at the exact base state.
+ * @param target_temperature Requested nodal temperature state T.
+ * @param displacement_increment Element displacement increment Delta q.
+ * @param ip In-plane integration point index.
+ * @param zeta Natural thickness coordinate (-1 bottom, 0 midsurface, +1 top).
+ * @param strain_out Recovered physical strain.
+ * @param stress_out Recovered Cauchy stress.
  */
 template<Index N>
 void FRTShell<N>::physical_stress_strain_at(
     const EvaluationData& data,
     const Field*          target_temperature,
     const Vec6N&          displacement_increment,
-    Precision             r,
-    Precision             s,
+    Index                 ip,
     Precision             zeta,
     Vec6&                 strain_out,
     Vec6&                 stress_out
 ) const {
+    const ReferencePoint& point = reference_data().ip_points[ip];
+    const Precision r = point.r;
+    const Precision s = point.s;
     const Vec8 generalized_total_base = generalized_strain_at(data, Vec6N::Zero(), r, s);
     const Vec8 generalized_strain      = generalized_strain_at(data, displacement_increment, r, s);
     const Vec8 generalized_increment   = generalized_strain - generalized_total_base;
@@ -239,10 +250,6 @@ void FRTShell<N>::physical_stress_strain_at(
     // increment. The target and base stress anchors then cancel exactly, so
     // only the displacement-perturbed base stress needs to be recovered.
     const bool same_temperature = target_temperature == data.temperature;
-
-    const ReferencePoint* cached    = cached_reference_point(r, s);
-    const ReferencePoint  temporary = cached ? ReferencePoint{} : make_reference_point(r, s, Precision(0));
-    const ReferencePoint& point     = cached ? *cached : temporary;
 
     Vec8 generalized_base = generalized_total_base;
     generalized_base -= thermal_generalized_strain(
@@ -262,20 +269,7 @@ void FRTShell<N>::physical_stress_strain_at(
     const Mat3 deformation_gradient_increment =
         deformation_gradient_increment_at(data, displacement_increment, r, s, z);
 
-    const auto& points = reference_data().ip_points;
-    Index state_ip = 0;
-    Precision state_distance = (r - points[0].r) * (r - points[0].r) + (s - points[0].s) * (s - points[0].s);
-
-    for (Index ip = 1; ip < static_cast<Index>(points.size()); ++ip) {
-        const ReferencePoint& point = points[ip];
-        const Precision distance = (r - point.r) * (r - point.r) + (s - point.s) * (s - point.s);
-        if (distance < state_distance) {
-            state_ip       = ip;
-            state_distance = distance;
-        }
-    }
-
-    const Index      state_row = this->mp_index(state_ip, 0);
+    const Index      state_row = this->mp_index(ip, 0);
     const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
 
     const ShellGeneralizedStrain zero_increment(Vec8::Zero());
@@ -342,28 +336,28 @@ void FRTShell<N>::physical_stress_strain_at(
  * the exact finite-rotation state q0 supplied through linearization.
  *
  * A null linearization denotes q0 = 0. Passing displacement itself recovers the
- * exact nonlinear state because Delta q then vanishes.
+ * exact nonlinear state because Delta q then vanishes. Values are written at
+ * all in-plane IPs for the requested thickness position.
+ *
+ * @param strain Optional local ELEMENT_IP strain view.
+ * @param stress Optional local ELEMENT_IP Cauchy stress view.
+ * @param target_displacement Requested nodal displacement state q.
+ * @param target_temperature Requested nodal temperature state T.
+ * @param zeta Natural thickness coordinate (-1 bottom, 0 midsurface, +1 top).
+ * @param base_displacement Base displacement state q0; null denotes zero.
+ * @param base_temperature Base temperature state T0.
  */
 template<Index N>
 void FRTShell<N>::compute_stress_strain(
-    Field*           strain,
-    Field*           stress,
-    const Field&     target_displacement,
-    const Field*     target_temperature,
-    const RowMatrix& rst,
-    const Field*     base_displacement,
-    const Field*     base_temperature
+    FieldView    strain,
+    FieldView    stress,
+    const Field& target_displacement,
+    const Field* target_temperature,
+    Precision    zeta,
+    const Field* base_displacement,
+    const Field* base_temperature
 ) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
-
-    logging::error(strain != nullptr || stress != nullptr,
-        "FRTShell: compute_stress_strain requires at least one output field");
-    logging::error((!strain || strain->domain == FieldDomain::ELEMENT_NODAL)
-                && (!stress || stress->domain == FieldDomain::ELEMENT_NODAL),
-        "FRTShell: stress/strain recovery requires ELEMENT_NODAL output");
-    logging::error(rst.cols() >= 3,
-        "FRTShell: stress/strain coordinates require r, s and t columns");
+    this->validate_stress_views(strain, stress);
 
     const Vec6N q0 = base_displacement
         ? element_displacement_vector(*base_displacement)
@@ -381,34 +375,99 @@ void FRTShell<N>::compute_stress_strain(
     const EvaluationData data = init_evaluation(
         state, base_temperature, true, true, false, true);
 
-    for (Eigen::Index point = 0; point < rst.rows(); ++point) {
+    for (Index ip = 0; ip < this->num_ip(); ++ip) {
         Vec6 strain_value;
         Vec6 stress_value;
 
+        // Evaluate the physical state at the in-plane IP and thickness position
         physical_stress_strain_at(
             data,
             target_temperature,
             delta,
-            rst(point, 0),
-            rst(point, 1),
-            rst(point, 2),
+            ip,
+            zeta,
             strain_value,
             stress_value
         );
 
-        const Index row = offset + point;
-
-        if (strain) {
-            for (Index component = 0; component < strain->components; ++component) {
-                (*strain)(row, component) = component < 6 ? strain_value(component) : Precision(0);
-            }
+        // Write the IP values into the local output rows
+        for (Index component = 0; component < 6; ++component) {
+            if (strain) strain(ip, component) = strain_value(component);
+            if (stress) stress(ip, component) = stress_value(component);
         }
+    }
+}
 
-        if (stress) {
-            for (Index component = 0; component < stress->components; ++component) {
-                (*stress)(row, component) = component < 6 ? stress_value(component) : Precision(0);
+/**
+ * @brief Returns the cached in-plane IP-to-node recovery operator.
+ *
+ * The operator fits a polynomial basis in the natural coordinates (r,s) to the
+ * in-plane IP values and evaluates it at the nodes,
+ *
+ *     S_nodal = E * S_ip.
+ *
+ * The basis follows the topology: linear for S3, quadratic for S6, bilinear for S4 and the
+ * serendipity basis for S8. The thickness coordinate does not enter, so top,
+ * midsurface and bottom values use the same operator. E depends only on the
+ * topology and quadrature and is built once per concrete shell type.
+ *
+ * @return Matrix of size N x num_ip.
+ */
+template<Index N>
+const RowMatrix& FRTShell<N>::extrapolation_matrix() {
+    using math::ExtrapolationBasis;
+
+    // Build the least-squares operator once for the concrete topology
+
+    if constexpr (N == 3) {
+        static const RowMatrix E = math::extrapolate(
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
+            {ExtrapolationBasis::F1, ExtrapolationBasis::FR, ExtrapolationBasis::FS}
+        );
+        return E;
+    } else if constexpr (N == 6) {
+        static const RowMatrix E = math::extrapolate(
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
+            {
+                ExtrapolationBasis::F1,
+                ExtrapolationBasis::FR,
+                ExtrapolationBasis::FS,
+                ExtrapolationBasis::FRR,
+                ExtrapolationBasis::FSS,
+                ExtrapolationBasis::FRS
             }
-        }
+        );
+        return E;
+    } else if constexpr (N == 4) {
+        static const RowMatrix E = math::extrapolate(
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
+            {
+                ExtrapolationBasis::F1,
+                ExtrapolationBasis::FR,
+                ExtrapolationBasis::FS,
+                ExtrapolationBasis::FRS
+            }
+        );
+        return E;
+    } else {
+        static const RowMatrix E = math::extrapolate(
+            this->stress_strain_ip_rst(),
+            this->stress_strain_nodal_rst(),
+            {
+                ExtrapolationBasis::F1,
+                ExtrapolationBasis::FR,
+                ExtrapolationBasis::FS,
+                ExtrapolationBasis::FRR,
+                ExtrapolationBasis::FSS,
+                ExtrapolationBasis::FRS,
+                ExtrapolationBasis::FRRS,
+                ExtrapolationBasis::FSSR
+            }
+        );
+        return E;
     }
 }
 
@@ -454,7 +513,6 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
     if (!has_j2) return false;
 
     const RowMatrix ip_rst    = this->stress_strain_ip_rst();
-    const RowMatrix nodal_rst = this->stress_strain_nodal_rst();
     RowMatrix ip_peeq         = RowMatrix::Zero(ip_rst.rows(), 1);
 
     // A virgin J2 shell has zero accumulated plastic strain before nonlinear
@@ -481,48 +539,7 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
         }
     }
 
-    // Reconstruct the reduced scalar field at the natural shell nodes. The
-    // operator depends only on topology and quadrature, so build it once per
-    // concrete FRT shell topology instead of refactorizing it for every element.
-    using math::ExtrapolationBasis;
-    RowMatrix nodal_peeq;
-
-    if constexpr (N == 3 || N == 6) {
-        static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
-            {ExtrapolationBasis::F1, ExtrapolationBasis::FR, ExtrapolationBasis::FS}
-        );
-        nodal_peeq = E * ip_peeq;
-    } else if constexpr (N == 4) {
-        static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
-            {
-                ExtrapolationBasis::F1,
-                ExtrapolationBasis::FR,
-                ExtrapolationBasis::FS,
-                ExtrapolationBasis::FRS
-            }
-        );
-        nodal_peeq = E * ip_peeq;
-    } else {
-        static const RowMatrix E = math::extrapolate(
-            ip_rst,
-            nodal_rst,
-            {
-                ExtrapolationBasis::F1,
-                ExtrapolationBasis::FR,
-                ExtrapolationBasis::FS,
-                ExtrapolationBasis::FRR,
-                ExtrapolationBasis::FSS,
-                ExtrapolationBasis::FRS,
-                ExtrapolationBasis::FRRS,
-                ExtrapolationBasis::FSSR
-            }
-        );
-        nodal_peeq = E * ip_peeq;
-    }
+    const RowMatrix nodal_peeq = this->extrapolation_matrix() * ip_peeq;
     for (Index node = 0; node < N; ++node) {
         peeq(offset + node, 0) = nodal_peeq(node, 0);
     }

@@ -304,27 +304,27 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
  *
  * T3 currently supports reference recovery, exact recovery at the supplied
  * displacement and affine continuation about a supplied linearization state.
+ * Both values are written at the single midpoint IP.
+ *
+ * @param strain Optional local ELEMENT_IP strain view.
+ * @param stress Optional local ELEMENT_IP stress view.
+ * @param target_displacement Requested nodal displacement state u.
+ * @param target_temperature Requested nodal temperature state T.
+ * @param zeta Unused thickness coordinate for truss elements.
+ * @param base_displacement Base displacement state u0; null denotes zero.
+ * @param base_temperature Base temperature state T0.
  */
 void T3::compute_stress_strain(
-    Field*           strain,
-    Field*           stress,
-    const Field&     target_displacement,
-    const Field*     target_temperature,
-    const RowMatrix& rst,
-    const Field*     base_displacement,
-    const Field*     base_temperature
+    FieldView    strain,
+    FieldView    stress,
+    const Field& target_displacement,
+    const Field* target_temperature,
+    Precision    zeta,
+    const Field* base_displacement,
+    const Field* base_temperature
 ) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
-
-    // Validate all requirements before performing the actual recovery.
-    logging::error(strain != nullptr || stress != nullptr,
-        "T3: compute_stress_strain requires at least one output field");
-    logging::error((!strain || strain->domain == FieldDomain::ELEMENT_NODAL)
-                && (!stress || stress->domain == FieldDomain::ELEMENT_NODAL),
-        "T3: stress/strain recovery requires ELEMENT_NODAL output");
-    logging::error(rst.cols() >= 1,
-        "T3: stress/strain coordinates require at least one natural coordinate");
+    (void) zeta;
+    this->validate_stress_views(strain, stress);
 
     const auto [strain_value, stress_value] =
         evaluate_axial_response(
@@ -333,22 +333,11 @@ void T3::compute_stress_strain(
             base_displacement,
             base_temperature);
 
-    // The axial strain and stress are constant over the two-node truss.
-    for (Index i = 0; i < rst.rows(); ++i) {
-        const Index row = offset + i;
-
-        if (strain) {
-            for (Index component = 0; component < strain->components; ++component)
-                (*strain)(row, component) = Precision(0);
-
-            (*strain)(row, 0) = strain_value;
-        }
-
-        if (stress) {
-            for (Index component = 0; component < stress->components; ++component)
-                (*stress)(row, component) = Precision(0);
-
-            (*stress)(row, 0) = stress_value;
+    // The axial strain and stress are constant over the two-node truss
+    for (Index ip = 0; ip < num_ip(); ++ip) {
+        for (Index component = 0; component < 6; ++component) {
+            if (strain) strain(ip, component) = component == 0 ? strain_value : Precision(0);
+            if (stress) stress(ip, component) = component == 0 ? stress_value : Precision(0);
         }
     }
 }
