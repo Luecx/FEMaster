@@ -84,11 +84,11 @@ namespace fem::bc {
  * elements are included separately if consider_point_masses_ is enabled.
  * A follower load without a requested load tangent is reported as an error.
  *
- * @param model_data Compiled structural topology, positions and point masses.
- * @param load Global nodal force and moment field modified in place.
- * @param load_tangent Optional load-tangent triplets receiving df/du.
+ * @param model_data     Compiled structural topology, positions and point masses.
+ * @param load           Global nodal force and moment field modified in place.
+ * @param load_tangent   Optional load-tangent triplets receiving df/du.
  * @param system_dof_ids Global equation numbering of the load tangent.
- * @param scale Multiplier of the complete inertia contribution.
+ * @param scale          Multiplier of the complete inertia contribution.
  */
 void InertialLoad::apply(
     model::ModelData&        model_data,
@@ -102,12 +102,17 @@ void InertialLoad::apply(
     // Validate the definition and the configuration required by the flag
     logging::error(region_ != nullptr,
         "INERTIAL: target element region is not initialized");
-    logging::error(model_data.positions != nullptr && model_data.positions_reference != nullptr,
-        "INERTIAL: positions fields are not initialized");
+    logging::error(model_data.positions != nullptr,
+        "INERTIAL: current positions field is not initialized");
+    logging::error(model_data.positions_reference != nullptr,
+        "INERTIAL: reference positions field is not initialized");
     logging::error(!follower_ || load_tangent != nullptr,
         "INERTIAL: follower load requires a load tangent and is only supported in nonlinear analyses");
 
-    if (scale == Precision(0)) return;
+    // A vanishing multiplier contributes neither load nor tangent
+    if (scale == Precision(0)) {
+        return;
+    }
 
     // Dead loads use the reference positions, follower loads the current ones
     const auto& reference = *model_data.positions_reference;
@@ -130,21 +135,25 @@ void InertialLoad::apply(
     // Apply the concentrated inertia load to a compiled or auxiliary point
     // element. Both storage paths use the same force and moment calculation.
     const auto apply_point_mass = [&](const model::PointElement& point) {
-        if (!point._section) return;
+        // Point elements without an assigned section carry no mass
+        if (!point._section) {
+            return;
+        }
 
+        // Carrying node and point-mass section of the element
         const Index node_id = point.nodes()[0];
         const auto* section = point._section->as<PointMassSection>();
 
+        // Validate the section type and the node before indexing the positions
         logging::error(section != nullptr,
             "INERTIAL: point element ", point.label(), " has a non-point-mass section");
         logging::error(node_id >= 0 && node_id < positions.rows,
             "INERTIAL: point-element node ", node_id, " is outside positions field with ", positions.rows, " rows");
 
+        // F = -m a(x) at the nodal position, including the effective step multiplier
         const Index node     = node_id;
         const Vec3  position = positions.row_vec3(node);
-
-        // F = -m a(x), including the effective step multiplier
-        const Vec3 force = section->mass_ * inertia_acceleration(position);
+        const Vec3  force    = section->mass_ * inertia_acceleration(position);
 
         for (Index i = 0; i < 3; ++i) {
             load(node, i) += force[i];
@@ -156,12 +165,14 @@ void InertialLoad::apply(
             add_load_tangent_block(*load_tangent, system_dof_ids, node_id, 0, node_id, stiffness);
         }
 
-        if (load.components < 6) return;
+        // Moments require rotational DOFs in the load field
+        if (load.components < 6) {
+            return;
+        }
 
         // Scale the complete Euler and gyroscopic moments at this point mass
         const Vec3 J_omega = section->rotary_inertia_.cwiseProduct(omega_);
-        const Vec3 moment  = -scale * (
-            section->rotary_inertia_.cwiseProduct(alpha_) + omega_.cross(J_omega));
+        const Vec3 moment  = -scale * (section->rotary_inertia_.cwiseProduct(alpha_) + omega_.cross(J_omega));
 
         for (Index i = 0; i < 3; ++i) {
             load(node, i + 3) += moment[i];
@@ -172,6 +183,7 @@ void InertialLoad::apply(
     // products use the same reference quadrature and nodal weighting as the
     // dead field integration, so both parts form one consistent integral.
     const auto apply_follower_mass = [&](model::StructuralElement& element) {
+        // Element connectivity and density-scaled shape-function products
         const Index         n_nodes  = element.n_nodes();
         const Index*        nodes    = element.nodes();
         const DynamicMatrix products = element.integrate_shape_products(true);
@@ -181,7 +193,10 @@ void InertialLoad::apply(
 
         for (Index i = 0; i < n_nodes; ++i) {
             for (Index j = 0; j < n_nodes; ++j) {
-                if (products(i, j) == Precision(0)) continue;
+                // Uncoupled node pairs contribute nothing
+                if (products(i, j) == Precision(0)) {
+                    continue;
+                }
 
                 // Exact follower increment and its derivative
                 const Mat3 stiffness    = products(i, j) * acceleration_gradient;
@@ -203,8 +218,11 @@ void InertialLoad::apply(
         logging::error(element_id >= 0 && element_id < static_cast<Index>(model_data.elements.size()),
             "INERTIAL: element ", element_id, " is outside compiled element storage");
 
+        // Elements removed from the compiled model are skipped
         const auto& element = model_data.elements[element_id];
-        if (!element) continue;
+        if (!element) {
+            continue;
+        }
 
         if (const auto* point = element->as<model::PointElement>()) {
             apply_point_mass(*point);
@@ -213,16 +231,24 @@ void InertialLoad::apply(
 
             // A purely translational acceleration such as gravity is uniform in
             // space, so its follower part K_L u vanishes identically
-            if (follower_ && !acceleration_gradient.isZero()) apply_follower_mass(*structural);
+            if (follower_ && !acceleration_gradient.isZero()) {
+                apply_follower_mass(*structural);
+            }
         }
     }
 
-    if (!consider_point_masses_) return;
+    // Auxiliary point masses are only included on request
+    if (!consider_point_masses_) {
+        return;
+    }
 
     // Native POINTMASS definitions created after compilation do not belong
     // to an ELSET and must be assembled in a separate pass.
     for (const auto& element : model_data.point_elements) {
-        if (!element) continue;
+        // Empty storage slots are skipped
+        if (!element) {
+            continue;
+        }
 
         const auto* point = element->as<model::PointElement>();
         logging::error(point != nullptr,
@@ -244,6 +270,7 @@ void InertialLoad::apply(
 std::string InertialLoad::str() const {
     std::ostringstream os;
 
+    // Report the stored rigid-body motion before amplitude scaling
     os << "INERTIAL: target=ELSET "
        << (region_ ? region_->name : std::string("?"))
        << " (" << (region_ ? region_->size() : 0) << ")"

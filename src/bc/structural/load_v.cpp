@@ -57,8 +57,8 @@ namespace fem::bc {
  * load type; a follower definition is therefore an internal error.
  *
  * @param model_data Compiled structural elements and nodal geometry.
- * @param load Global nodal force field modified in place.
- * @param scale Multiplier of the nominal body-force density.
+ * @param load       Global nodal force field modified in place.
+ * @param scale      Multiplier of the nominal body-force density.
  */
 void VLoad::apply(
     model::ModelData&      model_data,
@@ -69,6 +69,7 @@ void VLoad::apply(
     TripletList&,
     Precision              scale
 ) {
+    // Validate the definition; body forces are always dead loads
     logging::error(model_data.positions_reference != nullptr,
         "VLOAD: reference positions field is not initialized");
     logging::error(region_ != nullptr,
@@ -76,13 +77,18 @@ void VLoad::apply(
     logging::error(!follower_,
         "VLOAD: follower body forces are not supported");
 
-    // Density-independent body-force components are prescribed in local axes.
+    // Density-independent body-force components are prescribed in local axes
     Vec3 body_force = Vec3::Zero();
     for (Index i = 0; i < 3; ++i) {
-        if (std::isfinite(values_[i])) body_force[i] = scale * values_[i];
+        if (std::isfinite(values_[i])) {
+            body_force[i] = scale * values_[i];
+        }
     }
 
-    if (body_force.isZero()) return;
+    // A vanishing scaled body force contributes no load
+    if (body_force.isZero()) {
+        return;
+    }
 
     // Convert the distributed body force into equivalent nodal forces:
     //
@@ -98,20 +104,27 @@ void VLoad::apply(
     //
     // evaluating the local-to-global axes separately at every quadrature point.
     for (Index element_id : *region_) {
+        // Only compiled structural elements carry a volume to integrate over
         const auto& element = model_data.elements[element_id];
-        if (!element) continue;
+        if (!element) {
+            continue;
+        }
 
         auto* structural = element->as<model::StructuralElement>();
-        if (!structural) continue;
+        if (!structural) {
+            continue;
+        }
 
+        // Integrate the global body-force density over the reference volume
         structural->integrate_vector_field(
             load,
             false,
             [&](const Vec3& position) -> Vec3 {
-                if (!orientation_) return body_force;
+                if (!orientation_) {
+                    return body_force;
+                }
 
                 const auto axes = orientation_->basis(position);
-
                 return axes * body_force;
             }
         );
@@ -130,14 +143,19 @@ void VLoad::apply(
 std::string VLoad::str() const {
     std::ostringstream os;
 
-    // Report the stored force density without scaling or transformation.
+    // Report the stored force density without scaling or transformation
     os << "VLOAD: target=ELSET "
        << (region_ ? region_->name : std::string("?")) << " ("
        << (region_ ? region_->size() : 0) << "), values=["
        << values_[0] << ", " << values_[1] << ", " << values_[2] << "]";
 
-    if (orientation_) os << ", orientation=" << orientation_->name;
-    if (amplitude_  ) os << ", amplitude="   << amplitude_  ->name;
+    // Optional orientation and amplitude references
+    if (orientation_) {
+        os << ", orientation=" << orientation_->name;
+    }
+    if (amplitude_) {
+        os << ", amplitude=" << amplitude_->name;
+    }
 
     return os.str();
 }

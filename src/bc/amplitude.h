@@ -70,10 +70,10 @@ struct Amplitude : fem::Namable {
      * searches a contiguous vector of samples.
      */
     struct Sample {
-        // Analysis-time coordinate at which the stored value is prescribed.
+        // Analysis-time coordinate at which the stored value is prescribed
         Precision time_  = 0;
 
-        // Scalar amplitude value associated with `time_`.
+        // Scalar amplitude value associated with `time_`
         Precision value_ = 0;
     };
 
@@ -86,7 +86,7 @@ struct Amplitude : fem::Namable {
     // modifying or reordering the stored support points.
     void set_interpolation(Interpolation interpolation);
 
-    // Return the interpolation rule currently selected for this amplitude.
+    // Return the interpolation rule currently selected for this amplitude
     [[nodiscard]] Interpolation interpolation() const;
 
     // Insert a support point into the sorted sequence. A time that matches an
@@ -100,10 +100,10 @@ struct Amplitude : fem::Namable {
     [[nodiscard]] Precision evaluate(Precision time) const;
 
 private:
-    // Active interpolation rule used for interior time queries.
+    // Active interpolation rule used for interior time queries
     Interpolation interpolation_;
 
-    // Sorted support-point storage maintained by `add_sample()`.
+    // Sorted support-point storage maintained by `add_sample()`
     std::vector<Sample> samples_;
 };
 } // namespace bc

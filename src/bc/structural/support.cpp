@@ -45,9 +45,9 @@ namespace bc {
  * optional coordinate system changes only the basis in which those values are
  * interpreted; the final equations are always written in global model DOFs.
  *
- * @param node_region Nodes receiving the structural prescription.
- * @param values Prescribed values ordered as `[Ux, Uy, Uz, Rx, Ry, Rz]` with
- *               `NaN` for free components.
+ * @param node_region       Nodes receiving the structural prescription.
+ * @param values            Prescribed values ordered as `[Ux, Uy, Uz, Rx, Ry, Rz]` with
+ *                          `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
 Support::Support(NodeRegionPtr              node_region,
@@ -64,9 +64,9 @@ Support::Support(NodeRegionPtr              node_region,
  * support is applied. This avoids copying connectivity into a separate node set
  * and keeps the support consistent with the compiled element topology.
  *
- * @param element_region Elements whose connected nodes receive the prescription.
- * @param values Prescribed values ordered as `[Ux, Uy, Uz, Rx, Ry, Rz]` with
- *               `NaN` for free components.
+ * @param element_region    Elements whose connected nodes receive the prescription.
+ * @param values            Prescribed values ordered as `[Ux, Uy, Uz, Rx, Ry, Rz]` with
+ *                          `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
 Support::Support(ElementRegionPtr           element_region,
@@ -83,9 +83,9 @@ Support::Support(ElementRegionPtr           element_region,
  * remains a surface-level semantic definition while still generating ordinary
  * nodal constraint equations.
  *
- * @param surface_region Surfaces whose connected nodes receive the prescription.
- * @param values Prescribed values ordered as `[Ux, Uy, Uz, Rx, Ry, Rz]` with
- *               `NaN` for free components.
+ * @param surface_region    Surfaces whose connected nodes receive the prescription.
+ * @param values            Prescribed values ordered as `[Ux, Uy, Uz, Rx, Ry, Rz]` with
+ *                          `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
 Support::Support(SurfaceRegionPtr           surface_region,
@@ -112,7 +112,7 @@ Support::Support(SurfaceRegionPtr           surface_region,
  * matrix remain unchanged because a support contributes only algebraic
  * equations. Absolute prescriptions ignore the caller's multiplier.
  *
- * @param model_data Compiled model topology and nodal geometry.
+ * @param model_data  Compiled model topology and nodal geometry.
  * @param constraints Constraint collection receiving the generated rows.
  */
 void Support::apply(
@@ -195,8 +195,8 @@ void Support::apply(
  * `NaN` values are free DOFs and generate no equation.
  *
  * @param model_data Nodal position field used to evaluate local coordinate axes.
- * @param equations Constraint collection receiving the generated rows.
- * @param node_id Global node identifier to constrain.
+ * @param equations  Constraint collection receiving the generated rows.
+ * @param node_id    Global node identifier to constrain.
  */
 void Support::apply_to_node(model::ModelData& model_data, constraint::Equations& equations, Index node_id) {
     // Validate the geometric field and node identifier before evaluating a
@@ -232,7 +232,7 @@ void Support::apply_to_node(model::ModelData& model_data, constraint::Equations&
             continue;
         }
 
-        // Evaluate the local orthonormal basis at the global node position.
+        // Evaluate the local orthonormal basis at the global node position
         const auto axes = coordinate_system_->basis(position);
 
         // The local axis index is shared by translational and rotational blocks.
@@ -266,12 +266,15 @@ void Support::apply_to_node(model::ModelData& model_data, constraint::Equations&
 std::string Support::str() const {
     // Resolve the one active semantic target to a compact type-qualified label
     const auto region_name = [&]() -> std::string {
-        if (node_region_)
+        if (node_region_) {
             return "NSET " + node_region_->name + " (" + std::to_string(node_region_->size()) + ")";
-        if (surface_region_)
+        }
+        if (surface_region_) {
             return "SFSET " + surface_region_->name + " (" + std::to_string(surface_region_->size()) + ")";
-        if (element_region_)
+        }
+        if (element_region_) {
             return "ELSET " + element_region_->name + " (" + std::to_string(element_region_->size()) + ")";
+        }
         return "(unknown)";
     }();
 
@@ -286,6 +289,7 @@ std::string Support::str() const {
     // Print only finite prescriptions and avoid a trailing separator
     bool first = true;
     for (Index dof = 0; dof < 6; ++dof) {
+        // Free components are not part of the prescription
         if (std::isnan(values_[dof])) {
             continue;
         }

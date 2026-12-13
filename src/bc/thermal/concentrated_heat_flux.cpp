@@ -24,9 +24,9 @@ namespace fem::bc {
  * thermal equation are rejected so prescribed power cannot be silently lost.
  * Constraint equations and sparse matrix contributions remain unchanged.
  *
- * @param load Nodal scalar heat-flow field modified in place.
+ * @param load           Nodal scalar heat-flow field modified in place.
  * @param system_dof_ids Scalar thermal numbering used to validate targets.
- * @param scale Amplitude or step multiplier evaluated by the analysis.
+ * @param scale          Amplitude or step multiplier evaluated by the analysis.
  */
 void ConcentratedHeatFlux::apply(
     model::ModelData&,
@@ -37,29 +37,49 @@ void ConcentratedHeatFlux::apply(
     TripletList&,
     Precision                scale
 ) {
-    // Validate the thermal field and effective power before accumulating loads
+    // Effective nodal power including the caller's multiplier
     const Precision power = scale * power_;
+
+    // Validate the target, the thermal field and the effective power
     logging::error(region_ != nullptr,
         "CFLUX: target node region is not set");
-    logging::error(load.domain == model::FieldDomain::NODE && load.components == 1,
-        "CFLUX: target field must be a scalar NODE field");
-    logging::error(system_dof_ids.nodes() == load.rows && system_dof_ids.width() == 1,
-        "CFLUX: thermal DOF numbering must match the scalar nodal domain");
-    logging::error(std::isfinite(power_) && std::isfinite(power),
-        "CFLUX: prescribed and scaled power must be finite");
+    logging::error(load.domain == model::FieldDomain::NODE,
+        "CFLUX: target field must be a NODE field");
+    logging::error(load.components == 1,
+        "CFLUX: target field must have exactly one component");
+    logging::error(system_dof_ids.nodes() == load.rows,
+        "CFLUX: thermal DOF numbering does not match the nodal domain");
+    logging::error(system_dof_ids.width() == 1,
+        "CFLUX: thermal DOF numbering must contain exactly one component");
+    logging::error(std::isfinite(power_),
+        "CFLUX: prescribed power must be finite");
+    logging::error(std::isfinite(power),
+        "CFLUX: scaled power must be finite");
 
     // Concentrated power is already a nodal load and needs no geometric measure
     for (const Index node : region_->data()) {
+        // Validate the node before indexing the load and the DOF numbering
         logging::error(node >= 0 && node < load.rows,
             "CFLUX: node is outside the thermal RHS domain: ", node);
         logging::error(system_dof_ids(node, 0) >= 0,
             "CFLUX: node has no active temperature DOF: ", node);
+
         load(node, 0) += power;
     }
 }
 
+/**
+ * @brief Builds a compact diagnostic representation of the concentrated heat flux.
+ *
+ * The output reports the semantic node target and the nominal power before
+ * temporal scaling.
+ *
+ * @return Human-readable concentrated-heat-flux description.
+ */
 std::string ConcentratedHeatFlux::str() const {
     std::ostringstream os;
+
+    // Report the stored power before temporal scaling
     os << "CFLUX: target=" << (region_ ? region_->name : "?") << ", power=" << power_;
     return os.str();
 }

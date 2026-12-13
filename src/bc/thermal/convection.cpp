@@ -51,16 +51,20 @@ namespace fem::bc {
  * @return Validated effective film coefficient.
  */
 Precision Convection::effective_film_coefficient(Precision scale) const {
-    // Validate the physical parameters before applying temporal scaling.
-    logging::error(std::isfinite(film_coefficient_) && film_coefficient_ >= Precision(0),
-        "CONVECTION: film coefficient must be finite and non-negative");
-    logging::error(std::isfinite(ambient_temperature_),
-        "CONVECTION: ambient temperature must be finite");
-
+    // Effective film coefficient including the caller's multiplier
     const Precision h = film_coefficient_ * scale;
 
-    logging::error(std::isfinite(h) && h >= Precision(0),
-        "CONVECTION: effective film coefficient must be finite and non-negative");
+    // Validate the stored physical parameters and the effective coefficient
+    logging::error(std::isfinite(film_coefficient_),
+        "CONVECTION: film coefficient must be finite");
+    logging::error(film_coefficient_ >= Precision(0),
+        "CONVECTION: film coefficient must be non-negative");
+    logging::error(std::isfinite(ambient_temperature_),
+        "CONVECTION: ambient temperature must be finite");
+    logging::error(std::isfinite(h),
+        "CONVECTION: effective film coefficient must be finite");
+    logging::error(h >= Precision(0),
+        "CONVECTION: effective film coefficient must be non-negative");
 
     return h;
 }
@@ -81,11 +85,11 @@ Precision Convection::effective_film_coefficient(Precision scale) const {
  * The caller supplies a common scale for h, its ambient source and boundary
  * operator. Equations remain unchanged.
  *
- * @param model_data Compiled surfaces and reference nodal positions.
- * @param load Scalar thermal load modified in place.
+ * @param model_data     Compiled surfaces and reference nodal positions.
+ * @param load           Scalar thermal load modified in place.
  * @param system_dof_ids Active temperature DOF numbering used for K_h.
- * @param system_matrix Sparse system-matrix triplets receiving K_h.
- * @param scale Common multiplier of h and the ambient source.
+ * @param system_matrix  Sparse system-matrix triplets receiving K_h.
+ * @param scale          Common multiplier of h and the ambient source.
  */
 void Convection::apply(
     model::ModelData&        model_data,
@@ -96,7 +100,7 @@ void Convection::apply(
     TripletList&             system_matrix,
     Precision                scale
 ) {
-    // Assemble the ambient source q_h and boundary operator K_h separately.
+    // Assemble the ambient source q_h and boundary operator K_h separately
     apply_rhs(model_data, load, scale);
     apply_matrix(model_data, system_dof_ids, system_matrix, scale);
 }
@@ -113,31 +117,38 @@ void Convection::apply(
  * RHS. OpenMP updates are atomic because neighboring surfaces may share nodes.
  *
  * @param model_data Compiled surface topology and reference geometry.
- * @param rhs Scalar nodal thermal RHS receiving the ambient source.
+ * @param rhs        Scalar nodal thermal RHS receiving the ambient source.
  */
 void Convection::apply_rhs(
     model::ModelData& model_data,
     model::Field&     rhs,
     Precision         scale
 ) {
-    // Validate the surface target, reference geometry and scalar RHS domain.
+    // Validate the surface target, reference geometry and scalar RHS domain
     logging::error(region_ != nullptr,
         "CONVECTION: target surface region is not set");
     logging::error(model_data.positions_reference != nullptr,
         "CONVECTION: reference positions are not initialized");
-    logging::error(rhs.domain == model::FieldDomain::NODE && rhs.components == 1,
-        "CONVECTION: target field must be a NODE field with exactly one component");
+    logging::error(rhs.domain == model::FieldDomain::NODE,
+        "CONVECTION: target field must be a NODE field");
+    logging::error(rhs.components == 1,
+        "CONVECTION: target field must have exactly one component");
 
-    // The film coefficient is shared by the ambient source and operator.
+    // The film coefficient is shared by the ambient source and operator; a
+    // vanishing coefficient contributes nothing.
     const Precision h = effective_film_coefficient(scale);
-    if (h == Precision(0)) return;
+    if (h == Precision(0)) {
+        return;
+    }
 
+    // Ambient source, surface targets and raw RHS storage for the parallel scatter
     const Precision source        = h * ambient_temperature_;
     const auto&     surface_ids   = region_->data();
     const Index     surface_count = static_cast<Index>(surface_ids.size());
     const Index     node_count    = rhs.rows;
     Precision*      rhs_data      = rhs.data();
 
+    // Limit the number of workers to the available surfaces
 #ifdef _OPENMP
     const Index worker_count = std::max<Index>(
         1,
@@ -147,6 +158,7 @@ void Convection::apply_rhs(
     const Index worker_count = 1;
 #endif
 
+    // First exception raised by any worker, rethrown after the parallel loop
     std::atomic_bool   failed{false};
     std::exception_ptr failure = nullptr;
 
@@ -156,11 +168,13 @@ void Convection::apply_rhs(
     // Each surface contributes integral(N^T * h * T_inf dGamma).
     // Atomic additions preserve contributions at nodes shared by surfaces.
     for (Index surface_index = 0; surface_index < surface_count; ++surface_index) {
+        // Skip the remaining work once a worker has failed
         if (failed.load(std::memory_order_relaxed)) {
             continue;
         }
 
         try {
+            // Validate the compiled surface before integrating over it
             const Index surface_id = surface_ids[surface_index];
             logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
                 "CONVECTION: surface ", surface_id, " is outside the compiled surface domain");
@@ -169,19 +183,24 @@ void Convection::apply_rhs(
             logging::error(surface != nullptr,
                 "CONVECTION: surface ", surface_id, " is not initialized");
 
+            // Integrate the local nodal contribution over the reference surface
             const DynamicVector local = surface->integrate_scalar_shape_vector(
                 *model_data.positions_reference,
                 [source](const Vec3&) -> Precision { return source; }
             );
 
-            logging::error(local.size() == surface->n_nodes && local.allFinite(),
-                "CONVECTION: local ambient source is invalid on surface ", surface_id);
+            // Validate the integrated local contribution
 
+            logging::error(local.size() == surface->n_nodes,
+                "CONVECTION: local ambient source does not match the connectivity of surface ", surface_id);
+            logging::error(local.allFinite(),
+                "CONVECTION: local ambient source contains NaN or Inf on surface ", surface_id);
+
+            // Scatter atomically because neighboring surfaces may share nodes
             for (Index local_node = 0; local_node < surface->n_nodes; ++local_node) {
                 const Index node_id = surface->nodes()[local_node];
                 logging::error(node_id >= 0 && node_id < node_count,
-                    "CONVECTION: surface references node ", node_id,
-                    " outside the thermal RHS domain");
+                    "CONVECTION: surface references node ", node_id, " outside the thermal RHS domain");
 
                 const Precision contribution = local(local_node);
 #ifdef _OPENMP
@@ -190,6 +209,7 @@ void Convection::apply_rhs(
                 rhs_data[node_id] += contribution;
             }
         } catch (...) {
+            // Record the first failure; later failures are dropped
             failed.store(true, std::memory_order_relaxed);
 #ifdef _OPENMP
             #pragma omp critical
@@ -202,6 +222,7 @@ void Convection::apply_rhs(
         }
     }
 
+    // Propagate the first worker failure to the caller
     if (failure) {
         std::rethrow_exception(failure);
     }
@@ -222,9 +243,9 @@ void Convection::apply_rhs(
  * are appended as sparse triplets; duplicate global entries are combined
  * subsequently during sparse matrix construction.
  *
- * @param model_data Compiled surface topology and reference geometry.
+ * @param model_data     Compiled surface topology and reference geometry.
  * @param system_dof_ids Scalar node-to-active-temperature equation mapping.
- * @param matrix Sparse triplet list receiving convection operator entries.
+ * @param matrix         Sparse triplet list receiving convection operator entries.
  */
 void Convection::apply_matrix(
     model::ModelData&        model_data,
@@ -232,7 +253,7 @@ void Convection::apply_matrix(
     TripletList&             matrix,
     Precision                scale
 ) {
-    // Validate the surface geometry and scalar thermal equation numbering.
+    // Validate the surface geometry and scalar thermal equation numbering
     logging::error(region_ != nullptr,
         "CONVECTION: target surface region is not set");
     logging::error(model_data.positions_reference != nullptr,
@@ -242,13 +263,18 @@ void Convection::apply_matrix(
     logging::error(system_dof_ids.width() == 1,
         "CONVECTION: thermal DOF map must contain exactly one component");
 
+    // The film coefficient is shared by the ambient source and operator
     const Precision h = effective_film_coefficient(scale);
-    if (h == Precision(0)) return;
+    if (h == Precision(0)) {
+        return;
+    }
 
+    // Reference geometry and surface targets
     const auto& positions     = *model_data.positions_reference;
     const auto& surface_ids   = region_->data();
     const Index surface_count = static_cast<Index>(surface_ids.size());
 
+    // Limit the number of workers to the available surfaces
 #ifdef _OPENMP
     const Index worker_count = std::max<Index>(
         1,
@@ -263,6 +289,7 @@ void Convection::apply_matrix(
     // which are subsequently summed during global sparse assembly.
     std::vector<TripletList> thread_triplets(worker_count);
 
+    // First exception raised by any worker, rethrown after the parallel loop
     std::atomic_bool   failed{false};
     std::exception_ptr failure = nullptr;
 
@@ -270,11 +297,13 @@ void Convection::apply_matrix(
     #pragma omp parallel for schedule(static, 128) num_threads(worker_count) if(worker_count > 1)
 #endif
     for (Index surface_index = 0; surface_index < surface_count; ++surface_index) {
+        // Skip the remaining work once a worker has failed
         if (failed.load(std::memory_order_relaxed)) {
             continue;
         }
 
         try {
+            // Triplet buffer of the executing worker
 #ifdef _OPENMP
             const int worker = omp_get_thread_num();
 #else
@@ -282,6 +311,7 @@ void Convection::apply_matrix(
 #endif
             auto& local_triplets = thread_triplets[static_cast<Index>(worker)];
 
+            // Validate the compiled surface before integrating over it
             const Index surface_id = surface_ids[surface_index];
             logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
                 "CONVECTION: surface ", surface_id, " is outside the compiled surface domain");
@@ -290,16 +320,20 @@ void Convection::apply_matrix(
             logging::error(surface != nullptr,
                 "CONVECTION: surface ", surface_id, " is not initialized");
 
+            // Integrate the local boundary operator over the reference surface
             const DynamicMatrix local = surface->integrate_scalar_shape_matrix(
                 positions,
                 [h](const Vec3&) -> Precision { return h; }
             );
+
+            // Validate the integrated local contribution
 
             logging::error(local.rows() == surface->n_nodes && local.cols() == surface->n_nodes,
                 "CONVECTION: local boundary matrix does not match surface connectivity");
             logging::error(local.allFinite(),
                 "CONVECTION: local boundary matrix contains NaN or Inf");
 
+            // Map local node pairs to active thermal equations and append nonzero entries
             for (Index i = 0; i < surface->n_nodes; ++i) {
                 const Index node_i = surface->nodes()[i];
                 logging::error(node_i >= 0 && node_i < system_dof_ids.nodes(),
@@ -319,13 +353,13 @@ void Convection::apply_matrix(
                         "CONVECTION: surface references thermally inactive node ", node_j);
 
                     const Precision value = local(i, j);
-
                     if (value != Precision(0)) {
                         local_triplets.emplace_back(row, col, value);
                     }
                 }
             }
         } catch (...) {
+            // Record the first failure; later failures are dropped
             failed.store(true, std::memory_order_relaxed);
 #ifdef _OPENMP
             #pragma omp critical
@@ -338,6 +372,7 @@ void Convection::apply_matrix(
         }
     }
 
+    // Propagate the first worker failure to the caller
     if (failure) {
         std::rethrow_exception(failure);
     }
@@ -365,14 +400,17 @@ void Convection::apply_matrix(
 std::string Convection::str() const {
     std::ostringstream os;
 
-    // Report the nominal convection parameters, before amplitude scaling.
+    // Report the nominal convection parameters, before amplitude scaling
     os << "CONVECTION: target=SFSET "
        << (region_ ? region_->name : std::string("?")) << " ("
        << (region_ ? region_->size() : 0) << ")"
        << ", h=" << film_coefficient_
        << ", ambient=" << ambient_temperature_;
 
-    if (amplitude_) os << ", amplitude=" << amplitude_->name;
+    // Optional amplitude reference
+    if (amplitude_) {
+        os << ", amplitude=" << amplitude_->name;
+    }
 
     return os.str();
 }

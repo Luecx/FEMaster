@@ -51,7 +51,7 @@ bool same_time(Precision lhs, Precision rhs) {
  * equal samples.end() when the query is beyond the final support point.
  *
  * @param samples Sorted amplitude support points.
- * @param time Requested analysis time.
+ * @param time    Requested analysis time.
  * @return Iterator to the first sample whose time is not less than time.
  */
 std::vector<Amplitude::Sample>::const_iterator lower_sample(const std::vector<Amplitude::Sample>& samples,
@@ -72,7 +72,7 @@ std::vector<Amplitude::Sample>::const_iterator lower_sample(const std::vector<Am
  * time is reached.
  *
  * @param samples Sorted amplitude support points.
- * @param time Requested analysis time.
+ * @param time    Requested analysis time.
  * @return The step-interpolated amplitude value.
  */
 Precision evaluate_step(const std::vector<Amplitude::Sample>& samples, Precision time) {
@@ -80,7 +80,7 @@ Precision evaluate_step(const std::vector<Amplitude::Sample>& samples, Precision
     // the query lies beyond the complete sampled interval.
     const auto upper = lower_sample(samples, time);
 
-    // Hold the final value for all times after the last support point.
+    // Hold the final value for all times after the last support point
     if (upper == samples.end()) {
         return samples.back().value_;
     }
@@ -91,7 +91,7 @@ Precision evaluate_step(const std::vector<Amplitude::Sample>& samples, Precision
         return upper->value_;
     }
 
-    // For a strict interior query, the previous sample supplies the held value.
+    // For a strict interior query, the previous sample supplies the held value
     return std::prev(upper)->value_;
 }
 
@@ -102,14 +102,14 @@ Precision evaluate_step(const std::vector<Amplitude::Sample>& samples, Precision
  * the two bracketing samples are compared by temporal distance.
  *
  * @param samples Sorted amplitude support points.
- * @param time Requested analysis time.
+ * @param time    Requested analysis time.
  * @return The value of the nearest support point.
  */
 Precision evaluate_nearest(const std::vector<Amplitude::Sample>& samples, Precision time) {
-    // Find the first sample not earlier than the requested time.
+    // Find the first sample not earlier than the requested time
     const auto upper = lower_sample(samples, time);
 
-    // Queries beyond the final support point use the final stored value.
+    // Queries beyond the final support point use the final stored value
     if (upper == samples.end()) {
         return samples.back().value_;
     }
@@ -137,14 +137,14 @@ Precision evaluate_nearest(const std::vector<Amplitude::Sample>& samples, Precis
  * bracketing samples.
  *
  * @param samples Sorted amplitude support points.
- * @param time Requested analysis time.
+ * @param time    Requested analysis time.
  * @return The linearly interpolated amplitude value.
  */
 Precision evaluate_linear(const std::vector<Amplitude::Sample>& samples, Precision time) {
-    // Find the upper bracket of the interpolation interval.
+    // Find the upper bracket of the interpolation interval
     const auto upper = lower_sample(samples, time);
 
-    // Clamp queries after the complete history to the final value.
+    // Clamp queries after the complete history to the final value
     if (upper == samples.end()) {
         return samples.back().value_;
     }
@@ -155,7 +155,7 @@ Precision evaluate_linear(const std::vector<Amplitude::Sample>& samples, Precisi
         return upper->value_;
     }
 
-    // The previous iterator and `upper` delimit the interpolation interval.
+    // The previous iterator and `upper` delimit the interpolation interval
     const auto      lower = std::prev(upper);
     const Precision span  = upper->time_ - lower->time_;
 
@@ -179,11 +179,11 @@ Precision evaluate_linear(const std::vector<Amplitude::Sample>& samples, Precisi
  * The sample history starts empty, making the amplitude neutral until support
  * points are inserted. The selected rule is retained for later evaluations.
  *
- * @param name Name used in model data and diagnostics.
+ * @param name          Name used in model data and diagnostics.
  * @param interpolation Rule used between stored support points.
  */
 Amplitude::Amplitude(const std::string& name, Interpolation interpolation)
-    : fem::Namable(name),
+    : fem::Namable (name),
       interpolation_(interpolation) {}
 
 /**
@@ -216,7 +216,7 @@ Interpolation Amplitude::interpolation() const {
  * A sample within the configured equality tolerance is replaced; otherwise a
  * new sample is inserted at the binary-search position.
  *
- * @param time Support-point time coordinate.
+ * @param time  Support-point time coordinate.
  * @param value Amplitude multiplier at the support point.
  */
 void Amplitude::add_sample(Precision time, Precision value) {
@@ -250,12 +250,12 @@ void Amplitude::add_sample(Precision time, Precision value) {
  * @return The amplitude multiplier applied to the associated condition.
  */
 Precision Amplitude::evaluate(Precision time) const {
-    // An empty optional amplitude leaves the nominal condition unchanged.
+    // An empty optional amplitude leaves the nominal condition unchanged
     if (samples_.empty()) {
         return 1.0;
     }
 
-    // A single support point defines a constant history for all times.
+    // A single support point defines a constant history for all times
     if (samples_.size() == 1) {
         return samples_.front().value_;
     }

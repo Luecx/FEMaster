@@ -78,7 +78,7 @@ struct Condition : Printable {
     // named groups without coupling their lifetime to an analysis object.
     using Ptr = std::shared_ptr<Condition>;
 
-    // Optional reusable amplitude sampled by the calling assembly.
+    // Optional reusable amplitude sampled by the calling assembly
     Amplitude::Ptr amplitude_ = nullptr;
 
     // Configuration in which the condition is evaluated. A follower load reads
@@ -119,11 +119,15 @@ protected:
                                        const Mat3&              block) {
         for (Index i = 0; i < 3; ++i) {
             const Index row = system_dof_ids(row_node, row_dof + i);
-            if (row < 0) continue;
+            if (row < 0) {
+                continue;
+            }
 
             for (Index j = 0; j < 3; ++j) {
                 const Index col = system_dof_ids(col_node, j);
-                if (col < 0 || block(i, j) == Precision(0)) continue;
+                if (col < 0 || block(i, j) == Precision(0)) {
+                    continue;
+                }
 
                 load_tangent.emplace_back(row, col, block(i, j));
             }

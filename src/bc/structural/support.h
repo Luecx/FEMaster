@@ -104,7 +104,6 @@ public:
             cos::CoordinateSystem::Ptr coordinate_system = nullptr);
     ~Support() override = default;
 
-
     // Read-only access to the semantic target and prescribed DOF mask. The
     // input reader uses these properties to resolve replacement definitions,
     // without storing matching logic inside the physical support class.
