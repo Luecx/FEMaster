@@ -108,8 +108,8 @@ void CLoad::apply(
 
         // Transform the force and moment blocks into global coordinates at the
         // position of the node in the selected configuration
-        const Vec3 position    = positions.row_vec3(node_id);
-        const auto axes        = orientation_->basis(position);
+        const Vec3 position = positions.row_vec3(node_id);
+        const auto axes     = orientation_->basis(position);
 
         const Vec3 global_force  = axes * force;
         const Vec3 global_moment = axes * moment;

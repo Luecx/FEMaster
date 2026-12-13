@@ -26,6 +26,7 @@
  * @author Finn Eggers
  * @date 06.03.2025
  */
+
 #pragma once
 
 #include "coordinate_system.h"
@@ -61,21 +62,21 @@ public:
     // Local coordinates are (radius, azimuth in radians, axial distance).
     // to_local() uses atan2 for the azimuth, and to_global() reconstructs
     // the Cartesian position including the spatial origin.
-    Vec3 to_local(const Vec3& point) const override;
+    Vec3 to_local (const Vec3& point) const override;
     Vec3 to_global(const Vec3& point) const override;
 
     // Evaluate radial, tangential and axial unit directions at a global point.
     // The basis and the gradient of a vector expressed in it are undefined
     // on the cylinder axis, where no unique azimuth exists.
-    Basis basis(const Vec3& position) const override;
-    Mat3 vector_gradient(const Vec3& position, const Vec3& components) const override;
+    Basis basis          (const Vec3& position) const override;
+    Mat3  vector_gradient(const Vec3& position, const Vec3& components) const override;
 
     // Rotate the reference directions and rotate/translate the spatial origin.
     Ptr transformed(const Mat3& rotation, const Vec3& translation) const override;
 
 private:
     // Spatial origin in global Cartesian coordinates.
-    Vec3 origin_;
+    Vec3  origin_;
 
     // Right-handed unit directions at theta = 0, expressed as global columns.
     Basis reference_basis_;

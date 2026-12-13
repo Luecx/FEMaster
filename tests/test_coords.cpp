@@ -24,8 +24,8 @@ void check_basis(const Mat3& basis) {
 
 TEST(Coords_Rectangular, RoundTrip) {
     const cos::RectangularSystem sys("R", Vec3(1, 2, 3), Vec3(-2, 1, 4));
-    const Vec3 point(0.3, -1.2, 2.5);
-    const Mat3 basis = sys.basis(point);
+    const Vec3                   point(0.3, -1.2, 2.5);
+    const Mat3                   basis = sys.basis(point);
 
     check_basis(basis);
     EXPECT_NEAR((basis.col(0) - Vec3(1, 2, 3).normalized()).norm(), 0, tolerance);
@@ -37,14 +37,14 @@ TEST(Coords_Rectangular, Constructors) {
     const cos::RectangularSystem single("R", Vec3(2, 3, 4));
     check_basis(single.basis(Vec3::Zero()));
 
-    const Mat3 rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
+    const Mat3                   rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
     const cos::RectangularSystem matrix("R", rotation);
     EXPECT_NEAR((matrix.basis(Vec3::Zero()) - rotation).norm(), 0, tolerance);
 
-    const Vec3 zero = Vec3::Zero();
+    const Vec3 zero      = Vec3::Zero();
     const Vec3 invalid(std::numeric_limits<Precision>::quiet_NaN(), 1, 2);
     const Mat3 reflected = Vec3(1, 1, -1).asDiagonal();
-    const Mat3 scaled = 2 * Mat3::Identity();
+    const Mat3 scaled    = 2 * Mat3::Identity();
     EXPECT_ANY_THROW(cos::RectangularSystem("R", zero));
     EXPECT_ANY_THROW(cos::RectangularSystem("R", invalid));
     EXPECT_ANY_THROW(cos::RectangularSystem("R", Vec3(1, 0, 0), zero));
@@ -55,15 +55,15 @@ TEST(Coords_Rectangular, Constructors) {
 
 TEST(Coords_Rectangular, Transformed) {
     const cos::RectangularSystem sys("R", Vec3(1, 2, 3), Vec3(-2, 1, 4));
-    const Mat3 rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
-    const auto copy = sys.transformed(rotation, Vec3(10, -5, 3));
+    const Mat3                   rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
+    const auto                   copy     = sys.transformed(rotation, Vec3(10, -5, 3));
 
     EXPECT_EQ(copy->name, sys.name);
     EXPECT_NEAR((copy->basis(Vec3::Zero()) - rotation * sys.basis(Vec3::Zero())).norm(), 0, tolerance);
 }
 
 TEST(Coords_Cylindrical, RoundTripAndAxes) {
-    const cos::CylindricalSystem cyl("C", Vec3(1, 2, 3), Vec3(2, 3, 3), Vec3(0, 3, 4));
+    const cos::CylindricalSystem   cyl("C", Vec3(1, 2, 3), Vec3(2, 3, 3), Vec3(0, 3, 4));
     const std::array<Precision, 5> angles{0, 0.7, -1.2, 2.7, -2.7};
 
     for (const Precision theta : angles) {
@@ -89,14 +89,14 @@ TEST(Coords_Cylindrical, RoundTripAndAxes) {
 
 TEST(Coords_Cylindrical, VectorGradient) {
     const cos::CylindricalSystem cyl("C", Vec3(1, 2, 3), Vec3(2, 3, 3), Vec3(0, 3, 4));
-    const Vec3 point = cyl.to_global(Vec3(2.5, -0.8, 1.2));
-    const Vec3 components(1.7, -0.4, 0.9);
-    const Precision h = std::cbrt(std::numeric_limits<Precision>::epsilon());
-    Mat3 numerical;
+    const Vec3                   point = cyl.to_global(Vec3(2.5, -0.8, 1.2));
+    const Vec3                   components(1.7, -0.4, 0.9);
+    const Precision              h     = std::cbrt(std::numeric_limits<Precision>::epsilon());
+    Mat3                         numerical;
 
     for (int i = 0; i < 3; ++i) {
         Vec3 delta = Vec3::Zero();
-        delta(i) = h;
+        delta(i)         = h;
         numerical.col(i) = ((cyl.basis(point + delta) - cyl.basis(point - delta)) * components) / (2 * h);
     }
 
@@ -105,12 +105,12 @@ TEST(Coords_Cylindrical, VectorGradient) {
 
 TEST(Coords_Cylindrical, Transformed) {
     const cos::CylindricalSystem cyl("C", Vec3(1, 2, 3), Vec3(2, 3, 3), Vec3(0, 3, 4));
-    const Mat3 rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
-    const Vec3 translation(10, -5, 3);
-    const Vec3 local(2.5, -0.8, 1.2);
-    const Vec3 point = cyl.to_global(local);
-    const Vec3 placed_point = rotation * point + translation;
-    const auto copy = cyl.transformed(rotation, translation);
+    const Mat3                   rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
+    const Vec3                   translation(10, -5, 3);
+    const Vec3                   local(2.5, -0.8, 1.2);
+    const Vec3                   point        = cyl.to_global(local);
+    const Vec3                   placed_point = rotation * point + translation;
+    const auto                   copy         = cyl.transformed(rotation, translation);
 
     EXPECT_EQ(copy->name, cyl.name);
     EXPECT_NEAR((copy->to_global(local) - placed_point).norm(), 0, tolerance);
@@ -120,7 +120,7 @@ TEST(Coords_Cylindrical, Transformed) {
 
     const Vec3 components(1.7, -0.4, 0.9);
     EXPECT_NEAR((copy->vector_gradient(placed_point, components)
-        - rotation * cyl.vector_gradient(point, components) * rotation.transpose()).norm(), 0, tolerance);
+                 - rotation * cyl.vector_gradient(point, components) * rotation.transpose()).norm(), 0, tolerance);
 }
 
 TEST(Euler, RotationsAndDerivatives) {
@@ -139,11 +139,12 @@ TEST(Euler, RotationsAndDerivatives) {
     const Precision h = std::cbrt(std::numeric_limits<Precision>::epsilon());
 
     for (int i = 0; i < 3; ++i) {
-        Vec3 plus = angles, minus = angles;
-        plus(i) += h;
+        Vec3 plus  = angles;
+        Vec3 minus = angles;
+        plus(i)  += h;
         minus(i) -= h;
         const Mat3 numerical = (rotation_matrix(plus.x(), plus.y(), plus.z())
-            - rotation_matrix(minus.x(), minus.y(), minus.z())) / (2 * h);
+                              - rotation_matrix(minus.x(), minus.y(), minus.z())) / (2 * h);
         EXPECT_NEAR((analytical[i] - numerical).norm(), 0, 50 * h * h);
     }
 }

@@ -25,6 +25,7 @@
  * @author Finn Eggers
  * @date 06.03.2025
  */
+
 #pragma once
 
 #include "coordinate_system.h"
@@ -59,12 +60,12 @@ public:
     RectangularSystem(const std::string& name, const Basis& basis);
 
     // Pure point rotations about the global origin: B^T * point and B * point.
-    Vec3 to_local(const Vec3& point) const override;
+    Vec3 to_local (const Vec3& point) const override;
     Vec3 to_global(const Vec3& point) const override;
 
     // The evaluation position is ignored because the basis is constant.
-    Basis basis(const Vec3& position) const override;
-    Mat3 vector_gradient(const Vec3& position, const Vec3& components) const override;
+    Basis basis          (const Vec3& position) const override;
+    Mat3  vector_gradient(const Vec3& position, const Vec3& components) const override;
 
     // Create an independent rotated orientation; translation is ignored.
     Ptr transformed(const Mat3& rotation, const Vec3& translation) const override;
