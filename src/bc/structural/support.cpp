@@ -232,11 +232,8 @@ void Support::apply_to_node(model::ModelData& model_data, constraint::Equations&
             continue;
         }
 
-        // Evaluate the local orthonormal basis at this node. `get_axes()` uses
-        // the coordinate system's own local parameterization, so the global
-        // position is mapped first.
-        const Vec3 local_position = coordinate_system_->to_local(position);
-        const auto axes           = coordinate_system_->get_axes(local_position);
+        // Evaluate the local orthonormal basis at the global node position.
+        const auto axes           = coordinate_system_->basis(position);
 
         // The local axis index is shared by translational and rotational blocks.
         // The block offset selects [Ux,Uy,Uz] or [Rx,Ry,Rz] in global numbering.

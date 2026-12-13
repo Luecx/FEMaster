@@ -109,8 +109,7 @@ void CLoad::apply(
         // Transform the force and moment blocks into global coordinates at the
         // position of the node in the selected configuration
         const Vec3 position    = positions.row_vec3(node_id);
-        const Vec3 local_point = orientation_->to_local(position);
-        const auto axes        = orientation_->get_axes(local_point);
+        const auto axes        = orientation_->basis(position);
 
         const Vec3 global_force  = axes * force;
         const Vec3 global_moment = axes * moment;
@@ -123,8 +122,8 @@ void CLoad::apply(
         if (!follower_) continue;
 
         // The rotating basis couples both blocks to the nodal translation
-        const Mat3 force_gradient  = orientation_->get_axes_gradient(position, force);
-        const Mat3 moment_gradient = orientation_->get_axes_gradient(position, moment);
+        const Mat3 force_gradient  = orientation_->vector_gradient(position, force);
+        const Mat3 moment_gradient = orientation_->vector_gradient(position, moment);
 
         add_load_tangent_block(*load_tangent, system_dof_ids, node_id, 0, node_id, force_gradient);
         add_load_tangent_block(*load_tangent, system_dof_ids, node_id, 3, node_id, moment_gradient);

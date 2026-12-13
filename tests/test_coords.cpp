@@ -1,50 +1,149 @@
 #include "../src/cos/rectangular_system.h"
 #include "../src/cos/cylindrical_system.h"
+#include "../src/math/euler.h"
 
 #include <gtest/gtest.h>
+#include <Eigen/LU>
+
+#include <array>
 #include <cmath>
+#include <limits>
 
 using namespace fem;
 
-// 17) RectangularSystem round-trip
+namespace {
+
+constexpr Precision tolerance = 128 * std::numeric_limits<Precision>::epsilon();
+
+void check_basis(const Mat3& basis) {
+    EXPECT_NEAR((basis.transpose() * basis - Mat3::Identity()).norm(), 0, tolerance);
+    EXPECT_NEAR(basis.determinant(), 1, tolerance);
+}
+
+} // namespace
+
 TEST(Coords_Rectangular, RoundTrip) {
-    cos::RectangularSystem sys("R", Vec3(1,0,0), Vec3(0,1,0));
-    Vec3 p(0.3, -1.2, 2.5);
-    Vec3 local = sys.to_local(p);
-    Vec3 back  = sys.to_global(local);
-    EXPECT_NEAR((back - p).norm(), 0.0, 1e-12);
+    const cos::RectangularSystem sys("R", Vec3(1, 2, 3), Vec3(-2, 1, 4));
+    const Vec3 point(0.3, -1.2, 2.5);
+    const Mat3 basis = sys.basis(point);
+
+    check_basis(basis);
+    EXPECT_NEAR((basis.col(0) - Vec3(1, 2, 3).normalized()).norm(), 0, tolerance);
+    EXPECT_NEAR((sys.to_global(sys.to_local(point)) - point).norm(), 0, tolerance);
+    EXPECT_NEAR(sys.vector_gradient(point, Vec3(1, 2, 3)).norm(), 0, tolerance);
 }
 
-// 18) Rectangular rotations orthonormal
-TEST(Coords_Rectangular, RotationsAreOrthonormal) {
-    auto Rx = cos::RectangularSystem::rotation_x(0.37);
-    auto Ry = cos::RectangularSystem::rotation_y(-1.1);
-    auto Rz = cos::RectangularSystem::rotation_z(2.0);
-    auto check = [](const Mat3& R){ Mat3 I = R * R.transpose(); return (I - Mat3::Identity()).norm(); };
-    EXPECT_NEAR(check(Rx), 0.0, 1e-12);
-    EXPECT_NEAR(check(Ry), 0.0, 1e-12);
-    EXPECT_NEAR(check(Rz), 0.0, 1e-12);
+TEST(Coords_Rectangular, Constructors) {
+    const cos::RectangularSystem single("R", Vec3(2, 3, 4));
+    check_basis(single.basis(Vec3::Zero()));
+
+    const Mat3 rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
+    const cos::RectangularSystem matrix("R", rotation);
+    EXPECT_NEAR((matrix.basis(Vec3::Zero()) - rotation).norm(), 0, tolerance);
+
+    const Vec3 zero = Vec3::Zero();
+    const Vec3 invalid(std::numeric_limits<Precision>::quiet_NaN(), 1, 2);
+    const Mat3 reflected = Vec3(1, 1, -1).asDiagonal();
+    const Mat3 scaled = 2 * Mat3::Identity();
+    EXPECT_ANY_THROW(cos::RectangularSystem("R", zero));
+    EXPECT_ANY_THROW(cos::RectangularSystem("R", invalid));
+    EXPECT_ANY_THROW(cos::RectangularSystem("R", Vec3(1, 0, 0), zero));
+    EXPECT_ANY_THROW(cos::RectangularSystem("R", Vec3(1, 2, 3), Vec3(2, 4, 6)));
+    EXPECT_ANY_THROW(cos::RectangularSystem("R", reflected));
+    EXPECT_ANY_THROW(cos::RectangularSystem("R", scaled));
 }
 
-// 19) CylindricalSystem round-trip & axes
+TEST(Coords_Rectangular, Transformed) {
+    const cos::RectangularSystem sys("R", Vec3(1, 2, 3), Vec3(-2, 1, 4));
+    const Mat3 rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
+    const auto copy = sys.transformed(rotation, Vec3(10, -5, 3));
+
+    EXPECT_EQ(copy->name, sys.name);
+    EXPECT_NEAR((copy->basis(Vec3::Zero()) - rotation * sys.basis(Vec3::Zero())).norm(), 0, tolerance);
+}
+
 TEST(Coords_Cylindrical, RoundTripAndAxes) {
-    Vec3 base(0,0,0), rpoint(1,0,0), thetap(0,1,0);
-    cos::CylindricalSystem cyl("C", base, rpoint, thetap);
-    // The current CylindricalSystem stores r as the signed projection onto r_axis
-    // (not sqrt(x^2 + y^2)). A strict round-trip is guaranteed when the theta-axis
-    // component is zero. Choose such a point:
-    Vec3 p(0.7, 0.0, -0.3); // global (no theta component)
-    // Given the projective definition of r and the usage of atan2 for theta,
-    // only points with zero tangential component strictly round-trip. We validate
-    // that property here.
-    Vec3 local = cyl.to_local(p);
-    EXPECT_NEAR(local.y(), 0.0, 1e-12); // zero tangential component by construction
-    Vec3 back  = cyl.to_global(local);
-    EXPECT_NEAR((back - p).norm(), 0.0, 1e-12);
+    const cos::CylindricalSystem cyl("C", Vec3(1, 2, 3), Vec3(2, 3, 3), Vec3(0, 3, 4));
+    const std::array<Precision, 5> angles{0, 0.7, -1.2, 2.7, -2.7};
 
-    auto axes = cyl.get_axes(local);
-    EXPECT_NEAR((axes.col(0).norm()-1.0), 0.0, 1e-9);
-    EXPECT_NEAR((axes.col(1).norm()-1.0), 0.0, 1e-9);
-    EXPECT_NEAR((axes.col(2).norm()-1.0), 0.0, 1e-9);
-    EXPECT_NEAR(std::abs(axes.col(0).dot(axes.col(1))), 0.0, 1e-9);
+    for (const Precision theta : angles) {
+        const Vec3 local(2.5, theta, -0.3);
+        const Vec3 point = cyl.to_global(local);
+        EXPECT_NEAR((cyl.to_local(point) - local).norm(), 0, tolerance);
+        EXPECT_NEAR((cyl.to_global(cyl.to_local(point)) - point).norm(), 0, tolerance);
+        const Mat3 basis = cyl.basis(point);
+        check_basis(basis);
+        const Vec3 axis_point = cyl.to_global(Vec3(0, theta, local.z()));
+        EXPECT_NEAR((basis.col(0) - (point - axis_point).normalized()).norm(), 0, tolerance);
+    }
+
+    const Vec3 axis_point = cyl.to_global(Vec3(0, 0, 2));
+    EXPECT_NEAR(cyl.to_local(axis_point).x(), 0, tolerance);
+    EXPECT_NEAR((cyl.to_global(cyl.to_local(axis_point)) - axis_point).norm(), 0, tolerance);
+    EXPECT_ANY_THROW(cyl.basis(axis_point));
+    EXPECT_ANY_THROW(cyl.vector_gradient(axis_point, Vec3(1, 2, 3)));
+
+    EXPECT_ANY_THROW(cos::CylindricalSystem("C", Vec3(0, 0, 0), Vec3(0, 0, 0), Vec3(0, 1, 0)));
+    EXPECT_ANY_THROW(cos::CylindricalSystem("C", Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(2, 0, 0)));
+}
+
+TEST(Coords_Cylindrical, VectorGradient) {
+    const cos::CylindricalSystem cyl("C", Vec3(1, 2, 3), Vec3(2, 3, 3), Vec3(0, 3, 4));
+    const Vec3 point = cyl.to_global(Vec3(2.5, -0.8, 1.2));
+    const Vec3 components(1.7, -0.4, 0.9);
+    const Precision h = std::cbrt(std::numeric_limits<Precision>::epsilon());
+    Mat3 numerical;
+
+    for (int i = 0; i < 3; ++i) {
+        Vec3 delta = Vec3::Zero();
+        delta(i) = h;
+        numerical.col(i) = ((cyl.basis(point + delta) - cyl.basis(point - delta)) * components) / (2 * h);
+    }
+
+    EXPECT_NEAR((cyl.vector_gradient(point, components) - numerical).norm(), 0, 50 * h * h);
+}
+
+TEST(Coords_Cylindrical, Transformed) {
+    const cos::CylindricalSystem cyl("C", Vec3(1, 2, 3), Vec3(2, 3, 3), Vec3(0, 3, 4));
+    const Mat3 rotation = math::euler::rotation_matrix(0.2, -0.5, 0.9);
+    const Vec3 translation(10, -5, 3);
+    const Vec3 local(2.5, -0.8, 1.2);
+    const Vec3 point = cyl.to_global(local);
+    const Vec3 placed_point = rotation * point + translation;
+    const auto copy = cyl.transformed(rotation, translation);
+
+    EXPECT_EQ(copy->name, cyl.name);
+    EXPECT_NEAR((copy->to_global(local) - placed_point).norm(), 0, tolerance);
+    EXPECT_NEAR((copy->to_local(placed_point) - local).norm(), 0, tolerance);
+    EXPECT_NEAR((copy->basis(placed_point) - rotation * cyl.basis(point)).norm(), 0, tolerance);
+    EXPECT_NEAR((cyl.to_global(local) - point).norm(), 0, tolerance);
+
+    const Vec3 components(1.7, -0.4, 0.9);
+    EXPECT_NEAR((copy->vector_gradient(placed_point, components)
+        - rotation * cyl.vector_gradient(point, components) * rotation.transpose()).norm(), 0, tolerance);
+}
+
+TEST(Euler, RotationsAndDerivatives) {
+    using namespace math::euler;
+    check_basis(rotation_x(0.37));
+    check_basis(rotation_y(-1.1));
+    check_basis(rotation_z(2.0));
+    const Vec3 angles(0.37, -1.1, 2.0);
+    check_basis(rotation_matrix(angles.x(), angles.y(), angles.z()));
+
+    const std::array<Mat3, 3> analytical{
+        derivative_rot_x(angles.x(), angles.y(), angles.z()),
+        derivative_rot_y(angles.x(), angles.y(), angles.z()),
+        derivative_rot_z(angles.x(), angles.y(), angles.z())
+    };
+    const Precision h = std::cbrt(std::numeric_limits<Precision>::epsilon());
+
+    for (int i = 0; i < 3; ++i) {
+        Vec3 plus = angles, minus = angles;
+        plus(i) += h;
+        minus(i) -= h;
+        const Mat3 numerical = (rotation_matrix(plus.x(), plus.y(), plus.z())
+            - rotation_matrix(minus.x(), minus.y(), minus.z())) / (2 * h);
+        EXPECT_NEAR((analytical[i] - numerical).norm(), 0, 50 * h * h);
+    }
 }

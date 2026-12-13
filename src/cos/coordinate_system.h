@@ -3,9 +3,15 @@
  * @brief Defines the common interface for local geometric coordinate systems.
  *
  * The coordinate-system subsystem supplies point mappings and local orthonormal
- * bases for material orientations and constraint transformations. Basis columns
- * are local unit directions expressed in global Cartesian coordinates. Sections
- * and constraints apply these bases to their own vectors, tensors and DOFs.
+ * bases for material orientations, loads and constraint transformations. Basis
+ * columns are local unit directions expressed in global Cartesian coordinates.
+ * Sections and constraints apply these bases to their own vectors, tensors and DOFs.
+ *
+ * Point mappings use the concrete local coordinate representation, whereas
+ * basis evaluation and vector gradients take global Cartesian positions. The
+ * distinction is important for curvilinear systems, in which local point
+ * coordinates are not Cartesian vector components. The spatial gradient of a
+ * vector with fixed local components supports consistent follower-load tangents.
  *
  * Coordinate systems are persistent definitions independent of model compilation.
  * An instance placement creates an independent transformed definition instead of
@@ -19,7 +25,6 @@
  * @author Finn Eggers
  * @date 06.03.2025
  */
-
 #pragma once
 
 #include "../core/types_eig.h"
@@ -28,8 +33,7 @@
 #include <memory>
 #include <string>
 
-namespace fem {
-namespace cos {
+namespace fem::cos {
 
 // Local unit directions expressed in global Cartesian coordinates as columns.
 using Basis = Mat3;
@@ -42,18 +46,14 @@ using Basis = Mat3;
  * copying under rigid placement. Definitions carry no constitutive history or
  * solver state and are shared through Ptr without mutation during evaluation.
  *
- * For B = get_axes(local_point), columns are the local unit directions in global
+ * For B = basis(position), columns are the local unit directions in global
  * Cartesian coordinates. Thus B maps local vector components to global components
  * and B.transpose() maps global vector components to local components. Point
  * mappings additionally depend on the concrete coordinate representation and its
  * origin; cylindrical point coordinates are not vector components in this basis.
- *
- * transformed() follows the instance convention x' = rotation * x + translation.
- * The supplied rotation must be proper orthonormal. Direction vectors rotate,
- * while any spatial origin also translates. The copy retains the semantic name;
- * the shared source definition remains unchanged.
  */
-struct CoordinateSystem : fem::Namable {
+class CoordinateSystem : public fem::Namable {
+public:
     // Shared ownership of persistent coordinate-system definitions referenced by
     // sections and other model entities. Multiple consumers may reuse the same
     // definition; const evaluation does not modify its geometric data.
@@ -66,25 +66,28 @@ struct CoordinateSystem : fem::Namable {
     // Point mappings between global Cartesian and concrete local coordinates.
     // to_local() expresses a global point in the local representation; to_global()
     // reconstructs a global point and includes any spatial origin. Rectangular
-    // systems use Cartesian components, cylindrical systems their documented
-    // radial/angular/axial representation with angles in radians. Whether these
-    // operations are inverses depends on the concrete coordinate conventions.
-    // Vector and tensor components are transformed using get_axes() instead.
-    virtual Vec3 to_local(const Vec3& global_point) const = 0;
-    virtual Vec3 to_global(const Vec3& local_point) const = 0;
+    // systems use Cartesian components; cylindrical systems use radial/angular/
+    // axial coordinates with angles in radians. A global point round-trips through
+    // local coordinates up to numerical precision; the angular representation
+    // is not unique. Vector and tensor components are transformed using basis().
+    virtual Vec3 to_local(const Vec3& point) const = 0;
+    virtual Vec3 to_global(const Vec3& point) const = 0;
 
-    // Evaluate the orthonormal local basis at a point in local coordinates.
+    // Evaluate the orthonormal local basis at a global Cartesian position.
     // The returned columns are local unit directions expressed in global Cartesian
     // coordinates: B maps local vector components to global components, and
     // B.transpose() performs the reverse mapping. Rectangular bases are constant;
-    // cylindrical radial/tangential directions depend on the supplied azimuth.
-    virtual Basis get_axes(const Vec3& local_point) const = 0;
+    // cylindrical radial/tangential directions depend on the position's azimuth
+    // and are undefined on the cylinder axis.
+    virtual Basis basis(const Vec3& position) const = 0;
 
     // Spatial gradient of a vector with fixed local components, d(B(x) v)/dx,
-    // evaluated at a global Cartesian point. Follower loads defined in a
-    // position-dependent basis use this derivative for their analytic load
-    // tangent. Bases that do not depend on the position return zero.
-    virtual Mat3 get_axes_gradient(const Vec3& global_point, const Vec3& local_components) const = 0;
+    // evaluated at a global Cartesian point x. Entry (i, j) is the derivative
+    // of global vector component i with respect to global coordinate j. This is
+    // the contraction of the third-order basis gradient with the local vector v.
+    // Follower loads defined in a position-dependent basis use this derivative
+    // for their analytic load tangent. Position-independent bases return zero.
+    virtual Mat3 vector_gradient(const Vec3& position, const Vec3& components) const = 0;
 
     // Create an independent definition under the rigid instance placement
     // x' = rotation * x + translation, retaining the name and leaving this object
@@ -93,5 +96,5 @@ struct CoordinateSystem : fem::Namable {
     // The returned shared pointer owns the newly created concrete definition.
     virtual Ptr transformed(const Mat3& rotation, const Vec3& translation) const = 0;
 };
-} // namespace cos
-} // namespace fem
+
+} // namespace fem::cos

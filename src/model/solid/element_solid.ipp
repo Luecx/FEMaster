@@ -21,7 +21,7 @@
 
 #pragma once
 
-#include "../../cos/rectangular_system.h"
+#include "../../math/euler.h"
 #include "../../section/section_solid.h"
 
 namespace fem::model {
@@ -66,7 +66,7 @@ Mat3 SolidElement<N>::additional_material_rotation() const {
         "Field '", angles_field->name, "': material orientation requires 3 components");
 
     const Vec3 angles = angles_field->row_vec3(this->elem_id);
-    return cos::RectangularSystem::euler(angles(0), angles(1), angles(2)).get_axes(Vec3::Zero());
+    return math::euler::rotation_matrix(angles(0), angles(1), angles(2));
 }
 
 /**

@@ -94,10 +94,8 @@ Mat3 ShellSection::stress_basis(
     // meaning independent of small numerical basis errors.
     const Vec3 normal = shell_basis_global.col(2).normalized();
 
-    // Curvilinear coordinate systems depend on position. Convert the physical
-    // reference point first and then evaluate the local coordinate-system axes.
-    const Vec3 point_local      = orientation_->to_local(position_reference);
-    const Mat3 orientation_axes = orientation_->get_axes(point_local);
+    // Evaluate the material orientation at the reference position.
+    const Mat3 orientation_axes = orientation_->basis(position_reference);
     const Vec3 source_axis      = orientation_axes.col(csys_axis_);
 
     // Remove the normal component of the selected axis:

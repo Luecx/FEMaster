@@ -110,8 +110,7 @@ void VLoad::apply(
             [&](const Vec3& position) -> Vec3 {
                 if (!orientation_) return body_force;
 
-                const Vec3 local_point = orientation_->to_local(position);
-                const auto axes        = orientation_->get_axes(local_point);
+                const auto axes        = orientation_->basis(position);
 
                 return axes * body_force;
             }

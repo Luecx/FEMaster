@@ -34,7 +34,7 @@
 
 #include "c3d8i.h"
 
-#include "../../cos/rectangular_system.h"
+#include "../../math/euler.h"
 
 #include <Eigen/LU>
 
@@ -232,16 +232,16 @@ void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& resu
     const Index row    = this->elem_id;
     const Vec3  angles = angles_field->row_vec3(row);
 
-    const Mat3 additional_rotation = cos::RectangularSystem::euler(
+    const Mat3 additional_rotation = math::euler::rotation_matrix(
         angles(0),
         angles(1),
         angles(2)
-    ).get_axes(Vec3::Zero());
+    );
 
     const std::array<Mat3, 3> additional_rotation_derivatives {
-        cos::RectangularSystem::derivative_rot_x(angles(0), angles(1), angles(2)),
-        cos::RectangularSystem::derivative_rot_y(angles(0), angles(1), angles(2)),
-        cos::RectangularSystem::derivative_rot_z(angles(0), angles(1), angles(2))
+        math::euler::derivative_rot_x(angles(0), angles(1), angles(2)),
+        math::euler::derivative_rot_y(angles(0), angles(1), angles(2)),
+        math::euler::derivative_rot_z(angles(0), angles(1), angles(2))
     };
 
     // Recover the stationary enhanced strain state for the current orientation
