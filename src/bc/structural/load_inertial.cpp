@@ -116,9 +116,8 @@ void InertialLoad::apply(
     // Evaluate complete centripetal and Euler acceleration before scaling.
     // Scaling omega itself would produce an incorrect quadratic contribution.
     const auto inertia_acceleration = [&](const Vec3& position) -> Vec3 {
-        const Vec3 r = position - center_;
-        const Vec3 acceleration =
-            center_acc_ + alpha_.cross(r) + omega_.cross(omega_.cross(r));
+        const Vec3 r            = position - center_;
+        const Vec3 acceleration = center_acc_ + alpha_.cross(r) + omega_.cross(omega_.cross(r));
         return -scale * acceleration;
     };
 
@@ -161,7 +160,7 @@ void InertialLoad::apply(
 
         // Scale the complete Euler and gyroscopic moments at this point mass
         const Vec3 J_omega = section->rotary_inertia_.cwiseProduct(omega_);
-        const Vec3 moment = -scale * (
+        const Vec3 moment  = -scale * (
             section->rotary_inertia_.cwiseProduct(alpha_) + omega_.cross(J_omega));
 
         for (Index i = 0; i < 3; ++i) {

@@ -79,8 +79,8 @@ struct Amplitude : fem::Namable {
 
     // Construct a named amplitude with the requested interpolation rule. The
     // sample sequence initially remains empty and therefore evaluates to 1.0.
-    explicit Amplitude(const std::string& name = "",
-                       Interpolation interpolation = Interpolation::Linear);
+    explicit Amplitude(const std::string& name          = "",
+                       Interpolation      interpolation = Interpolation::Linear);
 
     // Replace the interpolation rule used by subsequent evaluations without
     // modifying or reordering the stored support points.

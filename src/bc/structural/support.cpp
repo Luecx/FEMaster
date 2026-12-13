@@ -50,8 +50,8 @@ namespace bc {
  *               `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
-Support::Support(NodeRegionPtr             node_region,
-                 const Vec6&               values,
+Support::Support(NodeRegionPtr              node_region,
+                 const Vec6&                values,
                  cos::CoordinateSystem::Ptr coordinate_system)
     : node_region_      (std::move(node_region)),
       values_           (values),
@@ -69,8 +69,8 @@ Support::Support(NodeRegionPtr             node_region,
  *               `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
-Support::Support(ElementRegionPtr          element_region,
-                 const Vec6&               values,
+Support::Support(ElementRegionPtr           element_region,
+                 const Vec6&                values,
                  cos::CoordinateSystem::Ptr coordinate_system)
     : element_region_   (std::move(element_region)),
       values_           (values),
@@ -88,8 +88,8 @@ Support::Support(ElementRegionPtr          element_region,
  *               `NaN` for free components.
  * @param coordinate_system Optional local basis of the prescribed components.
  */
-Support::Support(SurfaceRegionPtr          surface_region,
-                 const Vec6&               values,
+Support::Support(SurfaceRegionPtr           surface_region,
+                 const Vec6&                values,
                  cos::CoordinateSystem::Ptr coordinate_system)
     : surface_region_   (std::move(surface_region)),
       values_           (values),
@@ -233,7 +233,7 @@ void Support::apply_to_node(model::ModelData& model_data, constraint::Equations&
         }
 
         // Evaluate the local orthonormal basis at the global node position.
-        const auto axes           = coordinate_system_->basis(position);
+        const auto axes = coordinate_system_->basis(position);
 
         // The local axis index is shared by translational and rotational blocks.
         // The block offset selects [Ux,Uy,Uz] or [Rx,Ry,Rz] in global numbering.

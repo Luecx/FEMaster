@@ -25,6 +25,7 @@
  * @author Finn Eggers
  * @date 06.03.2025
  */
+
 #include "rectangular_system.h"
 
 #include "../core/logging.h"
@@ -43,14 +44,20 @@ namespace fem::cos {
  * direction for y. Their cross product fixes z and the right-handed orientation.
  *
  * @param name Immutable definition identifier.
- * @param x Finite nonzero global direction of the local x axis.
+ * @param x    Finite nonzero global direction of the local x axis.
  */
 RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x)
     : CoordinateSystem(name) {
+    // Length of the supplied direction
     const Precision length = x.stableNorm();
-    logging::error(x.allFinite() && std::isfinite(length) && length > 0,
-        "RECTANGULAR: invalid x direction in system ", name);
 
+    // Validate the supplied direction
+    logging::error(x.allFinite(),
+        "RECTANGULAR: x direction is not finite in system ", name);
+    logging::error(std::isfinite(length) && length > 0,
+        "RECTANGULAR: x direction has invalid length in system ", name);
+
+    // Normalize x and complete an arbitrary right-handed transverse pair
     basis_.col(0) = x / length;
     basis_.col(1) = basis_.col(0).unitOrthogonal();
     basis_.col(2) = basis_.col(0).cross(basis_.col(1));
@@ -65,23 +72,34 @@ RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x)
  * component of y and completes the orthonormal triad.
  *
  * @param name Immutable definition identifier.
- * @param x Global direction anchoring the local x axis.
- * @param y Global direction defining the desired x-y plane.
+ * @param x    Global direction anchoring the local x axis.
+ * @param y    Global direction defining the desired x-y plane.
  */
 RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x, const Vec3& y)
     : CoordinateSystem(name) {
+    // Lengths of the supplied directions
     const Precision x_length = x.stableNorm();
     const Precision y_length = y.stableNorm();
-    logging::error(x.allFinite() && y.allFinite()
-        && std::isfinite(x_length) && std::isfinite(y_length) && x_length > 0 && y_length > 0,
-        "RECTANGULAR: invalid direction in system ", name);
 
-    const Vec3 e_x = x / x_length;
-    const Vec3 normal = e_x.cross(y / y_length);
+    // Unit x direction and normal of the x-y plane. Both inputs are normalized
+    // first, so the collinearity check depends only on the enclosed angle.
+    const Vec3      e_x    = x / x_length;
+    const Vec3      normal = e_x.cross(y / y_length);
     const Precision length = normal.norm();
+
+    // Validate the supplied directions and their plane
+    logging::error(x.allFinite(),
+        "RECTANGULAR: x direction is not finite in system ", name);
+    logging::error(y.allFinite(),
+        "RECTANGULAR: y direction is not finite in system ", name);
+    logging::error(std::isfinite(x_length) && x_length > 0,
+        "RECTANGULAR: x direction has invalid length in system ", name);
+    logging::error(std::isfinite(y_length) && y_length > 0,
+        "RECTANGULAR: y direction has invalid length in system ", name);
     logging::error(length > 64 * std::numeric_limits<Precision>::epsilon(),
         "RECTANGULAR: collinear directions in system ", name);
 
+    // Complete the right-handed triad: z is the unit normal and y = z cross x
     const Vec3 e_z = normal / length;
     basis_.col(0) = e_x;
     basis_.col(1) = e_z.cross(e_x);
@@ -95,16 +113,24 @@ RectangularSystem::RectangularSystem(const std::string& name, const Vec3& x, con
  * without modification when valid; reflections and nonorthogonal matrices
  * are rejected instead of silently constructing a different orientation.
  *
- * @param name Immutable definition identifier.
+ * @param name  Immutable definition identifier.
  * @param basis Local unit directions expressed as global Cartesian columns.
  */
 RectangularSystem::RectangularSystem(const std::string& name, const Basis& basis)
-    : CoordinateSystem(name), basis_(basis) {
-    const Precision tolerance = 64 * std::numeric_limits<Precision>::epsilon();
-    logging::error(basis_.allFinite()
-        && (basis_.transpose() * basis_ - Mat3::Identity()).norm() <= tolerance
-        && std::abs(basis_.determinant() - Precision(1)) <= tolerance,
-        "RECTANGULAR: expected a proper orthonormal basis in system ", name);
+    : CoordinateSystem(name),
+      basis_          (basis) {
+    // Deviation from B^T B = I and det(B) = +1, compared at working precision
+    const Precision tolerance     = 64 * std::numeric_limits<Precision>::epsilon();
+    const Precision orthogonality = (basis_.transpose() * basis_ - Mat3::Identity()).norm();
+    const Precision determinant   = basis_.determinant();
+
+    // Validate that the supplied basis is a proper rotation
+    logging::error(basis_.allFinite(),
+        "RECTANGULAR: basis is not finite in system ", name);
+    logging::error(orthogonality <= tolerance,
+        "RECTANGULAR: basis is not orthonormal in system ", name);
+    logging::error(std::abs(determinant - Precision(1)) <= tolerance,
+        "RECTANGULAR: basis is not right-handed in system ", name);
 }
 
 /**
@@ -137,6 +163,8 @@ Vec3 RectangularSystem::to_global(const Vec3& point) const {
  *
  * The evaluation position has no effect; the stored matrix contains local
  * unit directions as columns expressed in global Cartesian coordinates.
+ *
+ * @return Constant basis B with local unit directions as global columns.
  */
 Basis RectangularSystem::basis(const Vec3&) const {
     return basis_;
@@ -147,6 +175,8 @@ Basis RectangularSystem::basis(const Vec3&) const {
  *
  * The Cartesian basis is independent of position, so d(B(x) v)/dx is zero
  * for every evaluation point and every choice of fixed local components.
+ *
+ * @return Zero 3x3 matrix.
  */
 Mat3 RectangularSystem::vector_gradient(const Vec3&, const Vec3&) const {
     return Mat3::Zero();

@@ -25,6 +25,7 @@
  * @author Finn Eggers
  * @date 06.03.2025
  */
+
 #pragma once
 
 #include "../core/types_eig.h"
@@ -35,7 +36,7 @@
 
 namespace fem::cos {
 
-// Local unit directions expressed in global Cartesian coordinates as columns.
+// Local unit directions expressed in global Cartesian coordinates as columns
 using Basis = Mat3;
 
 /**
@@ -59,7 +60,7 @@ public:
     // definition; const evaluation does not modify its geometric data.
     using Ptr = std::shared_ptr<CoordinateSystem>;
 
-    // Construction and polymorphic destruction.
+    // Construction and polymorphic destruction
     explicit CoordinateSystem(const std::string& name = "") : fem::Namable(name) {}
     virtual ~CoordinateSystem() = default;
 
@@ -70,7 +71,7 @@ public:
     // axial coordinates with angles in radians. A global point round-trips through
     // local coordinates up to numerical precision; the angular representation
     // is not unique. Vector and tensor components are transformed using basis().
-    virtual Vec3 to_local(const Vec3& point) const = 0;
+    virtual Vec3 to_local (const Vec3& point) const = 0;
     virtual Vec3 to_global(const Vec3& point) const = 0;
 
     // Evaluate the orthonormal local basis at a global Cartesian position.

@@ -97,7 +97,7 @@ void DLoad::apply(
     const VecField traction_field = [&](const Vec3& position) -> Vec3 {
         if (!orientation_) return traction;
 
-        const auto axes        = orientation_->basis(position);
+        const auto axes = orientation_->basis(position);
 
         return axes * traction;
     };

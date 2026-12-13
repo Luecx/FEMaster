@@ -110,8 +110,7 @@ void HeatFlux::apply(
 
         try {
             const Index surface_id = surface_ids[surface_index];
-            logging::error(surface_id >= 0
-                        && surface_id < static_cast<Index>(model_data.surfaces.size()),
+            logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
                 "HEATFLUX: surface ", surface_id, " is outside the compiled surface domain");
 
             const auto& surface = model_data.surfaces[surface_id];
