@@ -26,3 +26,8 @@ target_include_directories(spectra_shift_selection SYSTEM PRIVATE
 
 enable_testing()
 add_test(NAME spectra_shift_selection COMMAND spectra_shift_selection)
+
+add_executable(spectra_shift_benchmark benchmark.cpp)
+target_include_directories(spectra_shift_benchmark SYSTEM PRIVATE
+    "${eigen_SOURCE_DIR}"
+    "${spectra_SOURCE_DIR}/include")
