@@ -675,7 +675,7 @@ void apply_inertia_relief(model::ModelData& model_data,
         constraints,
         system_dof_ids,
         system_matrix,
-        Precision(0)
+        Precision(1)
     );
 
     // Superimpose the balancing inertia loads onto the externally applied loads
