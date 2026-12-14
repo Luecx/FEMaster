@@ -51,8 +51,9 @@ struct C3D4 : public SolidElement<4> {
 
     StaticMatrix<4, 3> node_coords_local() override;
 
-    // Volume quadrature; a separate stiffness rule defines material-point storage
+    // Volume and mass rules. Constitutive points use the volume rule.
     const math::quadrature::Quadrature& integration_scheme() const override;
+    const math::quadrature::Quadrature& integration_scheme_mass() const override;
 
     // Boundary faces reuse the global connectivity for surface loads and constraints
     SurfacePtr surface(Index surface_id) override;

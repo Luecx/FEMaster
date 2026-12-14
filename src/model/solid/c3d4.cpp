@@ -126,13 +126,27 @@ StaticMatrix<4, 3> C3D4::node_coords_local() {
 /**
  * Returns the static natural-domain volume integration rule.
  *
- * Mass, volume, distributed fields and thermal operators use this rule. The
- * stiffness rule may be selected separately for constitutive integration.
+ * Volume, distributed fields, thermal operators and constitutive integration
+ * use this rule. The consistent mass has its own quadrature.
  *
  * @return Shared immutable topology quadrature.
  */
 const math::quadrature::Quadrature& C3D4::integration_scheme() const {
     const static math::quadrature::Quadrature quad {math::quadrature::DOMAIN_ISO_TET, math::quadrature::ORDER_LINEAR};
+    return quad;
+}
+
+/**
+ * Integrates the C3D4 consistent mass exactly in the reference configuration.
+ *
+ * The affine tetrahedral map has a constant Jacobian determinant. Products
+ * of the linear shape functions are quadratic, so the four-point rule
+ * integrates rho N_i N_j exactly for the element's constant density.
+ *
+ * @return Shared four-point tetrahedron rule for the mass matrix.
+ */
+const math::quadrature::Quadrature& C3D4::integration_scheme_mass() const {
+    const static math::quadrature::Quadrature quad {math::quadrature::DOMAIN_ISO_TET, math::quadrature::ORDER_QUADRATIC};
     return quad;
 }
 

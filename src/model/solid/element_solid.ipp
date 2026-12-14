@@ -484,8 +484,8 @@ MapMatrix SolidElement<N>::conductivity(Precision* buffer) {
 /**
  * Integrates consistent thermal capacity in the reference configuration.
  *
- * Density rho and specific heat c_p must be assigned. Volume quadrature forms
- * C_T = integral rho c_p N N^T dV0. The symmetric scalar-temperature matrix
+ * Density rho and specific heat c_p must be assigned. The consistent mass
+ * quadrature integrates C_T = integral rho c_p N N^T dV0. The symmetric scalar-temperature matrix
  * is written to caller-owned storage without modifying material history.
  *
  * @param buffer Storage for the N-by-N thermal matrix.
@@ -520,7 +520,7 @@ MapMatrix SolidElement<N>::capacity(Precision* buffer) {
             return StaticMatrix<N, N>(Nf * Nf.transpose() * (rho * cp * det0));
     };
 
-    StaticMatrix<N, N> capacity = integration_scheme().integrate(func);
+    StaticMatrix<N, N> capacity = integration_scheme_mass().integrate(func);
 
     // Remove quadrature round-off asymmetry before copying to caller storage
     capacity = StaticMatrix<N, N>(0.5 * (capacity + capacity.transpose()));
@@ -576,7 +576,7 @@ MapMatrix SolidElement<N>::mass(Precision* buffer) {
             return mass_local * det * density;
     };
 
-    StaticMatrix<D * N, D * N> mass = integration_scheme().integrate(func);
+    StaticMatrix<D * N, D * N> mass = integration_scheme_mass().integrate(func);
 
     // Copy the integrated operator into caller-owned contiguous storage
     MapMatrix mapped{buffer, D * N, D * N};
