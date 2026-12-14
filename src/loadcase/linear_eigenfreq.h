@@ -21,6 +21,8 @@
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../solve/sparse/solve_sparse.h"
 
+#include <limits>
+
 namespace fem {
 namespace loadcase {
 
@@ -40,13 +42,11 @@ struct LinearEigenfrequency : public LoadCase {
     //-------------------------------------------------------------------------
     // Data Members
     //-------------------------------------------------------------------------
-    // Number of eigenvalues; in range mode the upper limit of returned modes
-    Index num_eigenvalues = 10;
-
-    // Open eigenvalue interval (lambda, not Hz); NaN leaves that side open
+    Index num_eigenvalues = 10; ///< Maximum number of modes; zero means all within the range.
     bool      use_eigenvalue_range = false;
-    Precision min_eigenvalue       = 0;
-    Precision max_eigenvalue       = 0;
+    bool      inclusive_range      = false; ///< Abaqus frequency bounds are inclusive.
+    Precision min_eigenvalue       = std::numeric_limits<Precision>::quiet_NaN();
+    Precision max_eigenvalue       = std::numeric_limits<Precision>::quiet_NaN();
 
     using Method = constraint::ConstraintTransformer::Method;
     Method constraint_method = Method::Elimination;

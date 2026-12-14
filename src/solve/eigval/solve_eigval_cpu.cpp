@@ -4,14 +4,11 @@
  *
  * Count-based solves are forwarded to the regular, shift-invert, buckling or
  * Cayley implementation. Interval extraction uses generalized shift-invert and
- * retains eigenpairs strictly inside the supplied eigenvalue bounds. With MKL,
- * the inertia of A - max_val B determines how many eigenvalues lie below the
- * upper bound; other CPU backends enlarge the requested count iteratively.
- *
+ * supports optional bounds and a maximum mode count. With MKL, inertia at
+ * the shifted bounds limits the requested number of modes. Without MKL,
+ * adaptive nearest-shift extraction covers unrestricted finite intervals.
  * Matrix assembly, constraint reduction and physical frequency scaling belong
- * to the caller. Interval extraction keeps sufficiently low caller shifts and
- * moves higher shifts below the lower interval bound. This preserves interval
- * coverage without forcing free-body stiffness matrices to be factorized at zero.
+ * to the caller. Repeated solves reuse the same shifted factorization.
  *
  * @see EigvalOpts
  * @author Finn Eggers
@@ -19,9 +16,12 @@
  */
 
 #include "solve_eigval_cpu.h"
+#include "solve_eigval_shiftinvert_op_general.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
+#include <stdexcept>
 
 namespace fem::solver::detail {
 
@@ -55,108 +55,266 @@ eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, Index k, const 
     }
 }
 
+
+namespace {
+
+/** @brief Small numerical tolerance for inclusive/exclusive interval endpoints. */
+Precision boundary_margin(Precision value, const EigvalOpts& opts) {
+    const Precision scale = std::max({std::abs(value), std::abs(Precision(opts.sigma)),
+                                      std::numeric_limits<Precision>::min()});
+    return std::max(Precision(1e-10), Precision(128) * std::numeric_limits<Precision>::epsilon()) * scale;
+}
+
+/** @brief Retry a singular or unusable shifted factorization near its intended shift. */
+Precision prepare_shift(ShiftInvertOpGeneral& op, Precision sigma, Precision delta,
+                        Precision direction) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const Precision candidate = attempt == 0 ? sigma : sigma + direction * delta;
+        logging::error(std::isfinite(candidate), "Eigenvalue range shift overflow");
+        op.set_shift(candidate);
+        try {
+            op.factorize();
+            return candidate;
+        } catch (const std::runtime_error&) {
+            if (attempt == 3) throw;
+            logging::warning(false, "Eigenvalue range: shifted factorization failed; retrying nearby");
+            if (attempt != 0) delta *= Precision(10);
+        }
+    }
+    throw std::runtime_error("Eigenvalue range: unable to factorize shifted matrix");
+}
+
+/** @brief Keep the lowest physical eigenvalues inside the effective interval. */
+std::vector<EigvalPair> finish_range(std::vector<EigvalPair> pairs, Precision lower,
+                                    Precision upper, const EigvalRange& range) {
+    pairs.erase(std::remove_if(pairs.begin(), pairs.end(),
+        [=](const EigvalPair& pair) { return !(pair.value > lower && pair.value < upper); }),
+        pairs.end());
+    std::sort(pairs.begin(), pairs.end(),
+        [](const EigvalPair& a, const EigvalPair& b) { return a.value < b.value; });
+    if (range.max_count > 0 && static_cast<Index>(pairs.size()) > range.max_count) {
+        if (range.upper)
+            logging::warning(false, "Eigenfrequency interval contains more than ",
+                range.max_count, " modes; retaining the lowest requested modes");
+        pairs.resize(range.max_count);
+    }
+    return pairs;
+}
+
+} // namespace
+
 /**
- * Extracts generalized eigenpairs strictly inside (min_val, max_val).
+ * Extracts generalized modal eigenpairs within optional bounds.
  *
- * Largest-magnitude shift-invert orders pairs by distance from sigma. Placing
- * sigma below min_val makes every desired pair closer than every eigenvalue
- * at or above max_val. Consequently, the inertia-based count below max_val
- * covers the interval, and the fallback can stop after finding an eigenvalue
- * at or above max_val. Eigenvalues below sigma may also be selected; these
- * are included in the inertia count and removed by the final interval filter.
+ * LargestAlge selects positive transformed eigenvalues first, i.e. the
+ * physical eigenvalues immediately above the shift. MKL inertia counts
+ * the candidates at the lower shift and upper bound before starting Lanczos.
+ * A small shift offset may include modes below the requested lower endpoint;
+ * these are filtered and the candidate count is increased if necessary.
  *
- * The caller's shift is capped below min_val with a margin of 1e-4 times the
- * interval width. A nextafter step ensures strict separation after rounding.
- * Matrix units, constraints and any physical scaling remain caller-owned.
+ * Without MKL an unbounded-count finite interval uses LargestMagn around
+ * its midpoint. The nearest-shift search grows until its covered radius
+ * extends beyond both endpoints. Count-limited searches use LargestAlge
+ * when a lower bound exists, with one extra mode for a bounded-range warning.
+ * For the normal lowest-frequency convention (no lower bound), retain the
+ * caller's negative shift and LargestMagn.
  *
- * @param interval_unresolved Optional fallback signal for Nth-eigenpair coverage.
- * @return Eigenpairs within the open interval, or empty if coverage is unresolved.
+ * The inertia argument assumes a positive definite mass metric, as does
+ * Spectra's generalized symmetric shift-invert iteration.
  */
 std::vector<EigvalPair>
-eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, Precision min_val, Precision max_val,
+eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, const EigvalRange& range,
                    const EigvalOpts& opts, bool* interval_unresolved) {
-    logging::error(opts.mode == EigvalMode::ShiftInvert,
-        "Generalized eigval interval supports only ShiftInvert for eigenfrequency analysis");
-    logging::error(A.rows() > 1,
-        "Generalized eigval interval requires N > 1 in sparse partial mode");
-    logging::error(std::isfinite(min_val) && std::isfinite(max_val) && min_val < max_val,
-        "Generalized eigval interval requires finite bounds with min_val < max_val");
-    logging::error(std::isfinite(opts.sigma),
-        "Generalized eigval interval requires a finite shift");
+    using Sort = EigvalOpts::Sort;
+    const Index n = A.rows();
+    const bool has_lower = range.lower.has_value();
+    const bool has_upper = range.upper.has_value();
+    logging::error(opts.mode == EigvalMode::ShiftInvert && n > 0,
+        "Generalized modal range requires ShiftInvert and a nonempty system");
+    logging::error(range.max_count >= 0 && (range.max_count > 0 || has_upper),
+        "Modal range requires a positive mode count or a finite upper bound");
+    logging::error(std::isfinite(opts.sigma)
+        && (!has_lower || std::isfinite(*range.lower))
+        && (!has_upper || std::isfinite(*range.upper))
+        && (!has_lower || !has_upper || *range.lower < *range.upper),
+        "Invalid generalized eigenvalue range");
 
-    // Both coverage strategies require desired eigenvalues to be closer to the
-    // shift than any eigenvalue above the interval. Cap sigma below min_val;
-    // preserve a lower caller shift, including the scaled free-body modal shift.
-    // Scale each bound before subtraction to avoid overflowing the interval width.
-    const Precision shift_margin = Precision(1e-4) * max_val - Precision(1e-4) * min_val;
-    const Precision maximum_shift = std::nextafter(
-        min_val - shift_margin, -std::numeric_limits<Precision>::infinity());
-    EigvalOpts opts_new = opts;
-    opts_new.sigma = std::min(Precision(opts.sigma), maximum_shift);
-    opts_new.sort  = EigvalOpts::Sort::LargestMagn;
-    logging::error(std::isfinite(opts_new.sigma) && opts_new.sigma < min_val,
-        "Generalized eigval interval cannot place a finite shift below min_val");
-
-    const Index max_attempt = A.rows() - 1;
-#ifdef USE_MKL
-    // Count eigenvalues below the interval's upper bound using the inertia of
-    // K - max_val M; no partial eigenvectors need to be computed yet
-    Eigen::PardisoLDLT<SparseMatrix> solver{};
-    SparseMatrix D = A - max_val * B;
-    D.makeCompressed();
-    solver.compute(D);
-    logging::error(solver.info() == Eigen::Success,
-        "Generalized eigval interval: shifted stiffness factorization failed");
-    const Index num_below_max = solver.pardisoParameterArray()[22];
-
-    logging::error(num_below_max >= 0 && num_below_max <= A.rows(),
-        "Generalized eigval interval: invalid inertia count");
-
-    if (num_below_max == 0) return {};
-
-    // All N eigenvalues lie below the upper bound: the partial solver cannot
-    // return the requested complete basis. Let opted-in callers use direct
-    // harmonic response rather than requesting the unsupported k = N.
-    if (num_below_max > max_attempt) {
-        logging::error(interval_unresolved != nullptr,
-            "Generalized eigval interval requires k < N in sparse partial mode");
-        *interval_unresolved = true;
-        return {};
+    // Preserve the established count-only path, including the negative shift
+    // used for rigid-body modes.
+    if (!has_lower && !has_upper) {
+        EigvalOpts local = opts;
+        local.sort = Sort::LargestMagn;
+        if (range.max_count >= n) {
+            local.sort = Sort::SmallestAlge;
+            return eigval_general_dense_cpu(A, B, local);
+        }
+        auto pairs = eigval_general_cpu(A, B, range.max_count, local);
+        return finish_range(std::move(pairs), -std::numeric_limits<Precision>::infinity(),
+            std::numeric_limits<Precision>::infinity(), range);
     }
 
-    const Index k = num_below_max + std::min(num_below_max / 5, max_attempt - num_below_max);
-    std::vector<EigvalPair> eig_values_raw = eigval_general_cpu(A, B, k, opts_new);
-#else
-    std::vector<EigvalPair> eig_values_raw;
-    const Index min_attempt = std::min<Index>(10, max_attempt);
-    for (Index i = min_attempt; i <= max_attempt; i += std::min(i, max_attempt - i)) {
-        eig_values_raw = eigval_general_cpu(A, B, i, opts_new);
-        // check if the maximum eigenvalue is above max, if so, we dont need to look further
-        const bool interval_covered = std::any_of(eig_values_raw.begin(), eig_values_raw.end(),
-            [&](const EigvalPair& e) { return e.value >= max_val; });
-        if (interval_covered) {
-            break;
-        }
+    const Precision infinity = std::numeric_limits<Precision>::infinity();
+    const Precision lower = has_lower ? *range.lower +
+        (range.inclusive ? -1 : 1) * boundary_margin(*range.lower, opts) : -infinity;
+    const Precision upper = has_upper ? *range.upper +
+        (range.inclusive ? 1 : -1) * boundary_margin(*range.upper, opts) : infinity;
+    logging::error((!has_lower || std::isfinite(lower)) && (!has_upper || std::isfinite(upper)),
+        "Eigenvalue range endpoint overflow");
+    if (lower >= upper) return {};
 
-        // N-1 eigenpairs without one above max_val cannot certify coverage:
-        // the uncomputed Nth mode might still lie inside the interval.
-        if (i == max_attempt) {
-            logging::error(interval_unresolved != nullptr,
-                "Generalized eigval interval cannot establish complete coverage with k < N");
+    auto dense_or_unresolved = [&]() -> std::vector<EigvalPair> {
+        if (n <= max_dense_eigval_size) {
+            EigvalOpts local = opts;
+            local.sort = Sort::SmallestAlge;
+            return finish_range(eigval_general_dense_cpu(A, B, local), lower, upper, range);
+        }
+        if (interval_unresolved) {
             *interval_unresolved = true;
             return {};
         }
+        throw std::runtime_error("Eigenvalue range coverage requires a full spectrum beyond the dense size limit");
+    };
+
+    // An extra valid mode proves that a bounded request needs truncation.
+    const Index goal = range.max_count == 0 ? n :
+        std::min(n, range.max_count + Index(has_upper && range.max_count < n));
+    if (n == 1 || (goal == n && range.max_count > 0 && n <= max_dense_eigval_size))
+        return dense_or_unresolved();
+
+    EigvalOpts local = opts;
+    bool one_sided = has_lower;
+#ifndef USE_MKL
+    if (range.max_count == 0 && has_upper) one_sided = false;
+#endif
+    Precision sigma = Precision(opts.sigma);
+    Precision offset = boundary_margin(sigma, opts);
+    if (one_sided) {
+        // Leave some separation even if the lower endpoint is an exact mode.
+        offset = std::max(boundary_margin(lower, opts),
+            Precision(1e-6) * std::max(std::abs(lower), std::abs(Precision(opts.sigma))));
+        sigma = lower - offset;
+    } else if (has_lower && has_upper) {
+        sigma = std::midpoint(lower, upper);
+        offset = boundary_margin(sigma, opts);
+    } else if (has_upper && sigma >= upper) {
+        sigma = upper - boundary_margin(upper, opts);
+        offset = boundary_margin(sigma, opts);
+    }
+
+    Index candidate_limit = n;
+#ifdef USE_MKL
+    Index below_upper = n;
+    if (has_upper) {
+        // Release this factorization before storing the lower factorization.
+        ShiftInvertOpGeneral upper_op(A, B, upper);
+        prepare_shift(upper_op, upper, boundary_margin(upper, opts), Precision(1));
+        below_upper = upper_op.negative_eigenvalues();
+        if (below_upper == 0) return {};
     }
 #endif
 
-    // filter all that are not in range
-    std::vector<EigvalPair> eig_values;
-    for (const auto& e : eig_values_raw) {
-        if (e.value < max_val && e.value > min_val) eig_values.push_back(e);
-    }
-    return eig_values;
+    ShiftInvertOpGeneral op(A, B, sigma);
+    sigma = prepare_shift(op, sigma, offset, Precision(-1));
+    local.sigma = sigma;
+    local.sort = one_sided ? Sort::LargestAlge : Sort::LargestMagn;
 
+#ifdef USE_MKL
+    if (one_sided) {
+        // The shifted factorization is already available for Spectra.
+        const Index below_shift = op.negative_eigenvalues();
+        logging::error(below_upper >= below_shift, "Inconsistent modal interval inertia");
+        candidate_limit = below_upper - below_shift;
+    } else {
+        candidate_limit = below_upper;
+        // The lowest-mode convention assumes that the negative shift is
+        // below the spectrum. Do not use a count to claim coverage otherwise.
+        if (op.negative_eigenvalues() != 0) candidate_limit = n;
+    }
+    if (candidate_limit == 0) return {};
+#endif
+
+    Index requested = range.max_count == 0
+#ifdef USE_MKL
+        ? candidate_limit
+#else
+        ? std::min<Index>(20, n)
+#endif
+        : std::min(goal, candidate_limit);
+
+    for (;;) {
+        if (requested >= n) return dense_or_unresolved();
+
+        std::vector<EigvalPair> pairs;
+        try {
+            pairs = eigval_general_shiftinvert_cpu(op, B, requested, local);
+        } catch (const std::runtime_error&) {
+#ifndef USE_MKL
+            // A one-sided search can struggle when there are fewer positive
+            // transformed eigenvalues than requested. Small systems can be
+            // solved exactly; otherwise switch to nearest-shift extraction.
+            if (n <= max_dense_eigval_size) return dense_or_unresolved();
+            if (one_sided) {
+                one_sided = false;
+                local.sort = Sort::LargestMagn;
+                candidate_limit = n;
+                logging::warning(false, "One-sided eigensolve failed; trying nearest-shift extraction");
+                continue;
+            }
+#endif
+            throw;
+        }
+
+        Index valid = 0;
+        bool beyond_upper = false;
+        bool below_shift = false;
+        Precision radius = 0;
+        for (const auto& pair : pairs) {
+            valid += Index(pair.value > lower && pair.value < upper);
+            beyond_upper = beyond_upper || pair.value >= upper;
+            below_shift = below_shift || pair.value <= sigma;
+            radius = std::max(radius, std::abs(pair.value - sigma));
+        }
+
+        // Successful LargestAlge selection contains the first modes above
+        // sigma. A negative transformed mode proves that this side ran out.
+        // For LargestMagn, an outer radius strictly covering the interval
+        // proves coverage (subject to normal Lanczos convergence assumptions).
+        const bool radius_covers = has_upper && radius > std::abs(upper - sigma)
+            && (!has_lower || radius > std::abs(lower - sigma));
+        const bool covered = one_sided ? (below_shift || beyond_upper) : radius_covers;
+        // With a midpoint search and no lower-side ordering, a count alone
+        // is not sufficient. Such searches are used only for unlimited ranges.
+        const bool enough = range.max_count > 0 && valid >= goal
+            && (one_sided || !has_lower || sigma <= lower);
+        bool counted = false;
+#ifdef USE_MKL
+        // Every candidate counted by inertia has been requested. The
+        // one-sided selection must contain all of them above sigma.
+        if (one_sided && requested == candidate_limit) {
+            const Index above = static_cast<Index>(std::count_if(pairs.begin(), pairs.end(),
+                [=](const EigvalPair& pair) { return pair.value > sigma; }));
+            logging::error(above == requested, "Modal eigensolve disagrees with shifted inertia");
+            counted = true;
+        } else if (!has_lower && candidate_limit < n && valid == candidate_limit) {
+            counted = true;
+        }
+#endif
+        if (enough || covered || counted)
+            return finish_range(std::move(pairs), lower, upper, range);
+
+        if (requested == n - 1) return dense_or_unresolved();
+        // Increase the candidate count without changing the shift/factor.
+        const Index limit = candidate_limit > requested ? candidate_limit : n;
+        requested += std::min(requested, limit - requested);
+    }
 }
 
+/** @brief Backward-compatible open interval used by native and harmonic callers. */
+std::vector<EigvalPair>
+eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, Precision min_val, Precision max_val,
+                   const EigvalOpts& opts, bool* interval_unresolved) {
+    return eigval_general_cpu(A, B, EigvalRange{min_val, max_val, 0, false},
+                              opts, interval_unresolved);
+}
 
 } // namespace fem::solver::detail

@@ -22,9 +22,18 @@ namespace fem::solver::detail {
 std::vector<EigvalPair>
 eigval_general_shiftinvert_cpu(const SparseMatrix& A, const SparseMatrix& B, Index k, const EigvalOpts& opts)
 {
+    ShiftInvertOpGeneral op(A, B, static_cast<Precision>(opts.sigma));
+    return eigval_general_shiftinvert_cpu(op, B, k, opts);
+}
+
+/** @brief Extracts eigenpairs using a caller-owned, cached shift-invert operator. */
+std::vector<EigvalPair>
+eigval_general_shiftinvert_cpu(ShiftInvertOpGeneral& op, const SparseMatrix& B, Index k,
+                               const EigvalOpts& opts)
+{
     using OpB = Spectra::SparseSymMatProd<Precision>;
 
-    const Index n        = A.rows();
+    const Index n        = op.rows();
     const Index ncv_user = choose_ncv(n, k);
 
     logging::info(true, "Eigval (gen): ShiftInvert, sigma=", opts.sigma, ", ncv=", ncv_user);
@@ -34,7 +43,6 @@ eigval_general_shiftinvert_cpu(const SparseMatrix& A, const SparseMatrix& B, Ind
 
     Timer t{}; t.start();
 
-    ShiftInvertOpGeneral op(A, B, static_cast<Precision>(opts.sigma));
     OpB opB(B);
 
     Spectra::SymGEigsShiftSolver<

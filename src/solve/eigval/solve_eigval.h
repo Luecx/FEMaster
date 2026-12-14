@@ -34,6 +34,7 @@
 
 #include <vector>
 #include <utility>
+#include <optional>
 
 namespace fem::solver {
 
@@ -67,7 +68,7 @@ struct EigvalOpts {
     Index     maxit = 3000;              ///< Max Arnoldi/Lanczos iterations
     double    tol   = 1e-8;              ///< Relative residual tolerance
 
-    /// Sorting rule for returned eigenvalues.
+    /// Spectral selection rule (on transformed values for sparse shift-invert).
     enum class Sort { LargestAlge, LargestMagn, SmallestAlge, SmallestMagn } sort = Sort::SmallestAlge;
 };
 
@@ -75,9 +76,9 @@ struct EigvalOpts {
  * @brief Simple symmetric problem:  A x = λ x
  * @param device  CPU/GPU (GPU currently falls back to CPU)
  * @param A       Symmetric sparse matrix
- * @param k       Number of eigenpairs to compute (k > 0 and k < n)
+ * @param k       Number of eigenpairs to compute (k > 0); k >= n requests the full spectrum (dense, n <= 2048)
  * @param opts    Algorithm options (mode must be Regular or ShiftInvert)
- * @return        Vector of k eigenpairs (sorted per `opts.sort`)
+ * @return        Up to min(k, n) eigenpairs; dense results are sorted by physical `opts.sort`
  */
 std::vector<EigvalPair>
 eigvals(SolverDevice device,
@@ -90,9 +91,9 @@ eigvals(SolverDevice device,
  * @param device  CPU/GPU (GPU currently falls back to CPU)
  * @param A       Symmetric sparse stiffness/left matrix
  * @param B       Symmetric sparse mass/right matrix
- * @param k       Number of eigenpairs to compute (k > 0 and k < n)
+ * @param k       Number of eigenpairs to compute (k > 0); k >= n requests all finite pairs (dense, n <= 2048)
  * @param opts    Algorithm options (mode must be ShiftInvert, Buckling, or Cayley)
- * @return        Vector of k eigenpairs (sorted per `opts.sort`)
+ * @return        Up to min(k, n) eigenpairs; dense results are sorted by physical `opts.sort`
  */
 std::vector<EigvalPair>
 eigvals(SolverDevice device,
@@ -102,9 +103,35 @@ eigvals(SolverDevice device,
         const EigvalOpts& opts);
 
 /**
+ * @brief Optional physical eigenvalue bounds and limit for modal extraction.
+ *
+ * A zero max_count requests all modes and requires an upper bound.
+ * Inclusive bounds are expanded by a small roundoff tolerance; native
+ * open intervals are contracted by the same tolerance. A missing lower
+ * bound retains the usual lowest-frequency (negative-shift) convention.
+ */
+struct EigvalRange {
+    std::optional<Precision> lower;
+    std::optional<Precision> upper;
+    Index max_count = 0;
+    bool inclusive = false;
+};
+
+/**
+ * Extracts the lowest max_count modes within the requested bounds, or all
+ * modes when max_count is zero. A bounded, truncated interval emits a warning.
+ * The result is sorted by ascending physical eigenvalue.
+ */
+std::vector<EigvalPair>
+eigvals(SolverDevice device, const SparseMatrix& A, const SparseMatrix& B,
+        const EigvalRange& range, const EigvalOpts& opts,
+        bool* interval_unresolved = nullptr);
+
+/**
  * Extracts generalized eigenpairs inside an open eigenvalue interval.
  *
- * Sparse eigensolvers can compute at most N-1 eigenpairs. If a non-null
+ * Sparse eigensolvers can compute at most N-1 eigenpairs; small systems
+ * can fall back to a dense full-spectrum solve. If a non-null
  * interval_unresolved pointer is supplied and the solver cannot establish
  * complete interval coverage without the Nth eigenpair, the function returns
  * an empty vector and sets the flag to true. Callers can then use a direct

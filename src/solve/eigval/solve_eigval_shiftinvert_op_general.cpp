@@ -49,6 +49,9 @@ void ShiftInvertOpGeneral::_factorize_if_needed() const
         return; // cached factorization is current
     }
 
+    // Invalidate the previous cache before attempting a new factorization.
+    _sigma_fact = std::numeric_limits<Scalar>::quiet_NaN();
+
     // Build M = A - σ B (symmetric by assumption).
     SparseMatrix M = _A_ref;
     ensure_compressed(M);
@@ -70,6 +73,24 @@ void ShiftInvertOpGeneral::_factorize_if_needed() const
 
     _sigma_fact = _sigma;
 }
+
+void ShiftInvertOpGeneral::factorize() const
+{
+#ifdef USE_MKL
+    mkl_set_num_threads(static_cast<int>(global_config.max_threads));
+#endif
+    _factorize_if_needed();
+}
+
+#ifdef USE_MKL
+Index ShiftInvertOpGeneral::negative_eigenvalues() const
+{
+    factorize();
+    const Index count = _ldl.pardisoParameterArray()[22];
+    logging::error(count >= 0 && count <= rows(), "Invalid shifted matrix inertia");
+    return count;
+}
+#endif
 
 void ShiftInvertOpGeneral::perform_op(const Scalar* x_in, Scalar* y_out) const
 {
