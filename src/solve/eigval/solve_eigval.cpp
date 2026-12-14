@@ -11,10 +11,11 @@ eigvals(SolverDevice device, const SparseMatrix& A, Index k, const EigvalOpts& o
         "Matrix must be square");
     logging::error(k > 0,
         "Requested k must be > 0");
-    logging::error(k < A.rows(),
-        "Requesting k >= N is not supported in sparse partial mode");
 
     detail::ensure_compressed(A);
+
+    // Spectra cannot return the complete spectrum; solve it densely instead
+    if (k >= A.rows()) return detail::eigval_simple_dense_cpu(A, opts);
 
     return (device == GPU)
         ? detail::eigval_simple_gpu(A, k, opts)
@@ -31,11 +32,12 @@ eigvals(SolverDevice device, const SparseMatrix& A, const SparseMatrix& B, Index
         "A and B must have the same size");
     logging::error(k > 0,
         "Requested k must be > 0");
-    logging::error(k < A.rows(),
-        "Requesting k >= N is not supported in sparse partial mode");
 
     detail::ensure_compressed(A);
     detail::ensure_compressed(B);
+
+    // Spectra cannot return the complete spectrum; solve it densely instead
+    if (k >= A.rows()) return detail::eigval_general_dense_cpu(A, B, opts);
 
     return (device == GPU)
         ? detail::eigval_general_gpu(A, B, k, opts)

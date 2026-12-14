@@ -75,7 +75,7 @@ struct EigvalOpts {
  * @brief Simple symmetric problem:  A x = λ x
  * @param device  CPU/GPU (GPU currently falls back to CPU)
  * @param A       Symmetric sparse matrix
- * @param k       Number of eigenpairs to compute (k > 0 and k < n)
+ * @param k       Number of eigenpairs to compute (k > 0); k >= n returns all n pairs from a dense solve
  * @param opts    Algorithm options (mode must be Regular or ShiftInvert)
  * @return        Vector of k eigenpairs (sorted per `opts.sort`)
  */
@@ -90,7 +90,7 @@ eigvals(SolverDevice device,
  * @param device  CPU/GPU (GPU currently falls back to CPU)
  * @param A       Symmetric sparse stiffness/left matrix
  * @param B       Symmetric sparse mass/right matrix
- * @param k       Number of eigenpairs to compute (k > 0 and k < n)
+ * @param k       Number of eigenpairs to compute (k > 0); k >= n returns all finite pairs from a dense solve
  * @param opts    Algorithm options (mode must be ShiftInvert, Buckling, or Cayley)
  * @return        Vector of k eigenpairs (sorted per `opts.sort`)
  */
