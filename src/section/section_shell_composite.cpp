@@ -27,8 +27,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <utility>
+#include <vector>
 
 namespace fem {
 
@@ -100,6 +102,13 @@ CompositeShellSection::CompositeShellSection(
  * composite Simpson rule. The layer axes follow from the section axes by an
  * in-plane rotation by the layer angle.
  *
+ * Transverse shear uses an energy-consistent laminate correction instead of a
+ * constant 5/6. From the zero-strain layer moduli the equilibrium shear-stress
+ * distribution of cylindrical bending is integrated in each section direction;
+ * equal complementary shear energy gives the factor c relative to int G dz.
+ * Shear strains and shear forces are scaled symmetrically by sqrt(c), so the
+ * tangent stays symmetric. A homogeneous section yields exactly c = 5/6.
+ *
  * @param position_reference Physical reference position of the shell point.
  * @param shell_basis_global Geometric shell basis in global coordinates.
  * @param strain_shell Generalized strain in the geometric shell basis.
@@ -129,8 +138,175 @@ void CompositeShellSection::evaluate(
         shell_basis_global.template block<3, 2>(0, 0).transpose()
         * section_basis_global.template block<3, 2>(0, 0);
 
-    const Precision shear_correction = Precision(5) / Precision(6);
+    // Layers integrate the plain transverse shear; the laminate correction is
+    // applied afterwards as one symmetric scaling of the shear block
+    const Precision shear_correction = Precision(1);
     const Precision degree           = Precision(std::acos(-1.0) / 180.0);
+
+    // Generalized strain and resultant components used by the correction
+    constexpr Index EXX = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonXX);
+    constexpr Index EYY = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonYY);
+    constexpr Index GXZ = static_cast<Index>(ShellGeneralizedStrain::Component::GammaXZ);
+    constexpr Index GYZ = static_cast<Index>(ShellGeneralizedStrain::Component::GammaYZ);
+    constexpr Index NXX = static_cast<Index>(ShellStressResultants::Component::NXX);
+    constexpr Index NYY = static_cast<Index>(ShellStressResultants::Component::NYY);
+    constexpr Index QX  = static_cast<Index>(ShellStressResultants::Component::QX);
+    constexpr Index QY  = static_cast<Index>(ShellStressResultants::Component::QY);
+
+    const Index num_layers = static_cast<Index>(layers_.size());
+
+    // Zero-strain in-plane moduli [Q11, Q22] and transverse shear moduli
+    // [G13, G23] of every layer in the section axes
+    std::vector<Vec2> modulus_inplane(num_layers);
+    std::vector<Vec2> modulus_shear  (num_layers);
+
+    Index first_mp = 0;
+    for (Index k = 0; k < num_layers; ++k) {
+        const Layer& layer = layers_[k];
+
+        // Layer axes expressed in the section axes
+        const Precision c = std::cos(layer.angle * degree);
+        const Precision s = std::sin(layer.angle * degree);
+
+        Mat2 layer_rotation;
+        layer_rotation << c, -s,
+                          s,  c;
+
+        // State-neutral query at zero strain with the history of the middle layer point
+        const Precision*          old_state   = old_material_state + (first_mp + layer.points / 2) * material_state_stride;
+        const Vec6                zero_voigt  = Vec6::Zero();
+        const GreenLagrangeStrain zero_strain = GreenLagrangeStrain(zero_voigt);
+
+        PK2Stress zero_stress;
+        Mat6      zero_tangent;
+
+        layer.material->elasticity()->evaluate_plane_stress(
+            zero_strain,
+            old_state,
+            nullptr,
+            zero_stress,
+            &zero_tangent
+        );
+
+        // Generalized tangent per unit thickness at the layer centre, rotated
+        // into the section axes: C = T_R(R^T) A(0) D B(0) T_E(R)
+        const Mat8 tangent_section = ShellStressResultants::transformation(layer_rotation.transpose())
+                                   * ShellStressResultants::thickness_map(Precision(0), Precision(1))
+                                   * zero_tangent
+                                   * ShellGeneralizedStrain::thickness_map(Precision(0))
+                                   * ShellGeneralizedStrain::transformation(layer_rotation);
+
+        modulus_inplane[k] << tangent_section(NXX, EXX), tangent_section(NYY, EYY);
+        modulus_shear  [k] << tangent_section(QX , GXZ), tangent_section(QY , GYZ);
+
+        first_mp += layer.points;
+    }
+
+    // Energy-consistent shear correction for both section directions alpha.
+    // Cylindrical bending about alpha with the in-plane modulus Q(z) has the
+    // neutral axis and bending stiffness
+    //
+    //     z_n = int Q z dz / int Q dz,     D = int Q (z - z_n)^2 dz.
+    //
+    // Equilibrium of a unit shear force gives the transverse shear stress
+    //
+    //     tau(z) = F(z) / D,     F(z) = int_{-h/2}^{z} Q (z' - z_n) dz',
+    //
+    // and equal complementary shear energy defines the section stiffness
+    //
+    //     1 / S = int tau^2 / G dz.
+    //
+    // The factor relative to the plain layer sum is c = S / int G dz. A
+    // homogeneous section yields exactly c = 5/6, which also remains the
+    // fallback for degenerate layups.
+    Vec2 correction = Vec2::Constant(Precision(5) / Precision(6));
+
+    for (Index alpha = 0; alpha < 2; ++alpha) {
+        // Membrane stiffness, its first moment and the plain shear sum
+        Precision sum_Q  = Precision(0);
+        Precision sum_Qz = Precision(0);
+        Precision sum_G  = Precision(0);
+        Precision min_G  = std::numeric_limits<Precision>::infinity();
+
+        Precision z_b = Precision(-0.5) * thickness_;
+        for (Index k = 0; k < num_layers; ++k) {
+            const Precision z_t = z_b + layers_[k].thickness;
+            const Precision Q   = modulus_inplane[k](alpha);
+            const Precision G   = modulus_shear  [k](alpha);
+
+            sum_Q  += Q * (z_t - z_b);
+            sum_Qz += Q * (z_t * z_t - z_b * z_b) / Precision(2);
+            sum_G  += G * (z_t - z_b);
+            min_G   = std::min(min_G, G);
+            z_b     = z_t;
+        }
+
+        if (!(sum_Q > Precision(0)) || !(min_G > Precision(0))) continue;
+
+        const Precision z_n = sum_Qz / sum_Q;
+
+        // Bending stiffness about the neutral axis
+        Precision D = Precision(0);
+
+        z_b = Precision(-0.5) * thickness_;
+        for (Index k = 0; k < num_layers; ++k) {
+            const Precision z_t = z_b + layers_[k].thickness;
+            const Precision Q   = modulus_inplane[k](alpha);
+
+            D  += Q * (std::pow(z_t - z_n, 3) - std::pow(z_b - z_n, 3)) / Precision(3);
+            z_b = z_t;
+        }
+
+        if (!(D > Precision(0))) continue;
+
+        // F is quadratic inside a layer, so three Gauss points per layer
+        // integrate the quartic integrand tau^2 / G exactly
+        const Precision gauss = std::sqrt(Precision(0.6));
+        const Vec3      gauss_points (-gauss            , Precision(0)      , gauss            );
+        const Vec3      gauss_weights(Precision(5) / 9, Precision(8) / 9, Precision(5) / 9);
+
+        Precision compliance = Precision(0);
+        Precision F_b        = Precision(0);
+
+        z_b = Precision(-0.5) * thickness_;
+        for (Index k = 0; k < num_layers; ++k) {
+            const Precision z_t  = z_b + layers_[k].thickness;
+            const Precision z_m  = Precision(0.5) * (z_b + z_t);
+            const Precision half = Precision(0.5) * (z_t - z_b);
+            const Precision Q    = modulus_inplane[k](alpha);
+            const Precision G    = modulus_shear  [k](alpha);
+
+            // F(z) = F_b + Q/2 ((z - z_n)^2 - (z_b - z_n)^2) inside the layer
+            for (Index g = 0; g < 3; ++g) {
+                const Precision z   = z_m + half * gauss_points(g);
+                const Precision F   = F_b + Q * ((z - z_n) * (z - z_n) - (z_b - z_n) * (z_b - z_n)) / Precision(2);
+                const Precision tau = F / D;
+
+                compliance += gauss_weights(g) * half * tau * tau / G;
+            }
+
+            // Carry the first moment to the next layer interface
+            F_b += Q * ((z_t - z_n) * (z_t - z_n) - (z_b - z_n) * (z_b - z_n)) / Precision(2);
+            z_b  = z_t;
+        }
+
+        const Precision factor = Precision(1) / (compliance * sum_G);
+        if (std::isfinite(factor) && factor > Precision(0)) correction(alpha) = factor;
+    }
+
+    // Symmetric scaling of the shear block in the geometric shell basis. With
+    // M = P diag(sqrt(c)) P^T the shear strain entering the layers and the
+    // integrated shear forces are both scaled by M, so the tangent stays
+    // symmetric and Q_alpha = c_alpha int G dz gamma_alpha in section axes.
+    const Vec2 correction_root = correction.cwiseSqrt();
+    const Mat2 shear_scaling   = section_axes_in_shell
+                               * correction_root.asDiagonal()
+                               * section_axes_in_shell.transpose();
+
+    Mat8 generalized_scaling = Mat8::Identity();
+    generalized_scaling.template block<2, 2>(GXZ, GXZ) = shear_scaling;
+
+    const ShellGeneralizedStrain strain_corrected(generalized_scaling * strain_shell.values());
 
     resultants_shell.values().setZero();
     tangent_shell.setZero();
@@ -152,7 +328,7 @@ void CompositeShellSection::evaluate(
         const Mat8 resultants_layer_to_shell =
             ShellStressResultants::transformation(layer_axes_in_shell.transpose());
 
-        const ShellGeneralizedStrain strain_layer(strain_shell_to_layer * strain_shell.values());
+        const ShellGeneralizedStrain strain_layer(strain_shell_to_layer * strain_corrected.values());
 
         ShellStressResultants resultants_layer;
         Mat8                  tangent_layer;
@@ -205,6 +381,10 @@ void CompositeShellSection::evaluate(
 
         z_bottom += layer.thickness;
     }
+
+    // Scale the integrated shear forces and the shear rows and columns of the tangent
+    resultants_shell.values() = generalized_scaling * resultants_shell.values();
+    tangent_shell             = generalized_scaling * tangent_shell * generalized_scaling;
 }
 
 /**
