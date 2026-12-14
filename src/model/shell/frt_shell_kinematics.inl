@@ -524,6 +524,7 @@ void FRTShell<N>::transform_strain_to_local(
  *  6. Evaluate compatible strains and B matrices at tying points.
  *  7. Reconstruct MITC strains and B matrices at integration points.
  *  8. Evaluate generalized stress resultants locally when requested.
+ *  9. Solve and statically condense enhanced assumed strains, if any.
  *
  * @param state Current or trial nodal shell state.
  * @param with_strain Request generalized strain values.
@@ -554,6 +555,9 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
     const Index num_ip    = static_cast<Index>(ref.ip_points.size());
     const Index num_tying = static_cast<Index>(ref.tying_points.size());
 
+    // Enhanced assumed strains are superposed wherever strains are evaluated
+    const bool with_enhanced = with_strain && num_enhanced_modes() > 0;
+
     // One workspace exists for each executing thread and shell topology.
     // The vectors retain capacity between calls, so after the first sufficiently
     // large evaluation the temporary path normally performs no allocations.
@@ -568,12 +572,14 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
     // A B-based material tangent always needs one section tangent per
     // integration point. Nonlinear calls fill it together with resultants;
     // linear calls fill it from the state-neutral zero-strain helper below.
-    workspace.ip_tangent.resize(with_B ? num_ip : 0);
+    // Enhanced strains need the tangent for their local equilibrium as well.
+    workspace.ip_tangent.resize((with_B || (with_enhanced && with_resultants)) ? num_ip : 0);
     workspace.ip_drill_stiffness.resize(with_B ? num_ip : 0);
 
     // Geometric tying weights are needed only while contracting second
     // kinematic derivatives with the current generalized resultants.
     workspace.geometric_tying_weights.resize(with_G ? num_tying : 0);
+    workspace.ip_G                   .resize(with_enhanced ? num_ip : 0);
 
     EvaluationData data;
     data.with_strain          = with_strain;
@@ -592,6 +598,7 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
     data.ip_tangent              = Span<Mat8>(workspace.ip_tangent);
     data.ip_drill_stiffness      = Span<Precision>(workspace.ip_drill_stiffness);
     data.geometric_tying_weights = Span<Vec8>(workspace.geometric_tying_weights);
+    data.ip_G                    = Span<Mat8xA>(workspace.ip_G);
 
     // Evaluate nodal SO(3) derivatives once and reuse them at every tying and
     // integration point. First derivatives are enough for B; the geometric
@@ -704,8 +711,11 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
 
     // Generalized resultants are always evaluated locally from the supplied
     // nodal state. The section call itself decides whether trial history may be
-    // written from data.write_material_state.
-    if (with_resultants) {
+    // written from data.write_material_state. Enhanced topologies evaluate the
+    // sections inside their local parameter iteration instead.
+    if (with_enhanced) {
+        condense_enhanced_strains(data);
+    } else if (with_resultants) {
         compute_material_resultants(data);
     }
 

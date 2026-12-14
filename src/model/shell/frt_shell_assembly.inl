@@ -13,6 +13,9 @@
  * in-plane-spin potential and contributes matching force, material-like and
  * geometric tangent terms.
  *
+ * Topologies with enhanced assumed strains solve their internal parameters
+ * locally and condense them into modified B matrices before any assembly.
+ *
  * Generalized resultants and constitutive tangents remain local to the active
  * element evaluation. Only the physical nonlinear tangent path may write trial
  * material history; base-state stiffness and perturbation geometric stiffness are state-neutral.
@@ -27,7 +30,11 @@
 
 #include "../../core/logging.h"
 
+#include <Eigen/Cholesky>
+
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace fem::model {
@@ -95,6 +102,239 @@ void FRTShell<N>::compute_material_resultants(EvaluationData& data) const {
             data.ip_tangent[id] = scale * tangent;
         }
     }
+}
+
+/**
+ * Solves and statically condenses the element-internal enhanced assumed strains.
+ *
+ * Enhanced topologies extend the compatible MITC strain field by an
+ * incompatible field with element-internal parameters alpha,
+ *
+ *     epsilon = epsilon_c(q) + G(r,s) alpha.
+ *
+ * The enhanced field is linear in alpha and independent of q. It therefore adds
+ * no kinematic Hessian. The geometric tangent uses the compatible Hessian
+ * weighted by the enhanced stress resultants. The parameters follow from the
+ * element-internal equilibrium
+ *
+ *     h(alpha) = integral_A0 G^T n(epsilon) dA0 = 0,
+ *
+ * which is solved by a local Newton iteration with the enhanced stiffness
+ *
+ *     K_aa = integral_A0 G^T H G dA0.
+ *
+ * Elastic sections are linear in the generalized strain, so the iteration
+ * converges after one correction. Every iteration evaluates the sections from
+ * the committed history; a written trial state therefore always belongs to the
+ * final converged parameters. Paths without resultants represent the zero-
+ * strain reference state, where alpha = 0 holds exactly.
+ *
+ * The linearized parameter increment
+ *
+ *     Delta alpha = -K_aa^-1 (h + L Delta q),    L = integral_A0 G^T H B dA0,
+ *
+ * is condensed by replacing every B matrix with
+ *
+ *     B_bar = B - G C,    C = K_aa^-1 L.
+ *
+ * All downstream assembly remains unchanged: B_bar^T H B_bar integrates to
+ * K_uu - L^T K_aa^-1 L, B_bar^T n integrates to the condensed residual
+ * f - C^T h, and H B_bar Delta q is the consistent resultant increment of the
+ * separate geometric tangent. The symmetric form assumes a symmetric section
+ * tangent.
+ *
+ * @param data Active evaluation view holding compatible or previously enhanced strains.
+ * @param initialize Start from compatible strains and initialize the enhanced
+ * operators. A temperature continuation instead reuses the operators and
+ * starts from the enhanced parameters and strains at the base temperature.
+ */
+template<Index N>
+void FRTShell<N>::condense_enhanced_strains(EvaluationData& data, bool initialize) const {
+    const auto& points    = reference_data().ip_points;
+    const Index num_ip    = static_cast<Index>(points.size());
+    const Index num_modes = num_enhanced_modes();
+
+    if (initialize) {
+        data.enhanced_alpha = VecA::Zero(num_modes);
+        for (Index ip = 0; ip < num_ip; ++ip) {
+            data.ip_G[ip] = enhanced_strain_operator(points[ip]);
+        }
+    }
+
+    // A void in topology optimization contributes no section stiffness or
+    // force. Keep its material-state evaluation and skip the singular solve.
+    const Precision scale = topology_stiffness_scale();
+    logging::error(std::isfinite(scale) && scale >= Precision(0),
+        "FRTShell: invalid enhanced-strain stiffness scale in element ", this->label());
+
+    if (scale == Precision(0)) {
+        if (data.with_resultants) compute_material_resultants(data);
+        if (data.with_B) data.enhanced_condensation = MatAx6N::Zero(num_modes, num_dofs);
+        return;
+    }
+
+    // Factor the current local stiffness K_aa = integral G^T H G dA0.
+    MatA stiffness(num_modes, num_modes);
+    Eigen::LLT<MatA> factor;
+    const auto factor_stiffness = [&]() {
+        stiffness.setZero();
+        for (Index ip = 0; ip < num_ip; ++ip) {
+            const Precision weight = points[ip].w * points[ip].detJ;
+            stiffness.noalias() += weight
+                                 * data.ip_G[ip].transpose()
+                                 * data.ip_tangent[ip]
+                                 * data.ip_G[ip];
+        }
+
+        logging::error(stiffness.allFinite(),
+            "FRTShell: nonfinite enhanced-strain stiffness in element ", this->label());
+        factor.compute(stiffness);
+        logging::error(factor.info() == Eigen::Success,
+            "FRTShell: enhanced-strain stiffness is not positive definite in element ", this->label());
+    };
+
+    // Solve the local equilibrium without writing trial material history.
+    // Material-point updates always start from the committed history. Write
+    // the trial rows only after the final enhanced strain has converged.
+    if (data.with_resultants) {
+        const bool      write_material_state = data.write_material_state;
+        const Precision epsilon              = std::numeric_limits<Precision>::epsilon();
+        const Precision tolerance            = std::max(enhanced_tolerance, Precision(32) * epsilon);
+        Precision       strain_scale         = epsilon;
+        data.write_material_state            = false;
+
+        for (Index ip = 0; ip < num_ip; ++ip) {
+            const ReferencePoint& point = points[ip];
+            const Precision free = thermal_strain_at(data.temperature, point.r, point.s);
+            strain_scale = std::max({strain_scale, std::abs(free),
+                data.ip_strain[ip].template head<3>().norm()});
+        }
+
+        for (Index iteration = 0; ; ++iteration) {
+            compute_material_resultants(data);
+            factor_stiffness();
+
+            // Assemble the enhanced residual h = integral G^T n dA0.
+            VecA residual = VecA::Zero(num_modes);
+            for (Index ip = 0; ip < num_ip; ++ip) {
+                const Precision weight = points[ip].w * points[ip].detJ;
+                residual.noalias() += weight * data.ip_G[ip].transpose() * data.ip_resultants[ip];
+            }
+
+            const VecA correction = factor.solve(residual);
+            logging::error(correction.allFinite(),
+                "FRTShell: nonfinite enhanced-strain correction in element ", this->label());
+
+            // Test the physical strain change. The units of alpha depend on
+            // the natural-to-local map and cannot be compared to strain.
+            Precision correction_norm = Precision(0);
+            for (Index ip = 0; ip < num_ip; ++ip) {
+                const Vec8 strain_correction = data.ip_G[ip] * correction;
+                const Vec8 strain_enhanced   = data.ip_G[ip] * data.enhanced_alpha;
+                logging::error(strain_correction.allFinite() && strain_enhanced.allFinite(),
+                    "FRTShell: nonfinite enhanced strain in element ", this->label());
+
+                correction_norm = std::max(correction_norm, strain_correction.stableNorm());
+                strain_scale     = std::max(strain_scale, strain_enhanced.stableNorm());
+            }
+
+            if (correction_norm <= tolerance * strain_scale) break;
+
+            logging::error(iteration + 1 < enhanced_max_iterations,
+                "FRTShell: enhanced strains did not converge in element ", this->label(),
+                " (strain correction ", correction_norm, ", tolerance ", tolerance * strain_scale, ")");
+
+            data.enhanced_alpha -= correction;
+            for (Index ip = 0; ip < num_ip; ++ip) {
+                data.ip_strain[ip].noalias() -= data.ip_G[ip] * correction;
+            }
+        }
+
+        data.write_material_state = write_material_state;
+        if (write_material_state) {
+            compute_material_resultants(data);
+            if (data.with_B) factor_stiffness();
+        }
+    } else if (data.with_B) {
+        // The reference path supplies the zero-strain section tangents.
+        factor_stiffness();
+    }
+
+    if (!data.with_B) return;
+
+    // Assemble L = integral G^T H B dA0 and reuse the factorization to
+    // eliminate the enhanced increment: B_bar = B - G K_aa^-1 L.
+    MatAx6N coupling = MatAx6N::Zero(num_modes, num_dofs);
+    for (Index ip = 0; ip < num_ip; ++ip) {
+        const Precision weight = points[ip].w * points[ip].detJ;
+        coupling.noalias() += weight
+                            * data.ip_G[ip].transpose()
+                            * (data.ip_tangent[ip] * data.ip_B[ip]);
+    }
+
+    data.enhanced_condensation = factor.solve(coupling);
+    logging::error(data.enhanced_condensation.allFinite(),
+        "FRTShell: nonfinite enhanced-strain condensation in element ", this->label());
+
+    for (Index ip = 0; ip < num_ip; ++ip) {
+        data.ip_B[ip].noalias() -= data.ip_G[ip] * data.enhanced_condensation;
+    }
+}
+
+/**
+ * Evaluates the target temperature at the fixed base geometry.
+ *
+ * The local EAS equilibrium is solved again because the thermal strain is
+ * part of the section law. Independent scratch arrays preserve the base
+ * strains, resultants and condensed displacement tangent. The evaluation
+ * reads committed material history and never writes trial state.
+ *
+ * @param data Equilibrated base evaluation.
+ * @param temperature Target temperature field.
+ * @param resultants Optional output span for target section resultants.
+ * @return Enhanced parameter increment alpha(q0,T) - alpha(q0,T0), or an empty
+ * vector for an unchanged temperature or a compatible topology.
+ */
+template<Index N>
+typename FRTShell<N>::VecA FRTShell<N>::evaluate_target_temperature(
+    const EvaluationData& data,
+    const Field*          temperature,
+    Span<Vec8>            resultants
+) const {
+    const Index num_modes = num_enhanced_modes();
+    if (temperature == data.temperature || (num_modes == 0 && resultants.empty())) {
+        return VecA(0);
+    }
+
+    EvaluationData target = data;
+    target.temperature          = temperature;
+    target.with_B               = false;
+    target.with_resultants      = true;
+    target.write_material_state = false;
+    target.ip_resultants        = resultants;
+    target.ip_tangent           = Span<Mat8>();
+
+    // Compatible elements need only the requested target resultants.
+    if (num_modes == 0) {
+        compute_material_resultants(target);
+        return VecA(0);
+    }
+
+    thread_local std::vector<Vec8> target_strains;
+    thread_local std::vector<Vec8> scratch_resultants;
+    thread_local std::vector<Mat8> target_tangents;
+
+    target_strains.assign(data.ip_strain.begin(), data.ip_strain.end());
+    target_tangents.resize(data.ip_strain.size());
+    target.ip_strain  = Span<Vec8>(target_strains);
+    target.ip_tangent = Span<Mat8>(target_tangents);
+    if (resultants.empty()) {
+        scratch_resultants.resize(data.ip_strain.size());
+        target.ip_resultants = Span<Vec8>(scratch_resultants);
+    }
+
+    condense_enhanced_strains(target, false);
+    return target.enhanced_alpha - data.enhanced_alpha;
 }
 
 /**
@@ -652,51 +892,15 @@ MapMatrix FRTShell<N>::evaluate(
         update_state
     );
 
-    // Temperature changes are evaluated exactly at the fixed base geometry.
-    // Only the generalized resultants need to be reevaluated; the kinematics,
-    // B matrices and tangent remain those of (q0,T0).
+    // Re-equilibrate the internal EAS parameters at the target temperature.
+    // Retain the condensed base tangent for the displacement continuation.
     thread_local std::vector<Vec8> target_resultants;
     const bool separate_target_temperature =
         (with_force || with_geometric) && target_temperature != base_temperature;
 
     if (separate_target_temperature) {
-        const auto& points = reference_data().ip_points;
-        ShellSection* section = shell_section();
-        const Precision scale = topology_stiffness_scale();
-        const Index state_stride = this->_model_data->material_state_old->components;
-
-        target_resultants.resize(points.size());
-
-        for (Index ip = 0; ip < static_cast<Index>(points.size()); ++ip) {
-            const Index id = ip;
-            const ReferencePoint& point = points[id];
-
-            Vec8 strain_values = data.ip_strain[id];
-            const Precision free =
-                thermal_strain_at(target_temperature, point.r, point.s);
-            strain_values -= thermal_generalized_strain(point, free);
-
-            const Index state_row = this->mp_index(ip, 0);
-            const Precision* old_state =
-                &(*this->_model_data->material_state_old)(state_row, 0);
-
-            ShellStressResultants resultants;
-            Mat8 discarded_tangent;
-            Mat3 basis = point.basis;
-
-            section->evaluate(
-                reference_position(point.r, point.s),
-                basis,
-                ShellGeneralizedStrain(strain_values),
-                old_state,
-                nullptr,
-                state_stride,
-                resultants,
-                discarded_tangent
-            );
-
-            target_resultants[id] = scale * resultants.values();
-        }
+        target_resultants.resize(data.ip_strain.size());
+        evaluate_target_temperature(data, target_temperature, Span<Vec8>(target_resultants));
     }
 
     Vec6N force = Vec6N::Zero();

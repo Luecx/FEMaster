@@ -63,6 +63,8 @@ Precision FRTShell<N>::thermal_strain_at(
  *
  *     epsilon ~= epsilon0 + B0 Delta q.
  *
+ * Enhanced topologies superpose their enhanced field with the linearized
+ * parameters alpha - C Delta q, consistent with the condensed B matrices.
  * Passing a zero increment therefore recovers the exact base strain.
  */
 template<Index N>
@@ -85,6 +87,13 @@ typename FRTShell<N>::Vec8 FRTShell<N>::generalized_strain_at(
     compute_natural_strain(data, point, strain, &B);
     apply_mitc_natural(data, point, strain, &B);
     transform_strain_to_local(point, strain, &B);
+
+    // Superpose the enhanced field epsilon_enh ~= G (alpha - C Delta q)
+    if (num_enhanced_modes() > 0) {
+        const VecA alpha = data.enhanced_alpha
+                         - data.enhanced_condensation * displacement_increment;
+        strain.noalias() += enhanced_strain_operator(point) * alpha;
+    }
 
     return strain + B * displacement_increment;
 }
@@ -224,6 +233,7 @@ Mat3 FRTShell<N>::deformation_gradient_increment_at(
  * @param data Evaluation data at the exact base state.
  * @param target_temperature Requested nodal temperature state T.
  * @param displacement_increment Element displacement increment Delta q.
+ * @param thermal_alpha_increment Enhanced parameter difference at fixed geometry.
  * @param ip In-plane integration point index.
  * @param zeta Natural thickness coordinate (-1 bottom, 0 midsurface, +1 top).
  * @param strain_out Recovered physical strain.
@@ -234,6 +244,7 @@ void FRTShell<N>::physical_stress_strain_at(
     const EvaluationData& data,
     const Field*          target_temperature,
     const Vec6N&          displacement_increment,
+    const VecA&           thermal_alpha_increment,
     Index                 ip,
     Precision             zeta,
     Vec6&                 strain_out,
@@ -243,8 +254,16 @@ void FRTShell<N>::physical_stress_strain_at(
     const Precision r = point.r;
     const Precision s = point.s;
     const Vec8 generalized_total_base = generalized_strain_at(data, Vec6N::Zero(), r, s);
-    const Vec8 generalized_strain      = generalized_strain_at(data, displacement_increment, r, s);
-    const Vec8 generalized_increment   = generalized_strain - generalized_total_base;
+    Vec8       generalized_strain     = generalized_strain_at(data, displacement_increment, r, s);
+    const Vec8 generalized_increment  = generalized_strain - generalized_total_base;
+
+    // Keep the displacement increment at base temperature. Add the separate
+    // target-temperature relaxation to the total strain and stress anchor.
+    Vec8 thermal_enhancement = Vec8::Zero();
+    if (thermal_alpha_increment.size() > 0) {
+        thermal_enhancement.noalias() = data.ip_G[ip] * thermal_alpha_increment;
+        generalized_strain += thermal_enhancement;
+    }
 
     // A shared temperature field (including two null pointers) has no thermal
     // increment. The target and base stress anchors then cancel exactly, so
@@ -297,7 +316,7 @@ void FRTShell<N>::physical_stress_strain_at(
 
     // Only a temperature change requires two additional stress evaluations:
     // sigma(u,T) = sigma(u0,T) + sigma_linearized(u,T0) - sigma(u0,T0).
-    Vec8 generalized_target = generalized_total_base;
+    Vec8 generalized_target = generalized_total_base + thermal_enhancement;
     generalized_target -= thermal_generalized_strain(
         point, thermal_strain_at(target_temperature, r, s));
 
@@ -374,6 +393,7 @@ void FRTShell<N>::compute_stress_strain(
     // constitutive path used by mechanical evaluation.
     const EvaluationData data = init_evaluation(
         state, base_temperature, true, true, false, true);
+    const VecA thermal_alpha_increment = evaluate_target_temperature(data, target_temperature);
 
     for (Index ip = 0; ip < this->num_ip(); ++ip) {
         Vec6 strain_value;
@@ -384,6 +404,7 @@ void FRTShell<N>::compute_stress_strain(
             data,
             target_temperature,
             delta,
+            thermal_alpha_increment,
             ip,
             zeta,
             strain_value,
@@ -580,8 +601,13 @@ bool FRTShell<N>::compute_section_forces(
     const CurrentState state = base_displacement
         ? current_state_from_displacement(*base_displacement)
         : reference_state();
+
+    // Enhanced strains need the base-state resultants to solve their parameters
+    const bool with_resultants = num_enhanced_modes() > 0;
+
     const EvaluationData data =
-        init_evaluation(state, base_temperature, true, true, false, false);
+        init_evaluation(state, base_temperature, true, true, false, with_resultants);
+    const VecA thermal_alpha_increment = evaluate_target_temperature(data, target_temperature);
 
     const Vec6N q0 = base_displacement
         ? element_displacement_vector(*base_displacement)
@@ -612,7 +638,12 @@ bool FRTShell<N>::compute_section_forces(
         strain_base -= thermal_generalized_strain(
             point, thermal_strain_at(base_temperature, r, s));
 
+        // Use the equilibrated thermal anchor; the displacement increment
+        // above still comes from the condensed base tangent.
         Vec8 strain_target = strain_total_base;
+        if (thermal_alpha_increment.size() > 0) {
+            strain_target.noalias() += enhanced_strain_operator(point) * thermal_alpha_increment;
+        }
         strain_target -= thermal_generalized_strain(
             point, thermal_strain_at(target_temperature, r, s));
 
