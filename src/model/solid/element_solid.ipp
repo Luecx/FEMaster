@@ -484,8 +484,8 @@ MapMatrix SolidElement<N>::conductivity(Precision* buffer) {
 /**
  * Integrates consistent thermal capacity in the reference configuration.
  *
- * Density rho and specific heat c_p must be assigned. Volume quadrature forms
- * C_T = integral rho c_p N N^T dV0. The symmetric scalar-temperature matrix
+ * Density rho and specific heat c_p must be assigned. The consistent mass
+ * quadrature integrates C_T = integral rho c_p N N^T dV0. The symmetric scalar-temperature matrix
  * is written to caller-owned storage without modifying material history.
  *
  * @param buffer Storage for the N-by-N thermal matrix.
