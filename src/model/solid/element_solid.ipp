@@ -520,7 +520,7 @@ MapMatrix SolidElement<N>::capacity(Precision* buffer) {
             return StaticMatrix<N, N>(Nf * Nf.transpose() * (rho * cp * det0));
     };
 
-    StaticMatrix<N, N> capacity = integration_scheme().integrate(func);
+    StaticMatrix<N, N> capacity = integration_scheme_mass().integrate(func);
 
     // Remove quadrature round-off asymmetry before copying to caller storage
     capacity = StaticMatrix<N, N>(0.5 * (capacity + capacity.transpose()));
