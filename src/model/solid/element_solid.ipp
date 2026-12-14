@@ -576,7 +576,7 @@ MapMatrix SolidElement<N>::mass(Precision* buffer) {
             return mass_local * det * density;
     };
 
-    StaticMatrix<D * N, D * N> mass = integration_scheme().integrate(func);
+    StaticMatrix<D * N, D * N> mass = integration_scheme_mass().integrate(func);
 
     // Copy the integrated operator into caller-owned contiguous storage
     MapMatrix mapped{buffer, D * N, D * N};
