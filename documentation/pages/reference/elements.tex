@@ -391,6 +391,31 @@ efficiently but increase element cost and require well-positioned
 midside nodes. Each heading lists all accepted aliases of the same
 FEMaster implementation.
 
+\paragraph{Drilling stiffness}
+Reissner--Mindlin kinematics contain no stiffness for the rotation
+about the shell normal (drilling rotation). FEMaster's shells add a
+small objective penalty on the difference between the drilling
+rotation and the in-plane continuum spin,
+\[
+\gamma_d = \theta_3 - \tfrac12\left(u_{2,1}-u_{1,2}\right),
+\qquad
+\Pi_d = \tfrac12\int_{A_0} k_d\,\gamma_d^2\,\mathrm{d}A_0,
+\qquad
+k_d = 10^{-5}\,\lvert A_{66}\rvert,
+\]
+where \(A_{66}\) is the in-plane shear stiffness of the Section at zero
+strain (\(Gt\) for a homogeneous isotropic shell). The penalty vanishes
+for rigid-body rotations and only removes the rank deficiency of the
+element. The factor \(10^{-5}\) is fixed and cannot be changed in the
+input.
+
+Drilling rotations are therefore not a physical result. Where drilling
+moments are applied directly, or where beams connect to shells through
+the rotation about the normal, the response depends on this penalty.
+Codes with a different drilling formulation, such as the
+\val{K6ROT} parameter in Nastran, give different drilling rotations
+and in-plane displacements for such loads.
+
 \clearpage
 \paragraph{\val{MITC3FRT} / \val{S3} / \val{S3R}: 3-node finite-rotation triangular shell}
 
