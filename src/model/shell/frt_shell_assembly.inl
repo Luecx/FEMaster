@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace fem::model {
@@ -119,7 +120,8 @@ void FRTShell<N>::compute_material_resultants(EvaluationData& data) const {
  *
  *     h(alpha) = integral_A0 G^T n(epsilon) dA0 = 0,
  *
- * which is solved by a local Newton iteration with the enhanced stiffness
+ * which is solved by a local Newton iteration with backtracking and the
+ * enhanced stiffness
  *
  *     K_aa = integral_A0 G^T H G dA0.
  *
@@ -210,16 +212,32 @@ void FRTShell<N>::condense_enhanced_strains(EvaluationData& data, bool initializ
                 data.ip_strain[ip].template head<3>().norm()});
         }
 
-        for (Index iteration = 0; ; ++iteration) {
-            compute_material_resultants(data);
-            factor_stiffness();
-
-            // Assemble the enhanced residual h = integral G^T n dA0.
+        // A trial can cross the yield surface and invalidate the Newton
+        // linearization. Measure its residual in the metric of the current
+        // factorization, which is held fixed across the backtracking trials.
+        const auto enhanced_residual = [&]() {
             VecA residual = VecA::Zero(num_modes);
             for (Index ip = 0; ip < num_ip; ++ip) {
                 const Precision weight = points[ip].w * points[ip].detJ;
                 residual.noalias() += weight * data.ip_G[ip].transpose() * data.ip_resultants[ip];
             }
+            return residual;
+        };
+        const auto residual_norm = [&factor](const VecA& residual) {
+            const VecA scaled_residual = factor.matrixL().solve(residual);
+            return scaled_residual.stableNorm();
+        };
+
+        // Preserve the accepted strains so each trial starts from the same
+        // state. Section resultants and tangents are overwritten by the trial.
+        thread_local std::vector<Vec8> accepted_strains;
+        thread_local std::vector<Vec8> strain_corrections;
+        strain_corrections.resize(num_ip);
+
+        compute_material_resultants(data);
+        VecA residual = enhanced_residual();
+        for (Index iteration = 0; ; ++iteration) {
+            factor_stiffness();
 
             const VecA correction = factor.solve(residual);
             logging::error(correction.allFinite(),
@@ -229,8 +247,9 @@ void FRTShell<N>::condense_enhanced_strains(EvaluationData& data, bool initializ
             // the natural-to-local map and cannot be compared to strain.
             Precision correction_norm = Precision(0);
             for (Index ip = 0; ip < num_ip; ++ip) {
-                const Vec8 strain_correction = data.ip_G[ip] * correction;
+                Vec8&      strain_correction = strain_corrections[ip];
                 const Vec8 strain_enhanced   = data.ip_G[ip] * data.enhanced_alpha;
+                strain_correction.noalias()  = data.ip_G[ip] * correction;
                 logging::error(strain_correction.allFinite() && strain_enhanced.allFinite(),
                     "FRTShell: nonfinite enhanced strain in element ", this->label());
 
@@ -244,10 +263,38 @@ void FRTShell<N>::condense_enhanced_strains(EvaluationData& data, bool initializ
                 "FRTShell: enhanced strains did not converge in element ", this->label(),
                 " (strain correction ", correction_norm, ", tolerance ", tolerance * strain_scale, ")");
 
-            data.enhanced_alpha -= correction;
-            for (Index ip = 0; ip < num_ip; ++ip) {
-                data.ip_strain[ip].noalias() -= data.ip_G[ip] * correction;
+            // Try the full Newton step before reducing it. A material-point
+            // failure at an intermediate strain invalidates that trial only.
+            constexpr Index max_backtracks = 20;
+            const Precision norm = residual_norm(residual);
+            accepted_strains.assign(data.ip_strain.begin(), data.ip_strain.end());
+
+            bool      accepted = false;
+            Precision step     = Precision(1);
+            for (Index trial = 0; trial < max_backtracks; ++trial, step *= Precision(0.5)) {
+                for (Index ip = 0; ip < num_ip; ++ip) {
+                    data.ip_strain[ip] = accepted_strains[ip] - step * strain_corrections[ip];
+                }
+
+                try {
+                    compute_material_resultants(data);
+                } catch (const std::runtime_error&) {
+                    continue;
+                }
+
+                VecA trial_residual = enhanced_residual();
+                const Precision trial_norm = residual_norm(trial_residual);
+                if (std::isfinite(trial_norm) && trial_norm < norm) {
+                    data.enhanced_alpha.noalias() -= step * correction;
+                    residual = trial_residual;
+                    accepted = true;
+                    break;
+                }
             }
+
+            logging::error(accepted,
+                "FRTShell: enhanced-strain line search failed in element ", this->label(),
+                " (strain correction ", correction_norm, ", scaled residual ", norm, ")");
         }
 
         data.write_material_state = write_material_state;
