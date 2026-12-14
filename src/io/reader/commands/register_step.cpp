@@ -331,16 +331,36 @@ void register_step(fem::io::dsl::Registry& registry, Parser& parser) {
                 .range(fem::io::dsl::LineRange{}.min(1).max(1))
                 .pattern(fem::io::dsl::Pattern::make()
                     .one<Index>().name("NUM").desc("Number of eigenvalues")
-                    .fixed<Precision, 5>().name("REST").desc("Unused Abaqus spectral controls")
+                    .fixed<Precision, 5>().name("REST").desc("Minimum and maximum frequency; further Abaqus spectral controls are unused")
                         .on_missing(std::numeric_limits<Precision>::quiet_NaN())
                         .on_empty  (std::numeric_limits<Precision>::quiet_NaN())
                 )
-                .bind([&parser](Index count, const std::array<Precision, 5>&) {
+                .bind([&parser](Index count, const std::array<Precision, 5>& rest) {
+                    // Frequency range in cycles per time. A blank or non-positive
+                    // minimum and a blank maximum leave that side of the range open
+                    const Precision f_min   = rest[0];
+                    const Precision f_max   = rest[1];
+                    const bool      has_min = std::isfinite(f_min) && f_min > Precision(0);
+                    const bool      has_max = std::isfinite(f_max);
+
                     logging::error(count > 0,
                         "FREQUENCY requires a positive eigenvalue count");
+                    logging::error(!has_max || f_max > (has_min ? f_min : Precision(0)),
+                        "FREQUENCY requires the maximum frequency to exceed the minimum frequency and zero");
+
                     auto* active_loadcase = parser.active_loadcase();
                     auto* loadcase = active_loadcase != nullptr ? active_loadcase->as<loadcase::LinearEigenfrequency>() : nullptr;
                     loadcase->num_eigenvalues = count;
+
+                    if (!has_min && !has_max) return;
+
+                    // Keep the lowest count eigenvalues lambda = (2 pi f)^2 inside the range
+                    const Precision two_pi = Precision(2) * Precision(std::acos(-1.0));
+                    const Precision open   = std::numeric_limits<Precision>::quiet_NaN();
+
+                    loadcase->use_eigenvalue_range = true;
+                    loadcase->min_eigenvalue       = has_min ? (two_pi * f_min) * (two_pi * f_min) : open;
+                    loadcase->max_eigenvalue       = has_max ? (two_pi * f_max) * (two_pi * f_max) : open;
                 })
             )
         );

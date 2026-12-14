@@ -25,6 +25,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace fem::io::reader::commands {
 
@@ -85,6 +86,8 @@ void register_loadcase_numeigenvalues(fem::io::dsl::Registry& registry, Parser& 
                     logging::error(std::isfinite(bounds[0]) && std::isfinite(bounds[1]) && bounds[0] < bounds[1],
                         "EIGENVALUERANGE requires finite bounds with min < max");
 
+                    // Keep every eigenvalue inside the interval
+                    lc->num_eigenvalues      = std::numeric_limits<Index>::max();
                     lc->min_eigenvalue       = bounds[0];
                     lc->max_eigenvalue       = bounds[1];
                     lc->use_eigenvalue_range = true;

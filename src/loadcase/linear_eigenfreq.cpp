@@ -449,12 +449,30 @@ void LinearEigenfrequency::run() {
         lambda_estimate, ", shift sigma = ", eigopt.sigma);
 
     const Index k_req = std::max<Index>(1, std::min(num_eigenvalues, A.rows()));
+
+    // Interval bounds. An open lower bound starts at the negative shift and
+    // therefore keeps rigid-body modes. An open upper bound starts at four
+    // times the lower bound and is widened by four (frequency doubles) until
+    // the interval holds the requested number of modes.
+    const bool      open_upper = use_eigenvalue_range && !std::isfinite(max_eigenvalue);
+    const Precision lower      = std::isfinite(min_eigenvalue) ? min_eigenvalue : Precision(eigopt.sigma);
+    Precision       upper      = open_upper ? Precision(4) * lower : max_eigenvalue;
+
+    logging::error(!open_upper || lower > Precision(0),
+        "Eigenfrequency: an open upper range requires a positive lower bound");
+
     auto eig_pairs = Timer::measure(
         [&]() {
-            if (use_eigenvalue_range) {
-                return solver::eigvals(device, A, Mr, min_eigenvalue, max_eigenvalue, eigopt);
+            if (!use_eigenvalue_range) {
+                return solver::eigvals(device, A, Mr, k_req, eigopt);
             }
-            return solver::eigvals(device, A, Mr, k_req, eigopt);
+
+            auto pairs = solver::eigvals(device, A, Mr, lower, upper, eigopt);
+            while (open_upper && static_cast<Index>(pairs.size()) < num_eigenvalues) {
+                upper *= Precision(4);
+                pairs  = solver::eigvals(device, A, Mr, lower, upper, eigopt);
+            }
+            return pairs;
         },
         "solving generalized EVP (modal)"
     );
@@ -464,6 +482,11 @@ void LinearEigenfrequency::run() {
     for (const auto& p : eig_pairs) modes.emplace_back(Precision(p.value), p.vector);
     std::sort(modes.begin(), modes.end(),
               [](const ModalMode& a, const ModalMode& b) { return a.lambda < b.lambda; });
+
+    // A range returns every mode inside it; keep only the lowest requested ones
+    if (static_cast<Index>(modes.size()) > num_eigenvalues) {
+        modes.erase(modes.begin() + num_eigenvalues, modes.end());
+    }
 
     // (7) Recover all eigenvectors in the full active DOF space
     DynamicMatrix Phi(K.rows(), static_cast<Index>(modes.size()));

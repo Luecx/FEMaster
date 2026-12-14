@@ -443,8 +443,12 @@ FEMaster uses shift-invert with a small negative shift, so free or partially sup
 
 Modal participation is reported for all modes as the mass-weighted projection onto the six rigid-body motions \((x,y,z,r_x,r_y,r_z)\). Rotations are taken about the centre of the assembled mass, including point masses, and are also available for solid-only models without rotational DOFs. The values are projections, not effective modal masses.
 
+The optional second and third values give a frequency range \(f_{\min}\le f\le f_{\max}\) in cycles per time. FEMaster then returns the lowest requested number of eigenpairs inside this range. A blank or non-positive minimum keeps all modes from zero frequency, including rigid-body modes. Without a maximum, FEMaster returns the requested number of modes above \(f_{\min}\).
+
 \begin{keyworddata}
 First value & Positive number of requested eigenpairs. \\
+Second value & Optional minimum frequency of interest. \\
+Third value & Optional maximum frequency of interest. \\
 Remaining accepted positions & Additional Abaqus spectral controls not used by the currently supported mapping. \\
 \end{keyworddata}
 

@@ -40,7 +40,10 @@ struct LinearEigenfrequency : public LoadCase {
     //-------------------------------------------------------------------------
     // Data Members
     //-------------------------------------------------------------------------
-    Index num_eigenvalues = 10; /**< Number of eigenvalues to compute in the analysis. */
+    // Number of eigenvalues; in range mode the upper limit of returned modes
+    Index num_eigenvalues = 10;
+
+    // Open eigenvalue interval (lambda, not Hz); NaN leaves that side open
     bool      use_eigenvalue_range = false;
     Precision min_eigenvalue       = 0;
     Precision max_eigenvalue       = 0;
