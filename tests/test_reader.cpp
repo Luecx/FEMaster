@@ -955,3 +955,48 @@ TEST(Reader_ConstraintMethod, BucklingAndFrequencyAllowNullspaceOverride) {
         std::filesystem::remove(path);
     }
 }
+
+TEST(Reader_Frequency, OptionalFrequencyBoundsAndCount) {
+    const std::string path = "tests/TMP_FREQUENCY_RANGE.INP";
+    struct Case {
+        const char* data;
+        Index count;
+        bool range, lower, upper;
+    };
+    for (const auto& test : std::vector<Case>{
+            {"5", 5, false, false, false},
+            {"5, 10", 5, true, true, false},
+            {"5, 10, 20", 5, true, true, true},
+            {"5, , 20", 5, true, false, true},
+            {", 10, 20", 0, true, true, true},
+            {", , 20", 0, true, false, true}}) {
+        {
+            std::ofstream out(path);
+            ASSERT_TRUE(out.is_open());
+            out << "*STEP, PERTURBATION\n*FREQUENCY\n" << test.data << "\n*END STEP\n";
+        }
+        io::reader::Parser parser;
+        io::dsl::File file(path);
+        io::dsl::DeckParser deck_parser(parser.registry());
+        const auto deck = deck_parser.parse(file);
+        const auto steps = deck.root().children("STEP");
+        ASSERT_EQ(steps.size(), 1u);
+        steps.front()->enter();
+        const auto procedures = steps.front()->children("FREQUENCY");
+        ASSERT_EQ(procedures.size(), 1u);
+        procedures.front()->enter();
+        auto* lc = parser.active_loadcase()->as<loadcase::LinearEigenfrequency>();
+        ASSERT_NE(lc, nullptr);
+        EXPECT_EQ(lc->num_eigenvalues, test.count);
+        EXPECT_EQ(lc->use_eigenvalue_range, test.range);
+        EXPECT_TRUE(lc->inclusive_range);
+        EXPECT_EQ(std::isfinite(lc->min_eigenvalue), test.lower);
+        EXPECT_EQ(std::isfinite(lc->max_eigenvalue), test.upper);
+        const Precision pi = Precision(std::acos(-1.0));
+        if (test.lower)
+            EXPECT_NEAR(lc->min_eigenvalue / (4 * pi * pi), Precision(100), Precision(1e-3));
+        if (test.upper)
+            EXPECT_NEAR(lc->max_eigenvalue / (4 * pi * pi), Precision(400), Precision(1e-3));
+    }
+    std::filesystem::remove(path);
+}

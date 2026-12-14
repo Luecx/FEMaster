@@ -60,9 +60,9 @@ namespace {
 
 /** @brief Small numerical tolerance for inclusive/exclusive interval endpoints. */
 Precision boundary_margin(Precision value, const EigvalOpts& opts) {
-    const Precision scale = std::max({std::abs(value), std::abs(Precision(opts.sigma)),
-                                      std::numeric_limits<Precision>::min()});
-    return std::max(Precision(1e-10), Precision(128) * std::numeric_limits<Precision>::epsilon()) * scale;
+    const Precision scale = std::max(std::abs(value), std::abs(Precision(opts.sigma)));
+    return std::max(Precision(1e-10), Precision(128) * std::numeric_limits<Precision>::epsilon())
+         * (scale == Precision(0) ? Precision(1) : scale);
 }
 
 /** @brief Retry a singular or unusable shifted factorization near its intended shift. */
@@ -154,10 +154,13 @@ eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, const EigvalRan
     }
 
     const Precision infinity = std::numeric_limits<Precision>::infinity();
-    const Precision lower = has_lower ? *range.lower +
-        (range.inclusive ? -1 : 1) * boundary_margin(*range.lower, opts) : -infinity;
-    const Precision upper = has_upper ? *range.upper +
-        (range.inclusive ? 1 : -1) * boundary_margin(*range.upper, opts) : infinity;
+    // Do not contract a very narrow open interval out of existence.
+    const Precision margin_limit = has_lower && has_upper
+        ? (*range.upper / Precision(4) - *range.lower / Precision(4)) : infinity;
+    const Precision lower = has_lower ? *range.lower + (range.inclusive ? -1 : 1)
+        * std::min(boundary_margin(*range.lower, opts), margin_limit) : -infinity;
+    const Precision upper = has_upper ? *range.upper + (range.inclusive ? 1 : -1)
+        * std::min(boundary_margin(*range.upper, opts), margin_limit) : infinity;
     logging::error((!has_lower || std::isfinite(lower)) && (!has_upper || std::isfinite(upper)),
         "Eigenvalue range endpoint overflow");
     if (lower >= upper) return {};
@@ -176,7 +179,7 @@ eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, const EigvalRan
     };
 
     // An extra valid mode proves that a bounded request needs truncation.
-    const Index goal = range.max_count == 0 ? n :
+    Index goal = range.max_count == 0 ? n :
         std::min(n, range.max_count + Index(has_upper && range.max_count < n));
     if (n == 1 || (goal == n && range.max_count > 0 && n <= max_dense_eigval_size))
         return dense_or_unresolved();
@@ -195,7 +198,12 @@ eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, const EigvalRan
         sigma = lower - offset;
     } else if (has_lower && has_upper) {
         sigma = std::midpoint(lower, upper);
-        offset = boundary_margin(sigma, opts);
+        // Slightly displace the midpoint to avoid an exact central eigenvalue.
+        // Coverage below is measured around the actual, possibly retried shift.
+        offset = std::min(margin_limit / Precision(10),
+            std::max(boundary_margin(sigma, opts),
+                Precision(1e-6) * std::max(std::abs(sigma), std::abs(Precision(opts.sigma)))));
+        sigma += offset;
     } else if (has_upper && sigma >= upper) {
         sigma = upper - boundary_margin(upper, opts);
         offset = boundary_margin(sigma, opts);
@@ -204,17 +212,28 @@ eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, const EigvalRan
     Index candidate_limit = n;
 #ifdef USE_MKL
     Index below_upper = n;
+    Precision counted_upper = upper;
     if (has_upper) {
         // Release this factorization before storing the lower factorization.
-        ShiftInvertOpGeneral upper_op(A, B, upper);
-        prepare_shift(upper_op, upper, boundary_margin(upper, opts), Precision(1));
-        below_upper = upper_op.negative_eigenvalues();
+        try {
+            ShiftInvertOpGeneral upper_op(A, B, upper);
+            counted_upper = prepare_shift(upper_op, upper, boundary_margin(upper, opts), Precision(1));
+            below_upper = upper_op.negative_eigenvalues();
+        } catch (const std::runtime_error&) {
+            if (n <= max_dense_eigval_size) return dense_or_unresolved();
+            throw;
+        }
         if (below_upper == 0) return {};
     }
 #endif
 
     ShiftInvertOpGeneral op(A, B, sigma);
-    sigma = prepare_shift(op, sigma, offset, Precision(-1));
+    try {
+        sigma = prepare_shift(op, sigma, offset, Precision(-1));
+    } catch (const std::runtime_error&) {
+        if (n <= max_dense_eigval_size) return dense_or_unresolved();
+        throw;
+    }
     local.sigma = sigma;
     local.sort = one_sided ? Sort::LargestAlge : Sort::LargestMagn;
 
@@ -231,6 +250,15 @@ eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, const EigvalRan
         if (op.negative_eigenvalues() != 0) candidate_limit = n;
     }
     if (candidate_limit == 0) return {};
+
+    // If inertia at the upper endpoint is reliable, do not request an
+    // extra eigenvector merely to establish truncation. Once the first
+    // valid mode has been found, all candidates between sigma and lower
+    // are known from LargestAlge selection and can be subtracted.
+    const bool inertia_can_warn = has_upper && counted_upper == upper &&
+        (one_sided || op.negative_eigenvalues() == 0);
+    if (inertia_can_warn && range.max_count > 0)
+        goal = std::min(range.max_count, n);
 #endif
 
     Index requested = range.max_count == 0
@@ -291,16 +319,30 @@ eigval_general_cpu(const SparseMatrix& A, const SparseMatrix& B, const EigvalRan
         // Every candidate counted by inertia has been requested. The
         // one-sided selection must contain all of them above sigma.
         if (one_sided && requested == candidate_limit) {
-            const Index above = static_cast<Index>(std::count_if(pairs.begin(), pairs.end(),
-                [=](const EigvalPair& pair) { return pair.value > sigma; }));
-            logging::error(above == requested, "Modal eigensolve disagrees with shifted inertia");
+            const Index in_candidates = static_cast<Index>(std::count_if(pairs.begin(), pairs.end(),
+                [=](const EigvalPair& pair) {
+                    return pair.value > sigma && pair.value < counted_upper;
+                }));
+            logging::error(in_candidates == requested, "Modal eigensolve disagrees with shifted inertia");
             counted = true;
         } else if (!has_lower && candidate_limit < n && valid == candidate_limit) {
             counted = true;
         }
 #endif
-        if (enough || covered || counted)
+        if (enough || covered || counted) {
+#ifdef USE_MKL
+            if (inertia_can_warn && range.max_count > 0 && valid == range.max_count) {
+                const Index skipped = has_lower ? static_cast<Index>(std::count_if(
+                    pairs.begin(), pairs.end(), [=](const EigvalPair& pair) {
+                        return pair.value > sigma && pair.value <= lower;
+                    })) : 0;
+                if (candidate_limit - skipped > range.max_count)
+                    logging::warning(false, "Eigenfrequency interval contains more than ",
+                        range.max_count, " modes; retaining the lowest requested modes");
+            }
+#endif
             return finish_range(std::move(pairs), lower, upper, range);
+        }
 
         if (requested == n - 1) return dense_or_unresolved();
         // Increase the candidate count without changing the shift/factor.
