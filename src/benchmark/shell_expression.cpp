@@ -1,0 +1,423 @@
+// Standalone full-element kinematics/tangent benchmark for MITC4FRT.
+// No changes to production element evaluation or material state.
+#include "../model/shell/frt_shell_s4.h"
+#include "../math/so3.h"
+#include "../../expression/examples/frt_shell4.h"
+#include <Eigen/Dense>
+#include <array>
+#include <vector>
+#include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <memory>
+#include <limits>
+#include <type_traits>
+
+namespace {
+namespace ex=fem::expression;
+using namespace fem;
+using Shell=model::FRTShell<4>;
+using Element=model::FRTShellS4;
+using Vec8=Shell::Vec8;
+using Vec24=Shell::Vec6N;
+using Mat24=Shell::Mat6N;
+using Mat824=Shell::Mat8x6N;
+using Mat8=Shell::Mat8;
+using Mat43=Shell::MatN3;
+using Point=Shell::ReferencePoint;
+using Rotation=Shell::RotationDerivatives;
+constexpr std::size_t cases_count=16,repeats=7;
+static_assert(std::is_same_v<Precision,double>,"benchmark needs FP64");
+template<int M> using Quad=Eigen::Matrix<double,M,M>;
+template<int M> using Rows=Eigen::Matrix<double,M,3,Eigen::RowMajor>;
+
+struct Result {
+    std::vector<Vec8> E;
+    std::vector<Mat824> B;
+    Mat24 material, geometric, drilling, tangent;
+    Vec24 force, drill_force;
+    explicit Result(std::size_t n):E(n),B(n){}
+};
+struct ReferenceKernel {
+    std::vector<std::array<Quad<8>,8>> H;
+    std::vector<Vec8> offset;
+    std::vector<Quad<12>> drill;
+};
+struct Case {
+    Element element{0,std::array<Index,4>{0,1,2,3}};
+    Vec24 q;
+    Mat8 C;
+    ReferenceKernel expression;
+};
+template<class D> auto vector_tensor(const Eigen::MatrixBase<D>& v){
+    ex::Tensor<ex::Shape<D::RowsAtCompileTime>> out;
+    for(int i=0;i<v.rows();++i)out[i]=v(i);
+    return out;
+}
+template<int M,class T> Quad<M> matrix_tensor(const T& t){
+    return Eigen::Map<const Eigen::Matrix<double,M,M,Eigen::RowMajor>>(t.values.data());
+}
+using Raw=std::array<Quad<8>,8>;
+Raw raw_coefficients(const Point& p){
+    namespace f=frt_expression::compatible;
+    f::Kernel k;
+    k.bind(f::nr,vector_tensor(p.shape_rs.col(0)));
+    k.bind(f::ns,vector_tensor(p.shape_rs.col(1)));
+    k.bind(f::n,vector_tensor(p.shape));
+    Raw raw;
+    for(int m=0;m<8;++m){
+        ex::Tensor<ex::Shape<8>> w; w[m]=1.0;
+        k.bind(f::weights,w); k.evaluate_local<false>();
+        raw[m]=matrix_tensor<8>(k.get_unrolled(f::H));
+    }
+    return raw;
+}
+Quad<12> drilling_coefficients(const Point& p){
+    namespace f=frt_expression::drilling;
+    f::Kernel k;
+    k.bind(f::na,vector_tensor(p.shape_ab.col(0)));
+    k.bind(f::nb,vector_tensor(p.shape_ab.col(1)));
+    k.bind(f::n,vector_tensor(p.shape));
+    k.evaluate_local<false>();
+    return matrix_tensor<12>(k.get_unrolled(f::H));
+}
+template<int M> double value(const Quad<M>& h,const Rows<M>& y){
+    return 0.5*(y.array()*(h*y).array()).sum();
+}
+// The native reference maps are configuration-independent and linear.
+// Push the symbolic quadratic coefficients through exactly the same maps
+// used by the existing element (deskew at tying points, MITC, local basis).
+ReferenceKernel compile_reference(const Shell& e){
+    const auto& ref=e.reference_data();
+    const auto count=ref.ip_points.size();
+    ReferenceKernel out;
+    out.H.resize(count); out.offset.resize(count); out.drill.resize(count);
+    std::vector<Raw> tie;
+    for(const auto& p:ref.tying_points)tie.push_back(raw_coefficients(p));
+    std::vector<Vec8> samples(tie.size());
+    Shell::EvaluationData data;
+    data.tying_strain_nat=Shell::Span<Vec8>(samples);
+    std::vector<Mat8> deskew;
+    for(const auto& p:ref.tying_points)deskew.push_back(e.director_deskew_natural_transform(p));
+    Rows<8> y0; y0.template topRows<4>()=ref.X;y0.template bottomRows<4>()=ref.d0;
+    for(std::size_t ip=0;ip<count;++ip){
+        const auto& p=ref.ip_points[ip];
+        const auto raw=raw_coefficients(p);
+        for(int a=0;a<8;++a)for(int b=0;b<8;++b){
+            for(std::size_t j=0;j<tie.size();++j){
+                Vec8 v;for(int m=0;m<8;++m)v(m)=tie[j][m](a,b);
+                samples[j]=deskew[j]*v;
+            }
+            Vec8 v;for(int m=0;m<8;++m)v(m)=raw[m](a,b);
+            e.apply_mitc_natural(data,p,v,nullptr);
+            e.transform_strain_to_local(p,v,nullptr);
+            for(int m=0;m<8;++m)out.H[ip][m](a,b)=v(m);
+        }
+        for(int m=0;m<8;++m)out.offset[ip](m)=value<8>(out.H[ip][m],y0);
+        out.drill[ip]=drilling_coefficients(p);
+    }
+    return out;
+}
+void init(Case& c,std::size_t i){
+    auto ref=std::make_unique<Shell::ReferenceData>();
+    constexpr double r[4]={-1,1,1,-1},s[4]={-1,-1,1,1};
+    for(int a=0;a<4;++a){
+        ref->X.row(a)<<1.1*r[a]+0.12*s[a]+0.025*i*r[a]*s[a],
+                        0.85*s[a]+0.04*r[a],
+                        (i%4==0?0.0:0.035*double(i%4)*r[a]*s[a]);
+    }
+    // Same director initialization and cached reference geometry as production.
+    ref->d0=c.element.init_reference_directors(ref->X);
+    c.element.reference_data_=std::move(ref);
+    auto& p=*c.element.reference_data_;
+    const auto& scheme=c.element.integration_scheme();
+    for(Index j=0;j<scheme.count();++j){
+        auto x=scheme.get_point(j);
+        p.ip_points.push_back(c.element.make_reference_point(x.r,x.s,x.w));
+        p.area+=x.w*p.ip_points.back().detJ;
+    }
+    for(const auto& t:c.element.tying_point_coordinates())
+        p.tying_points.push_back(c.element.make_reference_point(t(0),t(1),0));
+    // Positive-definite linear generalized section, identical for both paths.
+    Mat8 L=Mat8::Identity();
+    for(int a=0;a<8;++a){
+        L(a,a)=0.7+0.12*a;
+        for(int b=0;b<a;++b)L(a,b)=0.035*std::sin(a+2*b+0.1*i);
+    }
+    c.C=L*L.transpose();
+    c.q.setZero();
+    for(int a=0;a<4;++a)for(int d=0;d<6;++d){
+        double amplitude=i==0?0.0:i==1?1e-8:i==2?1e-4:i==3?0.01:i==15?1.2:0.08+0.035*i;
+        c.q(6*a+d)=amplitude*std::sin(0.7*i+1.3*a+0.9*d)*(d<3?0.35:1.0);
+    }
+    // Finite rigid rotation + translation, including the drilling mode.
+    if(i==4){
+        Vec3 theta;theta<<0.32,-0.47,0.28;
+        const Mat3 R=math::so3::rotation_matrix(theta);
+        for(int a=0;a<4;++a){
+            c.q.template segment<3>(6*a)=(R-Mat3::Identity())*p.X.row(a).transpose()+Vec3::Constant(0.13);
+            c.q.template segment<3>(6*a+3)=theta;
+        }
+    }
+    c.expression=compile_reference(c.element);
+}
+struct State {
+    Shell::CurrentState state;
+    std::array<Rotation,4> rotations;
+};
+State state_at(const Case& c,const Vec24& q){
+    State out;
+    const auto& ref=c.element.reference_data();
+    for(int a=0;a<4;++a){
+        out.state.x.row(a)=ref.X.row(a)+q.template segment<3>(6*a).transpose();
+        Vec3 theta=q.template segment<3>(6*a+3);
+        out.state.theta.row(a)=theta.transpose();
+        auto& r=out.rotations[a];
+        math::so3::rotation_matrix_second_derivatives(theta,r.value,r.d1,r.d2);
+        out.state.d.row(a)=(r.value*ref.d0.row(a).transpose()).transpose();
+    }
+    return out;
+}
+struct NativeWorkspace {
+    std::vector<Vec8> tying_E, resultants, weights;
+    std::vector<Mat824> tying_B;
+    std::vector<Mat8> tangent;
+    std::vector<Precision> drill;
+    NativeWorkspace(std::size_t n,std::size_t t):tying_E(t),resultants(n),weights(t),tying_B(t),tangent(n),drill(n){}
+    void run(const Case& c,const Vec24& q,Result& out){
+        const Shell& e=c.element;
+        const auto& ref=e.reference_data();
+        const auto state=state_at(c,q);
+        Shell::EvaluationData data;
+        data.state=state.state;data.rotations=&state.rotations;
+        data.with_strain=data.with_B=data.with_G=data.with_resultants=true;
+        data.tying_strain_nat=Shell::Span<Vec8>(tying_E);
+        data.tying_B_nat=Shell::Span<Mat824>(tying_B);
+        data.ip_strain=Shell::Span<Vec8>(out.E);
+        data.ip_B=Shell::Span<Mat824>(out.B);
+        data.ip_resultants=Shell::Span<Vec8>(resultants);
+        data.ip_tangent=Shell::Span<Mat8>(tangent);
+        data.ip_drill_stiffness=Shell::Span<Precision>(drill);
+        data.geometric_tying_weights=Shell::Span<Vec8>(weights);
+        for(std::size_t t=0;t<ref.tying_points.size();++t){
+            const auto& p=ref.tying_points[t];
+            e.compute_natural_strain(data,p,tying_E[t],&tying_B[t]);
+            const Mat8 T=e.director_deskew_natural_transform(p);
+            tying_E[t]=T*tying_E[t];tying_B[t]=T*tying_B[t];
+        }
+        for(std::size_t ip=0;ip<ref.ip_points.size();++ip){
+            const auto& p=ref.ip_points[ip];
+            e.compute_natural_strain(data,p,out.E[ip],&out.B[ip]);
+            e.apply_mitc_natural(data,p,out.E[ip],&out.B[ip]);
+            e.transform_strain_to_local(p,out.E[ip],&out.B[ip]);
+            resultants[ip]=c.C*out.E[ip];tangent[ip]=c.C;
+            drill[ip]=Shell::drill_scale*std::abs(c.C(2,2));
+        }
+        e.assemble_material_stiffness(data,out.material);
+        e.assemble_geometric_stiffness(data,out.geometric);
+        e.assemble_internal_force(data,out.force);
+        out.drilling.setZero();out.drill_force.setZero();
+        e.assemble_drill_stabilization(data,&out.drilling,&out.drill_force);
+        out.force+=out.drill_force;
+        out.tangent=out.material+out.geometric+out.drilling;
+    }
+};
+// Generic pullback of a Cartesian quadratic form through independently
+// rotated nodal vector fields. The first field is translation, subsequent
+// fields are R_i times fixed vectors. All nonlinear derivatives are local
+// to one node. No dense element-sized map or third-order tensor is needed.
+template<int Fields> struct NodalMap {
+    static constexpr int M=4*Fields;
+    Rows<M> y;
+    std::array<Mat3,M> J;
+    std::array<Vec3,M> reference;
+    const std::array<Rotation,4>& rotations;
+    explicit NodalMap(const State& s):rotations(s.rotations){
+        y.template topRows<4>()=s.state.x;
+        for(int a=0;a<4;++a)J[a].setIdentity();
+    }
+    template<class V> void rotated(int field,int node,const V& v){
+        int i=4*field+node;reference[i]=v;
+        const auto& r=rotations[node];
+        y.row(i)=(r.value*v).transpose();
+        for(int d=0;d<3;++d)J[i].col(d)=r.d1[d]*v;
+    }
+    static int base(int i){return 6*(i%4)+(i<4?0:3);}
+    Vec24 gradient(const Rows<M>& g) const {
+        Vec24 out=Vec24::Zero();
+        for(int i=0;i<M;++i){
+            if(i<4)out.template segment<3>(base(i))+=g.row(i).transpose();
+            else out.template segment<3>(base(i)).noalias()+=J[i].transpose()*g.row(i).transpose();
+        }
+        return out;
+    }
+    void add_hessian(const Quad<M>& H,const Rows<M>& g,Mat24& k,double scale=1.0)const{
+        for(int i=0;i<M;++i)for(int j=0;j<M;++j){
+            const double w=scale*H(i,j);
+            if(w==0.0)continue;
+            auto block=k.template block<3,3>(base(i),base(j));
+            if(i<4 && j<4)block.diagonal().array()+=w;
+            else if(i<4)block.noalias()+=w*J[j];
+            else if(j<4)block.noalias()+=w*J[i].transpose();
+            else block.noalias()+=w*J[i].transpose()*J[j];
+        }
+        // Full second-order chain rule: gradient wrt rotated vectors contracted
+        // with their local second SO(3) derivatives (not an affine approximation).
+        for(int i=4;i<M;++i){
+            const auto& r=rotations[i%4];
+            auto block=k.template block<3,3>(base(i),base(i));
+            const Vec3 v=reference[i],w=scale*g.row(i).transpose();
+            for(int a=0;a<3;++a)for(int b=0;b<3;++b)
+                block(a,b)+=w.dot(r.d2[a][b]*v);
+        }
+    }
+};
+void expression_run(const Case& c,const Vec24& q,Result& out){
+    const auto state=state_at(c,q);
+    const auto& ref=c.element.reference_data();
+    const auto& compiled=c.expression;
+    NodalMap<2> map(state);
+    for(int a=0;a<4;++a)map.rotated(1,a,ref.d0.row(a).transpose());
+    Quad<8> total=Quad<8>::Zero();
+    out.material.setZero();out.geometric.setZero();out.force.setZero();
+    out.drilling.setZero();out.drill_force.setZero();
+    for(std::size_t ip=0;ip<ref.ip_points.size();++ip){
+        const auto& point=ref.ip_points[ip];
+        const double w=point.w*point.detJ;
+        const auto& H=compiled.H[ip];
+        auto& E=out.E[ip];auto& B=out.B[ip];
+        for(int m=0;m<8;++m){
+            const Rows<8> g=H[m]*map.y;
+            E(m)=0.5*(map.y.array()*g.array()).sum()-compiled.offset[ip](m);
+            B.row(m)=map.gradient(g).transpose();
+        }
+        const Vec8 S=c.C*E;
+        out.force.noalias()+=w*B.transpose()*S;
+        out.material.noalias()+=w*B.transpose()*c.C*B;
+        for(int m=0;m<8;++m)total.noalias()+=w*S(m)*H[m];
+        NodalMap<3> drill(state);
+        for(int a=0;a<4;++a){
+            drill.rotated(1,a,point.basis.col(0));
+            drill.rotated(2,a,point.basis.col(1));
+        }
+        const auto& Hd=compiled.drill[ip];
+        const Rows<12> g=Hd*drill.y;
+        const double gamma=0.5*(drill.y.array()*g.array()).sum();
+        const Vec24 Bd=drill.gradient(g);
+        const double kd=w*Shell::drill_scale*std::abs(c.C(2,2));
+        out.drill_force.noalias()+=kd*gamma*Bd;
+        out.drilling.noalias()+=kd*Bd*Bd.transpose();
+        drill.add_hessian(Hd,g,out.drilling,kd*gamma);
+    }
+    const Rows<8> g=total*map.y;
+    map.add_hessian(total,g,out.geometric);
+    out.geometric=(0.5*(out.geometric+out.geometric.transpose())).eval();
+    out.force+=out.drill_force;
+    out.tangent=out.material+out.geometric+out.drilling;
+}
+template<class A,class B> void check(const Eigen::MatrixBase<A>& a,const Eigen::MatrixBase<B>& b,double& error,const char* name){
+    if(!a.allFinite()||!b.allFinite())throw std::runtime_error(std::string("nonfinite ")+name);
+    const double e=(a-b).cwiseAbs().maxCoeff();
+    const double scale=1.0+std::max(a.cwiseAbs().maxCoeff(),b.cwiseAbs().maxCoeff());
+    error=std::max(error,e);
+    if(e>2e-10*scale)throw std::runtime_error(std::string("mismatch ")+name+" error="+std::to_string(e));
+}
+double consume(const Result& r,std::size_t i){
+#if defined(__GNUC__) || defined(__clang__)
+    asm volatile("" : : "g"(r.E.data()),"g"(r.B.data()),"g"(&r) : "memory");
+#endif
+    return r.E[i%r.E.size()](i%8)+r.B[i%r.B.size()](i%8,i%24)
+        +r.material(i%24,(i/24)%24)+r.geometric(i%24,(i/24)%24)
+        +r.drilling(i%24,(i/24)%24)+r.force(i%24)+r.tangent(i%24,(i/24)%24);
+}
+template<class Fn> std::pair<double,double> measure(Fn&& fn,std::array<Case,cases_count>& cases,Result& out,std::size_t n){
+    double sum=0;
+    for(std::size_t i=0;i<256;++i){auto& c=cases[i%cases_count];fn(c,c.q,out);sum+=consume(out,i);}
+    if(!std::isfinite(sum))throw std::runtime_error("nonfinite warmup");
+    sum=0;
+    const auto begin=std::chrono::steady_clock::now();
+    for(std::size_t i=0;i<n;++i){auto& c=cases[i%cases_count];fn(c,c.q,out);sum+=consume(out,i);}
+    return {std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-begin).count()/double(n),sum};
+}
+}
+namespace fem::benchmark {
+int shell_expression(int argc,char** argv){
+    try{
+        std::size_t n=10000;
+        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression]");
+        if(argc>=3){
+            const std::string arg=argv[2];
+            if(arg.empty()||arg.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("invalid element count");
+            const auto v=std::stoull(arg);
+            if(v==0||v>std::numeric_limits<std::size_t>::max())throw std::runtime_error("invalid element count");
+            n=static_cast<std::size_t>(v);
+        }
+        const std::string mode=argc==4?argv[3]:"all";
+        if(mode!="all"&&mode!="native"&&mode!="expression")throw std::runtime_error("invalid shell benchmark mode");
+        Eigen::setNbThreads(1);
+        std::array<Case,cases_count> cases;
+        const auto setup=std::chrono::steady_clock::now();
+        for(std::size_t i=0;i<cases.size();++i)init(cases[i],i);
+        const auto setup_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-setup).count();
+        const auto& ref=cases[0].element.reference_data();
+        const auto ips=ref.ip_points.size();
+        NativeWorkspace native(ips,ref.tying_points.size());
+        Result a(ips),b(ips);
+        std::array<double,8> err{};
+        for(const auto& c:cases){
+            native.run(c,c.q,a);expression_run(c,c.q,b);
+            for(std::size_t ip=0;ip<ips;++ip){
+                check(a.E[ip],b.E[ip],err[0],"strain");check(a.B[ip],b.B[ip],err[1],"B");
+            }
+            check(a.material,b.material,err[2],"material");check(a.geometric,b.geometric,err[3],"geometric");
+            check(a.drilling,b.drilling,err[4],"drilling");check(a.force,b.force,err[5],"force");
+            check(a.drill_force,b.drill_force,err[6],"drill force");check(a.tangent,b.tangent,err[7],"tangent");
+        }
+        // Independent directional finite difference of the entire internal force.
+        double fd=0;
+        for(const auto& c:cases){
+            Vec24 v;for(int i=0;i<24;++i)v(i)=std::sin(0.7*i+0.4);v.normalize();
+            constexpr double h=1e-6;
+            expression_run(c,c.q,a);
+            const Vec24 exact=a.tangent*v;
+            expression_run(c,c.q+h*v,b);const Vec24 plus=b.force;
+            expression_run(c,c.q-h*v,b);const Vec24 minus=b.force;
+            const Vec24 numerical=(plus-minus)/(2*h);
+            fd=std::max(fd,(exact-numerical).norm()/(1.0+exact.norm()));
+        }
+        if(fd>2e-7)throw std::runtime_error("directional tangent finite difference failed");
+        std::cout<<"MITC4FRT full-element benchmark FP64 single thread\n"
+                 <<"elements="<<n<<" repeats="<<repeats<<" cases="<<cases_count<<" IP/element="<<ips
+                 <<" tying="<<ref.tying_points.size()<<" reference_setup_ms="<<setup_ms<<"\n"
+                 <<"PASS max abs E/B/Kmat/Kgeo/Kdrill/f/fdrill/K:";
+        for(double e:err)std::cout<<" "<<std::scientific<<e;
+        std::cout<<"\nPASS directional tangent relative error="<<fd<<"\n";
+        std::array<std::array<double,repeats>,2> times{};
+        for(std::size_t r=0;r<repeats;++r){
+            for(int j=0;j<2;++j){
+                const int p=(j+r)%2;
+                if((mode=="native"&&p!=0)||(mode=="expression"&&p!=1))continue;
+                const auto m=p==0?measure([&](const Case& c,const Vec24& q,Result& out){native.run(c,q,out);},cases,a,n)
+                                 :measure(expression_run,cases,b,n);
+                times[p][r]=m.first;
+                std::cout<<"round="<<r+1<<" "<<(p==0?"frt_native":"frt_expression")
+                         <<" ns/element="<<std::fixed<<std::setprecision(2)<<m.first
+                         <<" ns/ip="<<m.first/ips<<" checksum="<<std::setprecision(12)<<m.second<<"\n";
+            }
+        }
+        for(auto& t:times)std::sort(t.begin(),t.end());
+        std::cout<<"MEDIAN (lower is better)\n";
+        for(int p=0;p<2;++p){
+            if((mode=="native"&&p!=0)||(mode=="expression"&&p!=1))continue;
+            std::cout<<(p==0?"frt_native":"frt_expression")<<" ns/element="<<std::fixed<<std::setprecision(2)<<times[p][repeats/2]
+                     <<" min="<<times[p].front()<<" max="<<times[p].back()<<"\n";
+        }
+        if(mode=="all")std::cout<<"speedup_native_over_expression="<<times[0][repeats/2]/times[1][repeats/2]<<"x\n";
+        return 0;
+    }catch(const std::exception& e){std::cerr<<"Shell benchmark failed: "<<e.what()<<"\n";return 1;}
+}
+}

@@ -31,3 +31,25 @@ Five additional dense-output paths: expression_direct (SSA direct output), expre
 Adds expression_compact_view, compile-time structural traits (diagonal, symmetric, repeated diagonal blocks, scalar identity blocks), non-owning output views, and a generic packet evaluator over the scalar DAG. The structural checks use exact symbolic root equality. Views are valid only while the owning kernel's output remains valid and unchanged.
 
 Use --benchmark-solid N batch or --benchmark-solid N assembly to isolate new groups; all runs them after the dense benchmark. Batch compares scalar Eigen, expression DAG packets, and hand-coded Eigen Array packets, with identical AoS-to-packet packing and dense output. Lane count follows Eigen compile-time ISA (8 AVX512, 4 AVX, otherwise 2); the fallback may be scalar if no SIMD is enabled. Tail lanes are evaluated but not counted. Assembly compares weighted geometric stiffness accumulation for eight IPs per element, also computes E/B, no constitutive stiffness or global sparse scatter. The direct structured path avoids the intermediate dense 24x24 geometric contribution. This is a solid specialization, not a fully general automatic tensor contraction planner.
+
+## MITC4FRT full-element benchmark
+```sh
+taskset -c 0 ./build-bench/bin/FEMaster --benchmark-shell 10000
+```
+Pass native or expression as an optional final argument to isolate timing.
+The benchmark includes generalized membrane, bending and MITC4 shear strains,
+first derivatives, complete stress-weighted geometric tangent (including second
+SO(3) derivatives), material tangent, internal force and objective drilling
+stabilization. The material is an identical synthetic SPD linear generalized
+section in both paths; no material-history or global assembly work is timed.
+Reference geometry and symbolic quadratic coefficients are prepared before timing.
+The native path calls the actual FRTShell methods with a benchmark workspace,
+bypassing section/material-state initialization. The expression path derives
+quadratic coefficients from symbolic Hessians, pushes the coefficients through
+the same cached reference maps, and uses the full nonlinear chain rule for nodal
+rotations. SO(3) is a shared exact analytic primitive, not symbolically expanded
+into trigonometric scalar nodes. The optimized quadratic specialization is
+specific to homogeneous quadratic Cartesian kinematics, not a generic compiler
+pass. Sixteen cases include warped geometry, small/large rotations and a finite
+rigid rotation; all output components and a directional finite difference of the
+full tangent are checked before timing. Production shell evaluation is unchanged.
