@@ -1,7 +1,7 @@
 // Experimental microbenchmark: identical, unweighted total-Lagrangian IP outputs.
 #include "../model/solid/c3d8.h"
 #include <Eigen/Dense>
-#include "../../expression/examples/hex8.h"
+#include "solid_expression_paths.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -20,8 +20,8 @@ using Mat83 = fem::StaticMatrix<8,3>;
 using Mat624 = fem::StaticMatrix<6,24>;
 using Mat8 = fem::StaticMatrix<8,8>;
 static_assert(std::is_same_v<fem::Precision,double>, "Benchmark requires DOUBLE_PRECISION");
-constexpr std::size_t ncases = 64, npaths = 4, repeats = 7;
-constexpr const char* names[npaths] = {"expression_split", "expression_fused", "femaster_existing", "eigen_fused"};
+constexpr std::size_t ncases = 64, npaths = 11, repeats = 7;
+constexpr const char* names[npaths] = {"expression_split", "expression_fused", "femaster_existing", "eigen_fused", "expression_unrolled", "expression_inline", "expression_ssa", "expression_factored", "expression_staged", "expression_hybrid", "expression_pullback"};
 
 struct Case {
     ex::Tensor<ex::Shape<8,3>> X, u;
@@ -168,14 +168,19 @@ namespace fem::benchmark {
 int solid_expression(int argc,char** argv) {
     try {
         std::size_t n=100000;
-        if(argc>3) throw std::runtime_error("Usage: FEMaster --benchmark-solid [iterations]");
-        if(argc==3) {
-            const std::string s=argv[2];
-            if(s.empty() || s.find_first_not_of("0123456789")!=std::string::npos)
+        if(argc>4) throw std::runtime_error("Usage: FEMaster --benchmark-solid [iterations] [path|all]");
+        if(argc>=3) {
+            const std::string arg=argv[2];
+            if(arg.empty() || arg.find_first_not_of("0123456789")!=std::string::npos)
                 throw std::runtime_error("iterations must be a positive integer");
-            const auto v=std::stoull(s);
+            const auto v=std::stoull(arg);
             if(v==0 || v>std::numeric_limits<std::size_t>::max()) throw std::runtime_error("invalid iteration count");
             n=static_cast<std::size_t>(v);
+        }
+        std::size_t selected=npaths;
+        if(argc==4 && std::string(argv[3])!="all"){
+            for(std::size_t p=0;p<npaths;++p)if(std::string(argv[3])==names[p])selected=p;
+            if(selected==npaths)throw std::runtime_error("unknown benchmark path");
         }
         Eigen::setNbThreads(1);
         const auto cases=make_cases();
@@ -185,19 +190,33 @@ int solid_expression(int argc,char** argv) {
         auto p1=[&](const Case& c,Result& r){ evaluate_expression<false>(fused,c,r); };
         auto p2=[&](const Case& c,Result& r){ existing(element,c,r); };
         auto p3=[&](const Case& c,Result& r){ eigen_fused(c,r); };
-        std::array<std::array<double,4>,3> errors{};
+        solid_bench_detail::AlternativePaths alt;
+        auto paths=std::tuple{p0,p1,p2,p3,
+            [&](const Case& c,Result& r){alt.run<4>(c,r);},
+            [&](const Case& c,Result& r){alt.run<5>(c,r);},
+            [&](const Case& c,Result& r){alt.run<6>(c,r);},
+            [&](const Case& c,Result& r){alt.run<7>(c,r);},
+            [&](const Case& c,Result& r){alt.run<8>(c,r);},
+            [&](const Case& c,Result& r){alt.run<9>(c,r);},
+            [&](const Case& c,Result& r){alt.run<10>(c,r);}};
+        std::array<std::array<double,4>,npaths> errors{};
+        auto active=[&](std::size_t p){return selected==npaths || selected==p;};
         for(const auto& c:cases) {
-            Result ref, a,b,d; p2(c,ref); p0(c,a); p1(c,b); p3(c,d);
-            compare(a,ref,errors[0]); compare(b,ref,errors[1]); compare(d,ref,errors[2]);
+            Result ref, out; p2(c,ref);
+            for(std::size_t p=0;p<npaths;++p) if(active(p)){
+                solid_bench_detail::dispatch(p,paths,[&](auto& fn){fn(c,out);});
+                compare(out,ref,errors[p]);
+            }
         }
         std::cout << "C3D8 total-Lagrangian IP benchmark; FP64; single thread\n"
-                  << "iterations=" << n << " repeats=" << repeats << " cases=" << ncases
-                  << " (E, B, unweighted Kgeo, detJ; no material/assembly)\n"
-                  << "graph_nodes=" << brick::SolidKernel::graph_nodes << " steps=" << brick::SolidKernel::full_steps
-                  << " workspace_bytes=" << sizeof(brick::SolidKernel) << "\n";
-        for(int i=0;i<3;++i) {
-            std::cout << "PASS " << names[i==2?3:i] << " max_abs_error E/B/G/det:";
-            for(double e:errors[i]) std::cout << ' ' << std::scientific << e;
+                  << "iterations=" << n << " repeats=" << repeats << " cases=" << ncases << "\n"
+                  << "original_steps=" << brick::SolidKernel::full_steps
+                  << " factored_steps=" << brick::factored::Kernel::full_steps
+                  << " staged_steps=" << brick::staged::GeometryKernel::full_steps << "+" << brick::staged::StrainKernel::full_steps
+                  << " pullback_steps=" << brick::pullback::Kernel::full_steps << "\n";
+        for(std::size_t p=0;p<npaths;++p) if(active(p)){
+            std::cout << "PASS " << names[p] << " max_abs_error E/B/G/det:";
+            for(double e:errors[p]) std::cout << ' ' << std::scientific << e;
             std::cout << '\n';
         }
         std::array<std::array<double,repeats>,npaths> times{};
@@ -205,20 +224,23 @@ int solid_expression(int argc,char** argv) {
             std::array<double,npaths> checks{};
             for(std::size_t j=0;j<npaths;++j) {
                 const auto p=(j+r)%npaths;
-                const auto m=p==0?measure(p0,cases,n):p==1?measure(p1,cases,n):p==2?measure(p2,cases,n):measure(p3,cases,n);
+                if(!active(p))continue;
+                const auto m=solid_bench_detail::dispatch(p,paths,[&](auto& fn){return measure(fn,cases,n);});
                 times[p][r]=m.first; checks[p]=m.second;
                 std::cout << "round=" << r+1 << " " << names[p] << " ns/ip=" << std::fixed << std::setprecision(2) << m.first
                           << " total_ms=" << m.first*double(n)/1e6 << " checksum=" << std::setprecision(12) << m.second << '\n';
             }
-            for(auto c:checks) { double err=0; check(c,checks[2],err); }
+            if(selected==npaths)for(auto c:checks) { double err=0; check(c,checks[2],err); }
         }
         for(auto& t:times) std::sort(t.begin(),t.end());
         const double base=times[3][repeats/2];
         std::cout << "MEDIAN (lower is better)\n";
-        for(std::size_t p=0;p<npaths;++p)
-            std::cout << names[p] << " ns/ip=" << std::setprecision(2) << times[p][repeats/2]
-                      << " min=" << times[p][0] << " max=" << times[p][repeats-1]
-                      << " relative_to_eigen=" << times[p][repeats/2]/base << "x\n";
+        for(std::size_t p=0;p<npaths;++p)if(active(p)){
+            std::cout << names[p] << " ns/ip=" << std::fixed << std::setprecision(2) << times[p][repeats/2]
+                      << " min=" << times[p][0] << " max=" << times[p][repeats-1];
+            if(selected==npaths)std::cout << " relative_to_eigen=" << times[p][repeats/2]/base << "x";
+            std::cout << '\n';
+        }
         return 0;
     } catch(const std::exception& e) { std::cerr << "Solid benchmark failed: " << e.what() << '\n'; return 1; }
 }

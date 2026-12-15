@@ -6,6 +6,13 @@
 #include <cstdint>
 #include <stdexcept>
 
+#if defined(__GNUC__) || defined(__clang__)
+#define FEM_EXPR_FORCE_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define FEM_EXPR_FORCE_INLINE __forceinline
+#else
+#define FEM_EXPR_FORCE_INLINE inline
+#endif
 namespace fem::expression {
 template<class... V> struct Inputs {};
 template<class... E> struct Outputs {};
@@ -106,7 +113,7 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         return r;
     }
     static constexpr auto layout=make_output_layout();
-    template<Index... OI> static consteval auto make_plan() {
+    template<bool Reuse,Index... OI> static consteval auto make_plan() {
         static_assert(sizeof...(OI)>0 && ((OI<output_count)&&...));
         constexpr Index root_count=(std::tuple_element_t<OI,OutputTuple>::size+...+Index{0});
         detail::Schedule<root_count> p;
@@ -129,21 +136,20 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         }
         Id next=0, nf=0;
         for(Id i=0;i<program.count;++i)if(live[i]){
-            auto n=program.nodes[i]; Id dst=nf?free[--nf]:next++;slots[i]=dst;
+            auto n=program.nodes[i]; Id dst=Reuse && nf?free[--nf]:next++;slots[i]=dst;
             detail::Step s{n.op,dst,n.a,n.b,n.value};
             if(n.op!=Op::constant && n.op!=Op::input){
                 s.a=slots[n.a];s.b=slots[n.b];
                 // Release after operation, never alias an active operand and destination.
-                if(last[n.a]==i)free[nf++]=s.a;
-                if(n.b!=n.a && last[n.b]==i)free[nf++]=s.b;
+                if constexpr(Reuse){if(last[n.a]==i)free[nf++]=s.a; if(n.b!=n.a && last[n.b]==i)free[nf++]=s.b;}
             }
             p.steps[p.count++]=s;
         }
         for(Index i=0;i<k;++i)p.gather[i]=slots[roots[i]];
         p.gather_count=k;p.workspace_size=next;return p;
     }
-    template<Index... OI> struct Plan {
-        static constexpr auto raw=make_plan<OI...>();
+    template<bool Reuse,Index... OI> struct PlanImpl {
+        static constexpr auto raw=make_plan<Reuse,OI...>();
         static constexpr auto value=[] {
             detail::CompactSchedule<raw.count,raw.gather_count> r;
             for(Index i=0;i<raw.count;++i)r.steps[i]=raw.steps[i];
@@ -154,9 +160,10 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         static constexpr auto gather=value.gather;
         static constexpr auto destination=value.destination;
     };
-    template<class Seq> struct AllPlan;
-    template<Index... OI> struct AllPlan<std::index_sequence<OI...>> {using type=Plan<OI...>;};
-    using FullPlan=typename AllPlan<std::make_index_sequence<output_count>>::type;
+    template<Index... OI> using Plan=PlanImpl<true,OI...>;
+    template<bool Reuse,class Seq> struct AllPlan;
+    template<bool Reuse,Index... OI> struct AllPlan<Reuse,std::index_sequence<OI...>> {using type=PlanImpl<Reuse,OI...>;};
+    using FullPlan=typename AllPlan<true,std::make_index_sequence<output_count>>::type;
     std::array<double,input_size> input_{};
     std::array<double,layout.count> output_{};
     std::array<double,FullPlan::value.workspace_size> work_{};
@@ -178,6 +185,43 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         (run_chunk<P,C*chunk>(std::make_index_sequence<((P::value.count-C*chunk)<chunk?(P::value.count-C*chunk):chunk)>{}),...);
     }
     template<Index... I> void evaluate_all(std::index_sequence<I...>){evaluate<I...>();}
+    template<class P,Index I,class W> FEM_EXPR_FORCE_INLINE void local_step(W& w){
+        constexpr auto s=P::value.steps[I];
+        if constexpr(s.op==Op::constant)w[s.dst]=s.value;
+        else if constexpr(s.op==Op::input)w[s.dst]=input_[s.a];
+        else if constexpr(s.op==Op::add)w[s.dst]=w[s.a]+w[s.b];
+        else if constexpr(s.op==Op::sub)w[s.dst]=w[s.a]-w[s.b];
+        else if constexpr(s.op==Op::mul)w[s.dst]=w[s.a]*w[s.b];
+        else if constexpr(s.op==Op::div)w[s.dst]=w[s.a]/w[s.b];
+    }
+    template<class P,Index Start,class W,Index... J>
+    FEM_EXPR_FORCE_INLINE void local_chunk(W& w,std::index_sequence<J...>){(local_step<P,Start+J>(w),...);}
+    template<class P,class W,Index... C>
+    FEM_EXPR_FORCE_INLINE void local_run(W& w,std::index_sequence<C...>){
+        (local_chunk<P,C*chunk>(w,std::make_index_sequence<((P::value.count-C*chunk)<chunk?(P::value.count-C*chunk):chunk)>{}),...);
+    }
+    template<class P,class W,Index... J>
+    FEM_EXPR_FORCE_INLINE void local_gather(const W& w,std::index_sequence<J...>){
+        ((output_[P::destination[J]]=w[P::gather[J]]),...);
+    }
+    template<bool Reuse,Index... OI> void evaluate_local_impl(std::index_sequence<OI...>){
+        using P=PlanImpl<Reuse,OI...>; constexpr auto& p=P::value;
+        if((valid_[OI]&&...))return;
+        if((bound_&p.required)!=p.required)throw std::logic_error("unbound expression input");
+        std::array<double,p.workspace_size> w;
+        local_run<P>(w,std::make_index_sequence<(p.count+chunk-1)/chunk>{});
+        local_gather<P>(w,std::make_index_sequence<P::gather.size()>{});
+        ((valid_[OI]=true),...);
+    }
+    template<Index I,Index J> FEM_EXPR_FORCE_INLINE double output_component() const {
+        constexpr auto k=offsets[I]+J;
+        constexpr auto slot=layout.map[k];
+        if constexpr(slot==detail::none)return layout.constants[k];
+        else return output_[slot];
+    }
+    template<Index I,class S,Index... J> void expand_output(Tensor<S>& r,std::index_sequence<J...>) const {
+        ((r[J]=output_component<I,J>()),...);
+    }
 public:
     static constexpr Index graph_nodes=program.count;
     static constexpr Index workspace_size=FullPlan::value.workspace_size;
@@ -220,6 +264,20 @@ public:
         for(Index j=0;j<std::tuple_element_t<I,OutputTuple>::size;++j){auto k=offsets[I]+j;auto slot=layout.map[k];r[j]=slot==detail::none?layout.constants[k]:output_[slot];}return r;
     }
     template<Expr R> auto get(R) const {return get<detail::type_index<R,E...>()>();}
+    template<bool Reuse=true> void evaluate_local(){evaluate_local_impl<Reuse>(std::make_index_sequence<output_count>{});}
+    template<bool Reuse=true,Expr... R> requires(sizeof...(R)>0) void evaluate_local(R...){
+        evaluate_local_impl<Reuse>(std::index_sequence<detail::type_index<R,E...>()...>{});
+    }
+    template<Index I> auto get_unrolled() const {
+        static_assert(I<output_count);if(!valid_[I])throw std::logic_error("output not evaluated or invalidated");
+        using S=typename std::tuple_element_t<I,OutputTuple>::shape;
+        Tensor<S> r;
+        expand_output<I>(r,std::make_index_sequence<S::size>{});return r;
+    }
+    template<Expr R> auto get_unrolled(R) const {return get_unrolled<detail::type_index<R,E...>()>();}
+    template<Index I> static constexpr Index ssa_workspace_size=PlanImpl<false,I>::value.workspace_size;
 };
 template<class... V,class... E> constexpr auto compile(Inputs<V...>,Outputs<E...>){return Kernel<Inputs<V...>,Outputs<E...>>{};}
 }
+
+#undef FEM_EXPR_FORCE_INLINE

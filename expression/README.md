@@ -9,3 +9,17 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 ./build-bench/bin/FEMaster --benchmark-solid
 Running without arguments runs this benchmark with 100000 evaluations per path per round. An input deck argument still selects the regular solver.
 
 Four paths: split expression evaluation, fused expression evaluation, current C3D8 kinematic helpers with the geometric assembly loop, and an independently written fixed-size Eigen implementation with shared gradients. All produce E, B, unweighted geometric stiffness, and detJ; no material law, quadrature weighting or global assembly. All inputs vary over 64 deterministic cases, full dense outputs are materialized and compared componentwise before timing. Each path gets 1024 warmup calls, seven timed rounds, rotated execution order, and a median/min/max summary. The existing path includes FEMaster's original determinant checks; the other two implementations assume the valid geometry verified by the reference. All input binding and output conversion is included; constructing the case set and numerical validation are not timed. No performance claim until measured on the target machine.
+
+## Ablation paths
+Run all eleven paths by default, or select a single path:
+```sh
+taskset -c 0 ./build-bench/bin/FEMaster --benchmark-solid 1000000 expression_ssa
+```
+The seven new paths are expression_unrolled, expression_inline, expression_ssa,
+expression_factored, expression_staged, expression_hybrid, expression_pullback.
+The first three isolate output expansion, local forced-inline evaluation and
+unique temporary slots. The factored path uses F = I + u^T grad. The staged path
+separates geometry and strain; hybrid evaluates geometry with a typed Eigen DAG.
+Pullback uses the affine F(u) chain rule and symbolic local strain derivatives.
+Stage boundaries are explicit, not automatically selected by a general compiler.
+Single-path runs still validate against FEMaster on all 64 cases before timing.
