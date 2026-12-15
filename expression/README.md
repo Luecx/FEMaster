@@ -53,3 +53,22 @@ specific to homogeneous quadratic Cartesian kinematics, not a generic compiler
 pass. Sixteen cases include warped geometry, small/large rotations and a finite
 rigid rotation; all output components and a directional finite difference of the
 full tangent are checked before timing. Production shell evaluation is unchanged.
+
+## Shell reference-cache ablation
+The shell benchmark now runs native, cached, stateless and compact modes.
+```sh
+taskset -c 0 ./build-bench/bin/FEMaster --benchmark-shell 100000
+taskset -c 0 ./build-bench/bin/FEMaster --benchmark-shell 100000 stateless
+```
+The cached path retains the original quadratic coefficient cache. Stateless
+rebuilds the symbolic quadratic forms and reference transformations on each
+evaluation in fixed-size per-evaluator scratch, with no additional numeric
+element cache. Compact retains only eight 8x8 linear reference maps per element
+and rebuilds the quadratic forms. Both new paths transform whole forms instead
+of calling the MITC interpolation for each coefficient. All paths still share
+the existing native reference geometry cache; this is an ablation of the
+additional expression cache, not of all persistent FEMaster geometry.
+Selected stateless mode allocates neither cached nor compact coefficients per
+case. The existing expression alias selects cached. All selected expression
+paths undergo full componentwise and directional finite difference checks.
+Reported workspace size excludes temporary stack allocations.

@@ -42,16 +42,25 @@ struct Result {
     Vec24 force, drill_force;
     explicit Result(std::size_t n):E(n),B(n){}
 };
+constexpr std::size_t nip=4,ntie=4;
 struct ReferenceKernel {
-    std::vector<std::array<Quad<8>,8>> H;
-    std::vector<Vec8> offset;
-    std::vector<Quad<12>> drill;
+    std::array<std::array<Quad<8>,8>,nip> H;
+    std::array<Vec8,nip> offset;
+    std::array<Quad<12>,nip> drill;
+};
+// Store only the pointwise linear reference maps, not quadratic operators.
+// Sixteen coefficients per in-plane map would be redundant; the full small
+// matrices are used here for clarity. This is additional to native geometry.
+struct CompactReference {
+    std::array<Mat8,ntie> deskew;
+    std::array<Mat8,nip> local;
 };
 struct Case {
     Element element{0,std::array<Index,4>{0,1,2,3}};
     Vec24 q;
     Mat8 C;
-    ReferenceKernel expression;
+    std::unique_ptr<ReferenceKernel> expression;
+    std::unique_ptr<CompactReference> compact;
 };
 template<class D> auto vector_tensor(const Eigen::MatrixBase<D>& v){
     ex::Tensor<ex::Shape<D::RowsAtCompileTime>> out;
@@ -94,10 +103,10 @@ template<int M> double value(const Quad<M>& h,const Rows<M>& y){
 ReferenceKernel compile_reference(const Shell& e){
     const auto& ref=e.reference_data();
     const auto count=ref.ip_points.size();
+    if(count!=nip||ref.tying_points.size()!=ntie)throw std::runtime_error("unexpected MITC4 quadrature");
     ReferenceKernel out;
-    out.H.resize(count); out.offset.resize(count); out.drill.resize(count);
-    std::vector<Raw> tie;
-    for(const auto& p:ref.tying_points)tie.push_back(raw_coefficients(p));
+    std::array<Raw,ntie> tie;
+    for(std::size_t j=0;j<ntie;++j)tie[j]=raw_coefficients(ref.tying_points[j]);
     std::vector<Vec8> samples(tie.size());
     Shell::EvaluationData data;
     data.tying_strain_nat=Shell::Span<Vec8>(samples);
@@ -121,6 +130,50 @@ ReferenceKernel compile_reference(const Shell& e){
         out.drill[ip]=drilling_coefficients(p);
     }
     return out;
+}
+// Generic linear transformation of a set of quadratic coefficients. All
+// operations are on small symmetric coefficient matrices, not on element DOFs.
+template<int M> using Forms=std::array<Quad<M>,8>;
+template<int M> Forms<M> transform_forms(const Mat8& T,const Forms<M>& h){
+    Forms<M> out;
+    for(int m=0;m<8;++m){
+        out[m].setZero();
+        for(int j=0;j<8;++j)if(T(m,j)!=0.0)out[m].noalias()+=T(m,j)*h[j];
+    }
+    return out;
+}
+CompactReference compact_reference(const Shell& e){
+    CompactReference out;
+    const auto& ref=e.reference_data();
+    for(std::size_t j=0;j<ntie;++j)
+        out.deskew[j]=e.director_deskew_natural_transform(ref.tying_points[j]);
+    // Obtain the exact native linear map by applying it to unit vectors.
+    for(std::size_t ip=0;ip<nip;++ip)
+        for(int j=0;j<8;++j){
+            Vec8 v=Vec8::Unit(j);
+            e.transform_strain_to_local(ref.ip_points[ip],v,nullptr);
+            out.local[ip].col(j)=v;
+        }
+    return out;
+}
+// Unlike the original coefficient-by-coefficient MITC mapping, transform
+// entire quadratic forms. This uses the same MITC4 linear interpolation as
+// the production element. All arrays are fixed-size, no heap allocations.
+void prepare_reference(const Shell& e,const CompactReference& maps,ReferenceKernel& out){
+    const auto& ref=e.reference_data();
+    std::array<Raw,ntie> tie;
+    for(std::size_t j=0;j<ntie;++j)
+        tie[j]=transform_forms<8>(maps.deskew[j],raw_coefficients(ref.tying_points[j]));
+    Rows<8> y0;y0.template topRows<4>()=ref.X;y0.template bottomRows<4>()=ref.d0;
+    for(std::size_t ip=0;ip<nip;++ip){
+        const auto& p=ref.ip_points[ip];
+        auto h=raw_coefficients(p);
+        h[6]=0.5*((1.0-p.s)*tie[0][6]+(1.0+p.s)*tie[1][6]);
+        h[7]=0.5*((1.0-p.r)*tie[2][7]+(1.0+p.r)*tie[3][7]);
+        out.H[ip]=transform_forms<8>(maps.local[ip],h);
+        for(int m=0;m<8;++m)out.offset[ip](m)=value<8>(out.H[ip][m],y0);
+        out.drill[ip]=drilling_coefficients(p);
+    }
 }
 void init(Case& c,std::size_t i){
     auto ref=std::make_unique<Shell::ReferenceData>();
@@ -163,7 +216,7 @@ void init(Case& c,std::size_t i){
             c.q.template segment<3>(6*a+3)=theta;
         }
     }
-    c.expression=compile_reference(c.element);
+    // Cache allocation is controlled by benchmark mode, not by element initialization.
 }
 struct State {
     Shell::CurrentState state;
@@ -276,10 +329,9 @@ template<int Fields> struct NodalMap {
         }
     }
 };
-void expression_run(const Case& c,const Vec24& q,Result& out){
+void expression_run(const Case& c,const Vec24& q,Result& out,const ReferenceKernel& compiled){
     const auto state=state_at(c,q);
     const auto& ref=c.element.reference_data();
-    const auto& compiled=c.expression;
     NodalMap<2> map(state);
     for(int a=0;a<4;++a)map.rotated(1,a,ref.d0.row(a).transpose());
     Quad<8> total=Quad<8>::Zero();
@@ -319,6 +371,23 @@ void expression_run(const Case& c,const Vec24& q,Result& out){
     out.force+=out.drill_force;
     out.tangent=out.material+out.geometric+out.drilling;
 }
+// The workspace belongs to the evaluator/thread, never to an element.
+// Both stateless modes overwrite it on every call, regardless of element ID.
+struct ExpressionWorkspace {
+    ReferenceKernel scratch;
+    void cached(const Case& c,const Vec24& q,Result& out){
+        expression_run(c,q,out,*c.expression);
+    }
+    void stateless(const Case& c,const Vec24& q,Result& out){
+        const auto maps=compact_reference(c.element);
+        prepare_reference(c.element,maps,scratch);
+        expression_run(c,q,out,scratch);
+    }
+    void compact(const Case& c,const Vec24& q,Result& out){
+        prepare_reference(c.element,*c.compact,scratch);
+        expression_run(c,q,out,scratch);
+    }
+};
 template<class A,class B> void check(const Eigen::MatrixBase<A>& a,const Eigen::MatrixBase<B>& b,double& error,const char* name){
     if(!a.allFinite()||!b.allFinite())throw std::runtime_error(std::string("nonfinite ")+name);
     const double e=(a-b).cwiseAbs().maxCoeff();
@@ -348,7 +417,7 @@ namespace fem::benchmark {
 int shell_expression(int argc,char** argv){
     try{
         std::size_t n=10000;
-        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression]");
+        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact]");
         if(argc>=3){
             const std::string arg=argv[2];
             if(arg.empty()||arg.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("invalid element count");
@@ -357,66 +426,84 @@ int shell_expression(int argc,char** argv){
             n=static_cast<std::size_t>(v);
         }
         const std::string mode=argc==4?argv[3]:"all";
-        if(mode!="all"&&mode!="native"&&mode!="expression")throw std::runtime_error("invalid shell benchmark mode");
+        const std::string selected=mode=="expression"?"cached":mode;
+        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact"};
+        constexpr const char* modes[]={"native","cached","stateless","compact"};
+        auto active=[&](int p){return selected=="all"||selected==modes[p];};
+        if(!active(0)&&!active(1)&&!active(2)&&!active(3))throw std::runtime_error("invalid shell benchmark mode");
         Eigen::setNbThreads(1);
         std::array<Case,cases_count> cases;
         const auto setup=std::chrono::steady_clock::now();
         for(std::size_t i=0;i<cases.size();++i)init(cases[i],i);
+        for(auto& c:cases){
+            if(active(1))c.expression=std::make_unique<ReferenceKernel>(compile_reference(c.element));
+            if(active(3))c.compact=std::make_unique<CompactReference>(compact_reference(c.element));
+        }
         const auto setup_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-setup).count();
         const auto& ref=cases[0].element.reference_data();
         const auto ips=ref.ip_points.size();
         NativeWorkspace native(ips,ref.tying_points.size());
         Result a(ips),b(ips);
-        std::array<double,8> err{};
-        for(const auto& c:cases){
-            native.run(c,c.q,a);expression_run(c,c.q,b);
-            for(std::size_t ip=0;ip<ips;++ip){
-                check(a.E[ip],b.E[ip],err[0],"strain");check(a.B[ip],b.B[ip],err[1],"B");
+        ExpressionWorkspace expr;
+        auto run=[&](int p,const Case& c,const Vec24& q,Result& out){
+            switch(p){
+                case 0:native.run(c,q,out);break;
+                case 1:expr.cached(c,q,out);break;
+                case 2:expr.stateless(c,q,out);break;
+                case 3:expr.compact(c,q,out);break;
             }
-            check(a.material,b.material,err[2],"material");check(a.geometric,b.geometric,err[3],"geometric");
-            check(a.drilling,b.drilling,err[4],"drilling");check(a.force,b.force,err[5],"force");
-            check(a.drill_force,b.drill_force,err[6],"drill force");check(a.tangent,b.tangent,err[7],"tangent");
-        }
-        // Independent directional finite difference of the entire internal force.
-        double fd=0;
-        for(const auto& c:cases){
-            Vec24 v;for(int i=0;i<24;++i)v(i)=std::sin(0.7*i+0.4);v.normalize();
-            constexpr double h=1e-6;
-            expression_run(c,c.q,a);
-            const Vec24 exact=a.tangent*v;
-            expression_run(c,c.q+h*v,b);const Vec24 plus=b.force;
-            expression_run(c,c.q-h*v,b);const Vec24 minus=b.force;
-            const Vec24 numerical=(plus-minus)/(2*h);
-            fd=std::max(fd,(exact-numerical).norm()/(1.0+exact.norm()));
-        }
-        if(fd>2e-7)throw std::runtime_error("directional tangent finite difference failed");
+        };
         std::cout<<"MITC4FRT full-element benchmark FP64 single thread\n"
                  <<"elements="<<n<<" repeats="<<repeats<<" cases="<<cases_count<<" IP/element="<<ips
                  <<" tying="<<ref.tying_points.size()<<" reference_setup_ms="<<setup_ms<<"\n"
-                 <<"PASS max abs E/B/Kmat/Kgeo/Kdrill/f/fdrill/K:";
-        for(double e:err)std::cout<<" "<<std::scientific<<e;
-        std::cout<<"\nPASS directional tangent relative error="<<fd<<"\n";
-        std::array<std::array<double,repeats>,2> times{};
+                 <<"additional_cache_bytes_per_element: cached="<<sizeof(ReferenceKernel)
+                 <<" stateless=0 compact="<<sizeof(CompactReference)<<"\n"
+                 <<"expression_coefficient_workspace_bytes_per_thread="<<sizeof(ExpressionWorkspace)
+                 <<" (excludes automatic temporaries and common native reference geometry)\n";
+        for(int p=1;p<4;++p)if(active(p)){
+            std::array<double,8> err{};
+            double fd=0;
+            for(const auto& c:cases){
+                native.run(c,c.q,a);run(p,c,c.q,b);
+                for(std::size_t ip=0;ip<ips;++ip){
+                    check(a.E[ip],b.E[ip],err[0],"strain");check(a.B[ip],b.B[ip],err[1],"B");
+                }
+                check(a.material,b.material,err[2],"material");check(a.geometric,b.geometric,err[3],"geometric");
+                check(a.drilling,b.drilling,err[4],"drilling");check(a.force,b.force,err[5],"force");
+                check(a.drill_force,b.drill_force,err[6],"drill force");check(a.tangent,b.tangent,err[7],"tangent");
+                Vec24 v;for(int i=0;i<24;++i)v(i)=std::sin(0.7*i+0.4);v.normalize();
+                constexpr double h=1e-6;
+                const Vec24 exact=b.tangent*v;
+                run(p,c,c.q+h*v,b);const Vec24 plus=b.force;
+                run(p,c,c.q-h*v,b);const Vec24 minus=b.force;
+                fd=std::max(fd,(exact-(plus-minus)/(2*h)).norm()/(1.0+exact.norm()));
+            }
+            if(fd>2e-7)throw std::runtime_error("directional tangent finite difference failed");
+            std::cout<<"PASS "<<names[p]<<" max abs E/B/Kmat/Kgeo/Kdrill/f/fdrill/K:";
+            for(double e:err)std::cout<<" "<<std::scientific<<e;
+            std::cout<<"\nPASS "<<names[p]<<" directional tangent relative error="<<fd<<"\n";
+        }
+        std::array<std::array<double,repeats>,4> times{};
         for(std::size_t r=0;r<repeats;++r){
-            for(int j=0;j<2;++j){
-                const int p=(j+r)%2;
-                if((mode=="native"&&p!=0)||(mode=="expression"&&p!=1))continue;
-                const auto m=p==0?measure([&](const Case& c,const Vec24& q,Result& out){native.run(c,q,out);},cases,a,n)
-                                 :measure(expression_run,cases,b,n);
+            for(int j=0;j<4;++j){
+                const int p=(j+r)%4;
+                if(!active(p))continue;
+                const auto m=measure([&](const Case& c,const Vec24& q,Result& out){run(p,c,q,out);},cases,b,n);
                 times[p][r]=m.first;
-                std::cout<<"round="<<r+1<<" "<<(p==0?"frt_native":"frt_expression")
+                std::cout<<"round="<<r+1<<" "<<names[p]
                          <<" ns/element="<<std::fixed<<std::setprecision(2)<<m.first
                          <<" ns/ip="<<m.first/ips<<" checksum="<<std::setprecision(12)<<m.second<<"\n";
             }
         }
         for(auto& t:times)std::sort(t.begin(),t.end());
         std::cout<<"MEDIAN (lower is better)\n";
-        for(int p=0;p<2;++p){
-            if((mode=="native"&&p!=0)||(mode=="expression"&&p!=1))continue;
-            std::cout<<(p==0?"frt_native":"frt_expression")<<" ns/element="<<std::fixed<<std::setprecision(2)<<times[p][repeats/2]
-                     <<" min="<<times[p].front()<<" max="<<times[p].back()<<"\n";
+        for(int p=0;p<4;++p){
+            if(!active(p))continue;
+            std::cout<<names[p]<<" ns/element="<<std::fixed<<std::setprecision(2)<<times[p][repeats/2]
+                     <<" min="<<times[p].front()<<" max="<<times[p].back();
+            if(active(0))std::cout<<" speedup_vs_native="<<times[0][repeats/2]/times[p][repeats/2]<<"x";
+            std::cout<<"\n";
         }
-        if(mode=="all")std::cout<<"speedup_native_over_expression="<<times[0][repeats/2]/times[1][repeats/2]<<"x\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<"Shell benchmark failed: "<<e.what()<<"\n";return 1;}
 }
