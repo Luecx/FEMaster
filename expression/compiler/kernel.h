@@ -185,6 +185,46 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         (run_chunk<P,C*chunk>(std::make_index_sequence<((P::value.count-C*chunk)<chunk?(P::value.count-C*chunk):chunk)>{}),...);
     }
     template<Index... I> void evaluate_all(std::index_sequence<I...>){evaluate<I...>();}
+    template<class P> static consteval auto reciprocal_plan(){
+        // All SSA destinations are unique; denominator slots therefore identify values.
+        std::array<Index,P::value.workspace_size> counts{};
+        std::array<Index,P::value.workspace_size> index{};
+        index.fill(P::value.workspace_size);
+        for(auto s:P::value.steps)if(s.op==Op::div)++counts[s.b];
+        Index n=0;
+        for(Index i=0;i<counts.size();++i)if(counts[i]>1)index[i]=n++;
+        return std::pair{index,n};
+    }
+    template<class P> struct ReciprocalPlan {
+        static constexpr auto plan=reciprocal_plan<P>();
+        static constexpr auto first=[] {
+            std::array<Index,plan.second> r{};
+            r.fill(P::value.count);
+            for(Index i=0;i<P::value.count;++i){
+                auto s=P::value.steps[i];
+                if(s.op==Op::div && plan.first[s.b]!=P::value.workspace_size){
+                    auto j=plan.first[s.b];if(r[j]==P::value.count)r[j]=i;
+                }
+            }
+            return r;
+        }();
+    };
+    template<class P,Index I,class W,class R> FEM_EXPR_FORCE_INLINE void reciprocal_step(W& w,R& r){
+        constexpr auto s=P::value.steps[I];
+        if constexpr(s.op==Op::div){
+            constexpr auto j=ReciprocalPlan<P>::plan.first[s.b];
+            if constexpr(j!=P::value.workspace_size){
+                if constexpr(ReciprocalPlan<P>::first[j]==I)r[j]=1.0/w[s.b];
+                w[s.dst]=w[s.a]*r[j];
+            }else w[s.dst]=w[s.a]/w[s.b];
+        }else local_step<P,I>(w);
+    }
+    template<class P,Index Start,class W,class R,Index... J>
+    FEM_EXPR_FORCE_INLINE void reciprocal_chunk(W& w,R& r,std::index_sequence<J...>){(reciprocal_step<P,Start+J>(w,r),...);}
+    template<class P,class W,class R,Index... C>
+    FEM_EXPR_FORCE_INLINE void reciprocal_run(W& w,R& r,std::index_sequence<C...>){
+        (reciprocal_chunk<P,C*chunk>(w,r,std::make_index_sequence<((P::value.count-C*chunk)<chunk?(P::value.count-C*chunk):chunk)>{}),...);
+    }
     template<class P,Index I,class W> FEM_EXPR_FORCE_INLINE void local_step(W& w){
         constexpr auto s=P::value.steps[I];
         if constexpr(s.op==Op::constant)w[s.dst]=s.value;
@@ -213,6 +253,26 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         local_gather<P>(w,std::make_index_sequence<P::gather.size()>{});
         ((valid_[OI]=true),...);
     }
+    // Direct dense output path: write from SSA workspace without compact gather.
+    template<Index I,Index J,class P,class W> static FEM_EXPR_FORCE_INLINE double direct_component(const W& w){
+        constexpr auto root=program.roots[offsets[I]+J];
+        constexpr auto node=program.nodes[root];
+        if constexpr(node.op==Op::constant)return node.value;
+        else {
+            constexpr auto slot=layout.map[offsets[I]+J];
+            constexpr auto source=[] {
+                for(Index n=0;n<P::gather.size();++n)if(P::destination[n]==slot)return P::gather[n];
+                throw "missing output";
+            }();
+            return w[source];
+        }
+    }
+    template<Index I,class P,class W,Index... J> static FEM_EXPR_FORCE_INLINE void direct_store(const W& w,double* dst,std::index_sequence<J...>){
+        ((dst[J]=direct_component<I,J,P>(w)),...);
+    }
+    template<class P,class W,Index... I> static FEM_EXPR_FORCE_INLINE void direct_all(const W& w,const std::array<double*,output_count>& dst,std::index_sequence<I...>){
+        (direct_store<I,P>(w,dst[I],std::make_index_sequence<std::tuple_element_t<I,OutputTuple>::size>{}),...);
+    }
     template<Index I,Index J> FEM_EXPR_FORCE_INLINE double output_component() const {
         constexpr auto k=offsets[I]+J;
         constexpr auto slot=layout.map[k];
@@ -229,6 +289,10 @@ public:
     template<Index... OI> static constexpr Index steps=Plan<OI...>::value.count;
     template<Index... OI> static constexpr Index scratch_size=Plan<OI...>::value.workspace_size;
     static constexpr Index stored_output_components=layout.count;
+    template<Index I,Index A,Index B> static constexpr bool identical_components=[] {
+        static_assert(I<output_count && A<std::tuple_element_t<I,OutputTuple>::size && B<std::tuple_element_t<I,OutputTuple>::size);
+        return program.roots[offsets[I]+A]==program.roots[offsets[I]+B];
+    }();
     template<Index I> static constexpr auto sparsity=[] {
         static_assert(I<output_count);
         std::array<bool,std::tuple_element_t<I,OutputTuple>::size> r{};
@@ -264,6 +328,29 @@ public:
         for(Index j=0;j<std::tuple_element_t<I,OutputTuple>::size;++j){auto k=offsets[I]+j;auto slot=layout.map[k];r[j]=slot==detail::none?layout.constants[k]:output_[slot];}return r;
     }
     template<Expr R> auto get(R) const {return get<detail::type_index<R,E...>()>();}
+    // Stateless with respect to the cached outputs: always evaluates, never
+    // marks get() outputs valid. Each destination is a dense row-major buffer.
+    // Destinations must be disjoint and sized for the declared output shapes.
+    template<bool Reuse=false> void evaluate_into(const std::array<double*,output_count>& dst){
+        using P=typename AllPlan<Reuse,std::make_index_sequence<output_count>>::type;
+        constexpr auto& p=P::value;
+        if((bound_&p.required)!=p.required)throw std::logic_error("unbound expression input");
+        std::array<double,p.workspace_size> w;
+        local_run<P>(w,std::make_index_sequence<(p.count+chunk-1)/chunk>{});
+        direct_all<P>(w,dst,std::make_index_sequence<output_count>{});
+    }
+    // Algebraic finite regular-domain optimization, not strict IEEE equivalence.
+    // Only repeated denominators are replaced by a shared reciprocal.
+    void evaluate_into_reciprocal(const std::array<double*,output_count>& dst){
+        using P=typename AllPlan<false,std::make_index_sequence<output_count>>::type;
+        constexpr auto& p=P::value;
+        if((bound_&p.required)!=p.required)throw std::logic_error("unbound expression input");
+        std::array<double,p.workspace_size> w;
+        std::array<double,ReciprocalPlan<P>::plan.second> r;
+        reciprocal_run<P>(w,r,std::make_index_sequence<(p.count+chunk-1)/chunk>{});
+        direct_all<P>(w,dst,std::make_index_sequence<output_count>{});
+    }
+    static constexpr Index shared_reciprocals=ReciprocalPlan<typename AllPlan<false,std::make_index_sequence<output_count>>::type>::plan.second;
     template<bool Reuse=true> void evaluate_local(){evaluate_local_impl<Reuse>(std::make_index_sequence<output_count>{});}
     template<bool Reuse=true,Expr... R> requires(sizeof...(R)>0) void evaluate_local(R...){
         evaluate_local_impl<Reuse>(std::index_sequence<detail::type_index<R,E...>()...>{});

@@ -1,5 +1,5 @@
 #pragma once
-#include "../../expression/examples/hybrid_hex8.h"
+#include "../../expression/examples/structured_hex8.h"
 namespace solid_bench_detail {
 namespace ex=fem::expression;
 template<class D> auto as_tensor(const Eigen::MatrixBase<D>& x) {
@@ -19,6 +19,7 @@ struct AlternativePaths {
     brick::hybrid::GeometryKernel tensor_geometry;
     brick::hybrid::KinematicsKernel tensor_kinematics;
     brick::pullback::Kernel pullback;
+    brick::structured::LocalKernel local;
     template<int Mode,class C,class R> void run(const C& c,R& r) {
         using brick::X; using brick::u; using brick::xi; using brick::S;
         if constexpr(Mode>=4 && Mode<=6) {
@@ -56,7 +57,33 @@ struct AlternativePaths {
             pullback.bind(S,c.S);
             pullback.evaluate_local<false>();
             extract(pullback,r,brick::pullback::E,brick::pullback::B,brick::pullback::G);
-        } else static_assert(Mode>=4 && Mode<=10,"invalid alternative path");
+        } else if constexpr(Mode==11 || Mode==12){
+            original.bind(X,c.X); original.bind(u,c.u); original.bind(xi,c.xi); original.bind(S,c.S);
+            const std::array<double*,4> dst{r.E.values.data(),r.B.values.data(),r.G.values.data(),&r.det};
+            if constexpr(Mode==11)original.evaluate_into(dst);
+            else original.evaluate_into_reciprocal(dst);
+        } else if constexpr(Mode==13){
+            factored.bind(X,c.X); factored.bind(u,c.u); factored.bind(xi,c.xi); factored.bind(S,c.S);
+            factored.evaluate_into_reciprocal({r.E.values.data(),r.B.values.data(),r.G.values.data(),&r.det});
+        } else if constexpr(Mode==14 || Mode==15){
+            shape.bind(xi,c.xi); shape.evaluate_local<false>();
+            tensor_kinematics.bind(X,c.Xe); tensor_kinematics.bind(u,c.ue);
+            tensor_kinematics.bind(brick::hybrid::dN,shape.get_unrolled(brick::staged::dN));
+            tensor_kinematics.evaluate();
+            r.det=tensor_kinematics.get(brick::hybrid::detJ);
+            const auto& grad=tensor_kinematics.get(brick::hybrid::grad);
+            if constexpr(Mode==14){
+                pullback.bind(brick::pullback::F,as_tensor(tensor_kinematics.get(brick::hybrid::F)));
+                pullback.bind(brick::staged::g,as_tensor(grad)); pullback.bind(S,c.S);
+                pullback.evaluate_into({r.E.values.data(),r.B.values.data(),r.G.values.data()});
+            }else{
+                ex::Tensor<ex::Shape<6,9>> d;
+                ex::Tensor<ex::Shape<9,9>> h;
+                local.bind(brick::structured::F,as_tensor(tensor_kinematics.get(brick::hybrid::F))); local.bind(S,c.S);
+                local.evaluate_into({r.E.values.data(),d.values.data(),h.values.data()});
+                brick::structured::pullback(grad,d,h,r.B,r.G);
+            }
+        } else static_assert(Mode>=4 && Mode<=15,"invalid alternative path");
     }
 private:
     template<class C,class G,class R> void run_strain(const C& c,const G& g,R& r) {

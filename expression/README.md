@@ -23,3 +23,6 @@ separates geometry and strain; hybrid evaluates geometry with a typed Eigen DAG.
 Pullback uses the affine F(u) chain rule and symbolic local strain derivatives.
 Stage boundaries are explicit, not automatically selected by a general compiler.
 Single-path runs still validate against FEMaster on all 64 cases before timing.
+
+## Second ablation round
+Five additional dense-output paths: expression_direct (SSA direct output), expression_reciprocal (shared denominators), expression_factored_direct (factored + reciprocal + direct), expression_pullback_direct, expression_structured (symbolic local derivatives + block pullback). Previous eleven paths unchanged. The structured path asserts at compile time that the local Hessian has three identical diagonal blocks and zero off-diagonal blocks; it is specialized to affine solid kinematics. Reciprocal optimization assumes finite regular-domain inputs and is not strict IEEE equivalent. SIMD batching and compact-output assembly are separate future experiments; all current paths materialize the same dense results. Single-path perf stat includes startup, validation and warmup in the process-wide counters.

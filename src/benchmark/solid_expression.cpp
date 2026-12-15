@@ -20,8 +20,8 @@ using Mat83 = fem::StaticMatrix<8,3>;
 using Mat624 = fem::StaticMatrix<6,24>;
 using Mat8 = fem::StaticMatrix<8,8>;
 static_assert(std::is_same_v<fem::Precision,double>, "Benchmark requires DOUBLE_PRECISION");
-constexpr std::size_t ncases = 64, npaths = 11, repeats = 7;
-constexpr const char* names[npaths] = {"expression_split", "expression_fused", "femaster_existing", "eigen_fused", "expression_unrolled", "expression_inline", "expression_ssa", "expression_factored", "expression_staged", "expression_hybrid", "expression_pullback"};
+constexpr std::size_t ncases = 64, npaths = 16, repeats = 7;
+constexpr const char* names[npaths] = {"expression_split", "expression_fused", "femaster_existing", "eigen_fused", "expression_unrolled", "expression_inline", "expression_ssa", "expression_factored", "expression_staged", "expression_hybrid", "expression_pullback", "expression_direct", "expression_reciprocal", "expression_factored_direct", "expression_pullback_direct", "expression_structured"};
 
 struct Case {
     ex::Tensor<ex::Shape<8,3>> X, u;
@@ -198,7 +198,12 @@ int solid_expression(int argc,char** argv) {
             [&](const Case& c,Result& r){alt.run<7>(c,r);},
             [&](const Case& c,Result& r){alt.run<8>(c,r);},
             [&](const Case& c,Result& r){alt.run<9>(c,r);},
-            [&](const Case& c,Result& r){alt.run<10>(c,r);}};
+            [&](const Case& c,Result& r){alt.run<10>(c,r);},
+            [&](const Case& c,Result& r){alt.run<11>(c,r);},
+            [&](const Case& c,Result& r){alt.run<12>(c,r);},
+            [&](const Case& c,Result& r){alt.run<13>(c,r);},
+            [&](const Case& c,Result& r){alt.run<14>(c,r);},
+            [&](const Case& c,Result& r){alt.run<15>(c,r);}};
         std::array<std::array<double,4>,npaths> errors{};
         auto active=[&](std::size_t p){return selected==npaths || selected==p;};
         for(const auto& c:cases) {
@@ -213,7 +218,9 @@ int solid_expression(int argc,char** argv) {
                   << "original_steps=" << brick::SolidKernel::full_steps
                   << " factored_steps=" << brick::factored::Kernel::full_steps
                   << " staged_steps=" << brick::staged::GeometryKernel::full_steps << "+" << brick::staged::StrainKernel::full_steps
-                  << " pullback_steps=" << brick::pullback::Kernel::full_steps << "\n";
+                  << " pullback_steps=" << brick::pullback::Kernel::full_steps
+                  << " local_steps=" << brick::structured::LocalKernel::full_steps
+                  << " shared_reciprocals=" << brick::SolidKernel::shared_reciprocals << "\n";
         for(std::size_t p=0;p<npaths;++p) if(active(p)){
             std::cout << "PASS " << names[p] << " max_abs_error E/B/G/det:";
             for(double e:errors[p]) std::cout << ' ' << std::scientific << e;
