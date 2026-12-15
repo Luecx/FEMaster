@@ -116,3 +116,5 @@ persistent numeric element cache. The large-graph path initially uses a
 compiled compact schedule with a runtime instruction loop, not fully unrolled
 native code; prior benchmark modes remain for comparison. The compiler capacity
 and constexpr budget are increased for the full graph experiment.
+
+Scalar mode now uses the existing compile-time unrolled SSA evaluator (64-instruction template chunks, no runtime opcode dispatch). The scalar_loop mode retains the instruction loop for comparison. Both use identical symbolic expressions and inputs, with the respective existing workspace planners (SSA vs liveness reuse). No additional per-element cache. The full scalar graph and its unrolled instantiation require build validation.

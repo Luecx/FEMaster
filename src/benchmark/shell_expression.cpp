@@ -474,7 +474,7 @@ void automatic_run(const Case& c,const Vec24& q,Result& out,const ReferenceKerne
 }
 // The new path binds only the inputs of the mathematical graph.
 // Material and quadrature remain outside the expression compiler.
-struct ScalarWorkspace {
+template<bool Unrolled> struct ScalarWorkspace {
     frt_scalar::StrainKernel strain;
     frt_scalar::DrillKernel drill;
     template<class D> static auto matrix_input(const Eigen::MatrixBase<D>& x){
@@ -513,7 +513,8 @@ struct ScalarWorkspace {
             Eigen::Matrix3d P;
             P<<a*a,b*b,a*b,d*d,e*e,d*e,2*a*d,2*b*e,a*e+b*d;
             strain.bind(f::P,matrix_input(P));strain.bind(f::V,matrix_input(p.invJ));
-            strain.evaluate_schedule<0,1>();
+            if constexpr(Unrolled)strain.evaluate_local<false>(f::E,f::J);
+            else strain.evaluate_schedule<0,1>();
             const auto ev=strain.get<0>();const auto j=strain.get<1>();
             auto& E=out.E[ip];auto& B=out.B[ip];
             E=Eigen::Map<const Vec8>(ev.values.data());
@@ -522,13 +523,15 @@ struct ScalarWorkspace {
             out.force.noalias()+=w*B.transpose()*S;
             out.material.noalias()+=w*B.transpose()*c.C*B;
             strain.bind(f::S,vector_tensor(S));
-            strain.evaluate_schedule<2>();
+            if constexpr(Unrolled)strain.evaluate_local<false>(f::G);
+            else strain.evaluate_schedule<2>();
             const auto g=strain.get<2>();
             out.geometric.noalias()+=w*Eigen::Map<const Eigen::Matrix<double,24,24,Eigen::RowMajor>>(g.values.data());
             drill.bind(f::N,n);drill.bind(f::A,vector_tensor(p.basis.col(0)));
             drill.bind(f::B,vector_tensor(p.basis.col(1)));
             drill.bind(f::na,vector_tensor(p.shape_ab.col(0)));drill.bind(f::nb,vector_tensor(p.shape_ab.col(1)));
-            drill.evaluate_schedule<0,1>();
+            if constexpr(Unrolled)drill.evaluate_local<false>();
+            else drill.evaluate_schedule<0,1>();
             const auto df=drill.get<0>();const auto dk=drill.get<1>();
             const double kd=w*Shell::drill_scale*std::abs(c.C(2,2));
             out.drill_force.noalias()+=kd*Eigen::Map<const Vec24>(df.values.data());
@@ -594,7 +597,7 @@ namespace fem::benchmark {
 int shell_expression(int argc,char** argv){
     try{
         std::size_t n=10000;
-        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic|scalar]");
+        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic|scalar|scalar_loop]");
         if(argc>=3){
             const std::string arg=argv[2];
             if(arg.empty()||arg.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("invalid element count");
@@ -604,10 +607,10 @@ int shell_expression(int argc,char** argv){
         }
         const std::string mode=argc==4?argv[3]:"all";
         const std::string selected=mode=="expression"?"cached":mode;
-        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic","frt_expression_automatic","frt_expression_scalar"};
-        constexpr const char* modes[]={"native","cached","stateless","compact","generic","automatic","scalar"};
+        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic","frt_expression_automatic","frt_expression_scalar","frt_expression_scalar_loop"};
+        constexpr const char* modes[]={"native","cached","stateless","compact","generic","automatic","scalar","scalar_loop"};
         auto active=[&](int p){return selected=="all"||selected==modes[p];};
-        if(!active(0)&&!active(1)&&!active(2)&&!active(3)&&!active(4)&&!active(5)&&!active(6))throw std::runtime_error("invalid shell benchmark mode");
+        if(!active(0)&&!active(1)&&!active(2)&&!active(3)&&!active(4)&&!active(5)&&!active(6)&&!active(7))throw std::runtime_error("invalid shell benchmark mode");
         Eigen::setNbThreads(1);
         std::array<Case,cases_count> cases;
         const auto setup=std::chrono::steady_clock::now();
@@ -622,7 +625,8 @@ int shell_expression(int argc,char** argv){
         NativeWorkspace native(ips,ref.tying_points.size());
         Result a(ips),b(ips);
         ExpressionWorkspace expr;
-        ScalarWorkspace scalar;
+        ScalarWorkspace<true> scalar;
+        ScalarWorkspace<false> scalar_loop;
         auto run=[&](int p,const Case& c,const Vec24& q,Result& out){
             switch(p){
                 case 0:native.run(c,q,out);break;
@@ -632,19 +636,20 @@ int shell_expression(int argc,char** argv){
                 case 4:expr.generic(c,q,out);break;
                 case 5:expr.automatic(c,q,out);break;
                 case 6:scalar.run(c,q,out);break;
+                case 7:scalar_loop.run(c,q,out);break;
             }
         };
         std::cout<<"MITC4FRT full-element benchmark FP64 single thread\n"
                  <<"elements="<<n<<" repeats="<<repeats<<" cases="<<cases_count<<" IP/element="<<ips
                  <<" tying="<<ref.tying_points.size()<<" reference_setup_ms="<<setup_ms<<"\n"
                  <<"additional_cache_bytes_per_element: cached="<<sizeof(ReferenceKernel)
-                 <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0 scalar=0"<<"\n"
+                 <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0 scalar=0 scalar_loop=0"<<"\n"
                  <<"scalar_graph_nodes="<<frt_scalar::StrainKernel::graph_nodes<<"/"<<frt_scalar::DrillKernel::graph_nodes
                  <<" scalar_steps="<<frt_scalar::StrainKernel::full_steps<<"/"<<frt_scalar::DrillKernel::full_steps
-                 <<" scalar_kernel_bytes="<<sizeof(ScalarWorkspace)<<"\n"
+                 <<" scalar_kernel_bytes="<<sizeof(ScalarWorkspace<true>)<<"\n"
                  <<"expression_coefficient_workspace_bytes_per_thread="<<sizeof(ExpressionWorkspace)
                  <<" (excludes automatic temporaries and common native reference geometry)\n";
-        for(int p=1;p<7;++p)if(active(p)){
+        for(int p=1;p<8;++p)if(active(p)){
             std::array<double,8> err{};
             double fd=0;
             for(const auto& c:cases){
@@ -667,10 +672,10 @@ int shell_expression(int argc,char** argv){
             for(double e:err)std::cout<<" "<<std::scientific<<e;
             std::cout<<"\nPASS "<<names[p]<<" directional tangent relative error="<<fd<<"\n";
         }
-        std::array<std::array<double,repeats>,7> times{};
+        std::array<std::array<double,repeats>,8> times{};
         for(std::size_t r=0;r<repeats;++r){
-            for(int j=0;j<7;++j){
-                const int p=(j+r)%7;
+            for(int j=0;j<8;++j){
+                const int p=(j+r)%8;
                 if(!active(p))continue;
                 const auto m=measure([&](const Case& c,const Vec24& q,Result& out){run(p,c,q,out);},cases,b,n);
                 times[p][r]=m.first;
@@ -681,7 +686,7 @@ int shell_expression(int argc,char** argv){
         }
         for(auto& t:times)std::sort(t.begin(),t.end());
         std::cout<<"MEDIAN (lower is better)\n";
-        for(int p=0;p<7;++p){
+        for(int p=0;p<8;++p){
             if(!active(p))continue;
             std::cout<<names[p]<<" ns/element="<<std::fixed<<std::setprecision(2)<<times[p][repeats/2]
                      <<" min="<<times[p].front()<<" max="<<times[p].back();
