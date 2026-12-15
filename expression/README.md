@@ -88,3 +88,16 @@ fully automatic heterogeneous DAG with arbitrary nonlinear primitives.
 The solid expression_generic path is a direct mathematical expression with
 automatic B/G, equivalent to the prior factored-direct path; it is a
 readability/control baseline rather than a new optimization.
+
+## Unified differentiation API experiment
+New shell mode automatic. The three-argument compile(inputs(parameters...),
+outputs(f), wrt(state)) chooses a homogeneous-quadratic backend automatically
+when certified by the DAG, otherwise falls back to the symbolic value/Jacobian/
+component Hessian kernel. The coefficient extraction API is available only
+for certified homogeneous quadratic expressions. The tensor-level field
+compiler lowers position_field and rotate_field descriptors into a generic
+local nonlinear pullback. The shell still uses an explicit staging boundary
+between reference-form generation and local field mapping, and the SO(3)
+provider is external. This is a staged compiler API, not yet arbitrary
+nonlinear scalar DAG lowering. No persistent additional numeric element cache.
+Old paths retained for ablation, production code untouched.

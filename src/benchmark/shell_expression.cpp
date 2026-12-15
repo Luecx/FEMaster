@@ -6,6 +6,9 @@
 #include "../../expression/compiler/quadratic.h"
 #include "../../expression/compiler/pullback.h"
 #include "../../expression/nodes/rotation.h"
+#include "../../expression/compiler/differential.h"
+#include "../../expression/compiler/mapped.h"
+#include "../../expression/compiler/linear.h"
 #include <Eigen/Dense>
 #include <array>
 #include <vector>
@@ -138,12 +141,7 @@ ReferenceKernel compile_reference(const Shell& e){
 // operations are on small symmetric coefficient matrices, not on element DOFs.
 template<int M> using Forms=std::array<Quad<M>,8>;
 template<int M> Forms<M> transform_forms(const Mat8& T,const Forms<M>& h){
-    Forms<M> out;
-    for(int m=0;m<8;++m){
-        out[m].setZero();
-        for(int j=0;j<8;++j)if(T(m,j)!=0.0)out[m].noalias()+=T(m,j)*h[j];
-    }
-    return out;
+    return ex::linear_map<M,8,8>(T,h);
 }
 CompactReference compact_reference(const Shell& e){
     CompactReference out;
@@ -198,6 +196,24 @@ Quad<12> generic_drill(const Point& p){
     k.bind(f::nb,vector_tensor(p.shape_ab.col(1)));
     k.bind(f::n,vector_tensor(p.shape));
     std::array<Quad<12>,1> out;k.evaluate(out);return out[0];
+}
+// The element describes the function and its independent variable only.
+// The compiler selects the certified homogeneous quadratic backend.
+Raw automatic_raw(const Point& p){
+    namespace f=frt_expression::compatible;
+    auto k=ex::compile(ex::inputs(f::nr,f::ns,f::n),ex::outputs(f::strain),ex::wrt(f::y));
+    k.bind(f::nr,vector_tensor(p.shape_rs.col(0)));
+    k.bind(f::ns,vector_tensor(p.shape_rs.col(1)));
+    k.bind(f::n,vector_tensor(p.shape));
+    Raw out;k.coefficients(out);return out;
+}
+Quad<12> automatic_drill(const Point& p){
+    namespace f=frt_expression::drilling;
+    auto k=ex::compile(ex::inputs(f::na,f::nb,f::n),ex::outputs(f::gamma),ex::wrt(f::y));
+    k.bind(f::na,vector_tensor(p.shape_ab.col(0)));
+    k.bind(f::nb,vector_tensor(p.shape_ab.col(1)));
+    k.bind(f::n,vector_tensor(p.shape));
+    std::array<Quad<12>,1> out;k.coefficients(out);return out[0];
 }
 void init(Case& c,std::size_t i){
     auto ref=std::make_unique<Shell::ReferenceData>();
@@ -406,6 +422,55 @@ void expression_run(const Case& c,const Vec24& q,Result& out,const ReferenceKern
     out.force+=out.drill_force;
     out.tangent=out.material+out.geometric+out.drilling;
 }
+// Only the mathematical fields and potentials are specified here.
+// The compiler constructs their derivative map; no element-level J/H chain rule.
+struct FieldContext {
+    const State& s;
+    Vec3 position(int n)const{return s.state.x.row(n).transpose();}
+    const Rotation& rotation(int n)const{return s.rotations[n];}
+    int dof(int n,int offset)const{return 6*n+offset;}
+};
+void automatic_run(const Case& c,const Vec24& q,Result& out,const ReferenceKernel& compiled){
+    const auto state=state_at(c,q);
+    const auto& ref=c.element.reference_data();
+    const FieldContext context{state};
+    const auto x=ex::position_field();
+    const auto d=ex::rotate_field([&](int n){return ref.d0.row(n).transpose();});
+    const auto map=ex::compile<4,24>(ex::concatenate_fields(x,d),context);
+    Quad<8> total=Quad<8>::Zero();
+    out.material.setZero();out.geometric.setZero();out.force.setZero();
+    out.drilling.setZero();out.drill_force.setZero();
+    for(std::size_t ip=0;ip<ref.ip_points.size();++ip){
+        const auto& p=ref.ip_points[ip];
+        const double w=p.w*p.detJ;
+        const auto& H=compiled.H[ip];
+        auto& E=out.E[ip];auto& B=out.B[ip];
+        for(int m=0;m<8;++m){
+            const auto e=map.evaluate(H[m]);
+            E(m)=e.value-compiled.offset[ip](m);
+            B.row(m)=e.gradient.transpose();
+        }
+        const Vec8 S=c.C*E;
+        out.force.noalias()+=w*B.transpose()*S;
+        out.material.noalias()+=w*B.transpose()*c.C*B;
+        for(int m=0;m<8;++m)total.noalias()+=w*S(m)*H[m];
+        const auto a1=ex::rotate_field([&](int){return p.basis.col(0);});
+        const auto a2=ex::rotate_field([&](int){return p.basis.col(1);});
+        const auto drill=ex::compile<4,24>(ex::concatenate_fields(x,a1,a2),context);
+        const auto& Hd=compiled.drill[ip];
+        const auto e=drill.evaluate(Hd);
+        const double gamma=e.value;
+        const Vec24 Bd=e.gradient;
+        const double kd=w*Shell::drill_scale*std::abs(c.C(2,2));
+        out.drill_force.noalias()+=kd*gamma*Bd;
+        out.drilling.noalias()+=kd*Bd*Bd.transpose();
+        drill.add_hessian(Hd,out.drilling,kd*gamma);
+    }
+    map.add_hessian(total,out.geometric);
+    out.geometric=(0.5*(out.geometric+out.geometric.transpose())).eval();
+    out.force+=out.drill_force;
+    out.tangent=out.material+out.geometric+out.drilling;
+}
 // The workspace belongs to the evaluator/thread, never to an element.
 // Both stateless modes overwrite it on every call, regardless of element ID.
 struct ExpressionWorkspace {
@@ -422,6 +487,11 @@ struct ExpressionWorkspace {
         const auto maps=compact_reference(c.element);
         prepare_forms(c.element,maps,scratch,generic_raw,generic_drill);
         expression_run<GenericMap>(c,q,out,scratch);
+    }
+    void automatic(const Case& c,const Vec24& q,Result& out){
+        const auto maps=compact_reference(c.element);
+        prepare_forms(c.element,maps,scratch,automatic_raw,automatic_drill);
+        automatic_run(c,q,out,scratch);
     }
     void compact(const Case& c,const Vec24& q,Result& out){
         prepare_reference(c.element,*c.compact,scratch);
@@ -457,7 +527,7 @@ namespace fem::benchmark {
 int shell_expression(int argc,char** argv){
     try{
         std::size_t n=10000;
-        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic]");
+        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic]");
         if(argc>=3){
             const std::string arg=argv[2];
             if(arg.empty()||arg.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("invalid element count");
@@ -467,10 +537,10 @@ int shell_expression(int argc,char** argv){
         }
         const std::string mode=argc==4?argv[3]:"all";
         const std::string selected=mode=="expression"?"cached":mode;
-        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic"};
-        constexpr const char* modes[]={"native","cached","stateless","compact","generic"};
+        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic","frt_expression_automatic"};
+        constexpr const char* modes[]={"native","cached","stateless","compact","generic","automatic"};
         auto active=[&](int p){return selected=="all"||selected==modes[p];};
-        if(!active(0)&&!active(1)&&!active(2)&&!active(3)&&!active(4))throw std::runtime_error("invalid shell benchmark mode");
+        if(!active(0)&&!active(1)&&!active(2)&&!active(3)&&!active(4)&&!active(5))throw std::runtime_error("invalid shell benchmark mode");
         Eigen::setNbThreads(1);
         std::array<Case,cases_count> cases;
         const auto setup=std::chrono::steady_clock::now();
@@ -492,16 +562,17 @@ int shell_expression(int argc,char** argv){
                 case 2:expr.stateless(c,q,out);break;
                 case 3:expr.compact(c,q,out);break;
                 case 4:expr.generic(c,q,out);break;
+                case 5:expr.automatic(c,q,out);break;
             }
         };
         std::cout<<"MITC4FRT full-element benchmark FP64 single thread\n"
                  <<"elements="<<n<<" repeats="<<repeats<<" cases="<<cases_count<<" IP/element="<<ips
                  <<" tying="<<ref.tying_points.size()<<" reference_setup_ms="<<setup_ms<<"\n"
                  <<"additional_cache_bytes_per_element: cached="<<sizeof(ReferenceKernel)
-                 <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0"<<"\n"
+                 <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0"<<"\n"
                  <<"expression_coefficient_workspace_bytes_per_thread="<<sizeof(ExpressionWorkspace)
                  <<" (excludes automatic temporaries and common native reference geometry)\n";
-        for(int p=1;p<5;++p)if(active(p)){
+        for(int p=1;p<6;++p)if(active(p)){
             std::array<double,8> err{};
             double fd=0;
             for(const auto& c:cases){
@@ -524,10 +595,10 @@ int shell_expression(int argc,char** argv){
             for(double e:err)std::cout<<" "<<std::scientific<<e;
             std::cout<<"\nPASS "<<names[p]<<" directional tangent relative error="<<fd<<"\n";
         }
-        std::array<std::array<double,repeats>,5> times{};
+        std::array<std::array<double,repeats>,6> times{};
         for(std::size_t r=0;r<repeats;++r){
-            for(int j=0;j<5;++j){
-                const int p=(j+r)%5;
+            for(int j=0;j<6;++j){
+                const int p=(j+r)%6;
                 if(!active(p))continue;
                 const auto m=measure([&](const Case& c,const Vec24& q,Result& out){run(p,c,q,out);},cases,b,n);
                 times[p][r]=m.first;
@@ -538,7 +609,7 @@ int shell_expression(int argc,char** argv){
         }
         for(auto& t:times)std::sort(t.begin(),t.end());
         std::cout<<"MEDIAN (lower is better)\n";
-        for(int p=0;p<5;++p){
+        for(int p=0;p<6;++p){
             if(!active(p))continue;
             std::cout<<names[p]<<" ns/element="<<std::fixed<<std::setprecision(2)<<times[p][repeats/2]
                      <<" min="<<times[p].front()<<" max="<<times[p].back();
