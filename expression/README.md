@@ -101,3 +101,18 @@ between reference-form generation and local field mapping, and the SO(3)
 provider is external. This is a staged compiler API, not yet arbitrary
 nonlinear scalar DAG lowering. No persistent additional numeric element cache.
 Old paths retained for ablation, production code untouched.
+
+## Scalar-only MITC4FRT graph
+New shell benchmark mode scalar. frt_scalar.h defines the position, rotated
+director, compatible strains, MITC4 shear interpolation, local transformation
+and drilling energy as expressions. The common graph generates the Jacobian
+and stress-weighted Hessian; the drilling energy generates force and tangent.
+No quadratic compiler or explicit nonlinear pullback is used on this path.
+The scalar Rodrigues functions are regular at zero; their analytic first and
+second scalar derivatives participate in the ordinary chain rule. The weighted
+Hessian uses generic reverse-over-forward symbolic differentiation.
+Reference geometry and the section law remain external inputs. No extra
+persistent numeric element cache. The large-graph path initially uses a
+compiled compact schedule with a runtime instruction loop, not fully unrolled
+native code; prior benchmark modes remain for comparison. The compiler capacity
+and constexpr budget are increased for the full graph experiment.

@@ -31,7 +31,7 @@ template<class F,class V> struct QuadraticCertificate {
                 degree[i]=mask;
             }else if(n.op==detail::Op::div){
                 if(degree[n.b]==1)degree[i]=degree[n.a];else degree[i]=8;
-            }
+            }else degree[i]=degree[n.a]==1?1:8;
         }
         for(auto id:f)if(degree[id]&~4u)return false;
         return true;

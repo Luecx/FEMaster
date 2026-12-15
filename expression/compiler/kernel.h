@@ -178,6 +178,7 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         else if constexpr(s.op==Op::sub)work_[s.dst]=work_[s.a]-work_[s.b];
         else if constexpr(s.op==Op::mul)work_[s.dst]=work_[s.a]*work_[s.b];
         else if constexpr(s.op==Op::div)work_[s.dst]=work_[s.a]/work_[s.b];
+        else work_[s.dst]=detail::rotation_scalar(s.op,work_[s.a]);
     }
     static constexpr Index chunk=64;
     template<class P,Index Start,Index... J> inline void run_chunk(std::index_sequence<J...>){(step<P,Start+J>(),...);}
@@ -233,6 +234,7 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         else if constexpr(s.op==Op::sub)w[s.dst]=w[s.a]-w[s.b];
         else if constexpr(s.op==Op::mul)w[s.dst]=w[s.a]*w[s.b];
         else if constexpr(s.op==Op::div)w[s.dst]=w[s.a]/w[s.b];
+        else w[s.dst]=detail::rotation_scalar(s.op,w[s.a]);
     }
     template<class P,Index Start,class W,Index... J>
     FEM_EXPR_FORCE_INLINE void local_chunk(W& w,std::index_sequence<J...>){(local_step<P,Start+J>(w),...);}
@@ -281,6 +283,7 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         else if constexpr(s.op==Op::sub)w[s.dst]=w[s.a]-w[s.b];
         else if constexpr(s.op==Op::mul)w[s.dst]=w[s.a]*w[s.b];
         else if constexpr(s.op==Op::div)w[s.dst]=w[s.a]/w[s.b];
+        else for(Index lane=0;lane<static_cast<Index>(w[s.dst].size());++lane)w[s.dst][lane]=detail::rotation_scalar(s.op,w[s.a][lane]);
     }
     template<class P,Index Start,class W,class A,Index... J> static FEM_EXPR_FORCE_INLINE void batch_chunk(W& w,const A& in,std::index_sequence<J...>){
         (batch_step<P,Start+J>(w,in),...);
@@ -459,6 +462,26 @@ public:
         std::array<double,p.workspace_size> w;
         local_run<P>(w,std::make_index_sequence<(p.count+chunk-1)/chunk>{});
         direct_all<P>(w,dst,std::make_index_sequence<output_count>{});
+    }
+    // Large graphs can use the same compact schedule without instantiating
+    // thousands of C++ instruction templates. No runtime graph construction.
+    template<Index... OI> void evaluate_schedule(){
+        using P=PlanImpl<true,OI...>;constexpr auto& p=P::value;
+        if((bound_&p.required)!=p.required)throw std::logic_error("unbound expression input");
+        std::array<double,p.workspace_size> w;
+        for(const auto& s:p.steps){
+            switch(s.op){
+                case Op::constant:w[s.dst]=s.value;break;
+                case Op::input:w[s.dst]=input_[s.a];break;
+                case Op::add:w[s.dst]=w[s.a]+w[s.b];break;
+                case Op::sub:w[s.dst]=w[s.a]-w[s.b];break;
+                case Op::mul:w[s.dst]=w[s.a]*w[s.b];break;
+                case Op::div:w[s.dst]=w[s.a]/w[s.b];break;
+                default:w[s.dst]=detail::rotation_scalar(s.op,w[s.a]);break;
+            }
+        }
+        for(Index j=0;j<p.gather.size();++j)output_[p.destination[j]]=w[p.gather[j]];
+        ((valid_[OI]=true),...);
     }
     // Algebraic finite regular-domain optimization, not strict IEEE equivalence.
     // Only repeated denominators are replaced by a shared reciprocal.

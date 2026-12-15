@@ -1,4 +1,5 @@
 #pragma once
+#include "algebra.h"
 #include <Eigen/Dense>
 #include <array>
 namespace fem::expression {
@@ -17,4 +18,21 @@ struct RotatedVector {
         }
     }
 };
-}
+template<class T,class V> struct Rotate : Expression<Rotate<T,V>,Shape<3>> {
+    static_assert(std::same_as<typename T::shape,Shape<3>>&&std::same_as<typename V::shape,Shape<3>>);
+    static constexpr auto lower(detail::Graph& g){
+        const auto t=T::lower(g),v=V::lower(g);
+        auto cross=[&](const auto& a,const auto& b){
+            return std::array{g.sub(g.mul(a[1],b[2]),g.mul(a[2],b[1])),
+                              g.sub(g.mul(a[2],b[0]),g.mul(a[0],b[2])),
+                              g.sub(g.mul(a[0],b[1]),g.mul(a[1],b[0]))};
+        };
+        auto tt=g.add(g.add(g.mul(t[0],t[0]),g.mul(t[1],t[1])),g.mul(t[2],t[2]));
+        auto a=g.unary(detail::Op::sinc2,tt),b=g.unary(detail::Op::cosc2,tt);
+        auto w=cross(t,v),ww=cross(t,w);
+        std::array<detail::Id,3> out{};
+        for(Index i=0;i<3;++i)out[i]=g.add(v[i],g.add(g.mul(a,w[i]),g.mul(b,ww[i])));
+        return out;
+    }
+};
+template<Expr T,Expr V> constexpr auto rotate(T,V){return Rotate<T,V>{};}
