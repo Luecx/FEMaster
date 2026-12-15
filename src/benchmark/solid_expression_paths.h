@@ -1,5 +1,5 @@
 #pragma once
-#include "../../expression/examples/structured_hex8.h"
+#include "../../expression/examples/compact_hex8.h"
 namespace solid_bench_detail {
 namespace ex=fem::expression;
 template<class D> auto as_tensor(const Eigen::MatrixBase<D>& x) {
@@ -83,7 +83,21 @@ struct AlternativePaths {
                 local.evaluate_into({r.E.values.data(),d.values.data(),h.values.data()});
                 brick::structured::pullback(grad,d,h,r.B,r.G);
             }
-        } else static_assert(Mode>=4 && Mode<=15,"invalid alternative path");
+        } else if constexpr(Mode==16){
+            const auto block=compact_block(c,r);
+            brick::compact::expand(block,r.G);
+        } else static_assert(Mode>=4 && Mode<=16,"invalid alternative path");
+    }
+    template<class C,class R> auto compact_block(const C& c,R& r){
+        shape.bind(brick::xi,c.xi); shape.evaluate_local<false>();
+        tensor_kinematics.bind(brick::X,c.Xe);tensor_kinematics.bind(brick::u,c.ue);
+        tensor_kinematics.bind(brick::hybrid::dN,shape.get_unrolled(brick::staged::dN));
+        tensor_kinematics.evaluate();
+        r.det=tensor_kinematics.get(brick::hybrid::detJ);
+        local.bind(brick::structured::F,as_tensor(tensor_kinematics.get(brick::hybrid::F)));
+        local.bind(brick::S,c.S);local.evaluate_local<false>();
+        r.E=local.get_unrolled(brick::structured::E);
+        return brick::compact::pullback_block(tensor_kinematics.get(brick::hybrid::grad),local,r.B);
     }
 private:
     template<class C,class G,class R> void run_strain(const C& c,const G& g,R& r) {

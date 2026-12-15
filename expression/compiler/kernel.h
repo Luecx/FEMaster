@@ -273,6 +273,24 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
     template<class P,class W,Index... I> static FEM_EXPR_FORCE_INLINE void direct_all(const W& w,const std::array<double*,output_count>& dst,std::index_sequence<I...>){
         (direct_store<I,P>(w,dst[I],std::make_index_sequence<std::tuple_element_t<I,OutputTuple>::size>{}),...);
     }
+    template<class P,Index I,class W,class A> static FEM_EXPR_FORCE_INLINE void batch_step(W& w,const A& in){
+        constexpr auto s=P::value.steps[I];
+        if constexpr(s.op==Op::constant)w[s.dst].setConstant(s.value);
+        else if constexpr(s.op==Op::input)w[s.dst]=in[s.a];
+        else if constexpr(s.op==Op::add)w[s.dst]=w[s.a]+w[s.b];
+        else if constexpr(s.op==Op::sub)w[s.dst]=w[s.a]-w[s.b];
+        else if constexpr(s.op==Op::mul)w[s.dst]=w[s.a]*w[s.b];
+        else if constexpr(s.op==Op::div)w[s.dst]=w[s.a]/w[s.b];
+    }
+    template<class P,Index Start,class W,class A,Index... J> static FEM_EXPR_FORCE_INLINE void batch_chunk(W& w,const A& in,std::index_sequence<J...>){
+        (batch_step<P,Start+J>(w,in),...);
+    }
+    template<class P,class W,class A,Index... C> static FEM_EXPR_FORCE_INLINE void batch_run(W& w,const A& in,std::index_sequence<C...>){
+        (batch_chunk<P,C*chunk>(w,in,std::make_index_sequence<((P::value.count-C*chunk)<chunk?(P::value.count-C*chunk):chunk)>{}),...);
+    }
+    template<class P,class W,class A,Index... J> static FEM_EXPR_FORCE_INLINE void batch_gather(const W& w,A& out,std::index_sequence<J...>){
+        ((out[P::destination[J]]=w[P::gather[J]]),...);
+    }
     template<Index I,Index J> FEM_EXPR_FORCE_INLINE double output_component() const {
         constexpr auto k=offsets[I]+J;
         constexpr auto slot=layout.map[k];
@@ -283,6 +301,108 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         ((r[J]=output_component<I,J>()),...);
     }
 public:
+    // Structural equivalence is exact at scalar DAG level, not numerical.
+    template<Index I> static constexpr auto component_map=[] {
+        using S=typename std::tuple_element_t<I,OutputTuple>::shape;
+        std::array<Index,S::size> map{};
+        for(Index j=0;j<S::size;++j)map[j]=layout.map[offsets[I]+j];
+        return map;
+    }();
+    template<Index I> static constexpr bool symmetric=[] {
+        using S=typename std::tuple_element_t<I,OutputTuple>::shape;
+        if constexpr(S::rank!=2)return false;
+        else if constexpr(S::dims[0]!=S::dims[1])return false;
+        else {
+            constexpr Index n=S::dims[0];
+            for(Index a=0;a<n;++a)for(Index b=0;b<n;++b)
+                if(program.roots[offsets[I]+a*n+b]!=program.roots[offsets[I]+b*n+a])return false;
+            return true;
+        }
+    }();
+    template<Index I> static constexpr bool diagonal=[] {
+        using S=typename std::tuple_element_t<I,OutputTuple>::shape;
+        if constexpr(S::rank!=2)return false;
+        else {
+            for(Index a=0;a<S::dims[0];++a)for(Index b=0;b<S::dims[1];++b)
+                if(a!=b && program.roots[offsets[I]+a*S::dims[1]+b]!=0)return false;
+            return true;
+        }
+    }();
+    template<Index I,Index Block> static constexpr bool repeated_diagonal_blocks=[] {
+        static_assert(Block>0);
+        using S=typename std::tuple_element_t<I,OutputTuple>::shape;
+        if constexpr(S::rank!=2)return false;
+        else if constexpr(S::dims[0]!=S::dims[1] || S::dims[0]%Block!=0)return false;
+        else {
+            constexpr Index n=S::dims[0];
+            for(Index a=0;a<n;++a)for(Index b=0;b<n;++b){
+                const auto expected=a/Block==b/Block?program.roots[offsets[I]+(a%Block)*n+b%Block]:0;
+                if(program.roots[offsets[I]+a*n+b]!=expected)return false;
+            }
+            return true;
+        }
+    }();
+    template<Index I,Index Block> static constexpr bool scalar_identity_blocks=[] {
+        static_assert(Block>0);
+        using S=typename std::tuple_element_t<I,OutputTuple>::shape;
+        if constexpr(S::rank!=2)return false;
+        else if constexpr(S::dims[0]%Block!=0 || S::dims[1]%Block!=0)return false;
+        else {
+            constexpr Index n=S::dims[1];
+            for(Index a=0;a<S::dims[0];++a)for(Index b=0;b<n;++b){
+                const auto expected=a%Block==b%Block?program.roots[offsets[I]+(a/Block*Block)*n+b/Block*Block]:0;
+                if(program.roots[offsets[I]+a*n+b]!=expected)return false;
+            }
+            return true;
+        }
+    }();
+    template<Index I> class OutputView {
+        const Kernel* owner;
+    public:
+        using shape=typename std::tuple_element_t<I,OutputTuple>::shape;
+        explicit OutputView(const Kernel& k):owner(&k){}
+        double operator[](Index j)const{
+            if(!owner->valid_[I])throw std::logic_error("invalid output view");
+            const auto idx=offsets[I]+j;const auto slot=layout.map[idx];
+            return slot==detail::none?layout.constants[idx]:owner->output_[slot];
+        }
+        double operator()(Index i,Index j)const requires(shape::rank==2){return (*this)[i*shape::dims[1]+j];}
+        template<Index J> double component() const {
+            static_assert(J<shape::size);
+            if(!owner->valid_[I])throw std::logic_error("invalid output view");
+            return owner->template output_component<I,J>();
+        }
+    };
+    template<Expr R> auto view(R)const{return OutputView<detail::type_index<R,E...>()>(*this);}
+    // Batch values are fixed-size Eigen arrays (or compatible packet types).
+    // No Eigen dependency in this header; packing is explicit and outside the DAG.
+    template<class Packet> using BatchInput=std::array<Packet,input_size>;
+    template<class Packet> using BatchOutput=std::array<Packet,layout.count>;
+    template<class Packet,class T,class S> static void pack(BatchInput<Packet>& dst,T,const Tensor<S>& x,Index lane){
+        static_assert((std::same_as<T,V>||...) && std::same_as<typename T::shape,S>);
+        constexpr auto start=program.base[T::id];
+        for(Index i=0;i<T::size;++i)dst[start+i][lane]=x[i];
+    }
+    template<Expr T,class Packet> static const Packet& batch_input(T,const BatchInput<Packet>& in,Index j){
+        static_assert((std::same_as<T,V>||...));
+        return in[program.base[T::id]+j];
+    }
+    template<class Packet,bool Reuse=true> static void evaluate_batch(const BatchInput<Packet>& in,BatchOutput<Packet>& out){
+        using P=typename AllPlan<Reuse,std::make_index_sequence<output_count>>::type;
+        std::array<Packet,P::value.workspace_size> w;
+        batch_run<P>(w,in,std::make_index_sequence<(P::value.count+chunk-1)/chunk>{});
+        batch_gather<P>(w,out,std::make_index_sequence<P::gather.size()>{});
+    }
+    template<Expr R,class Packet> static double batch_component(R,const BatchOutput<Packet>& out,Index j,Index lane){
+        constexpr auto I=detail::type_index<R,E...>();
+        const auto idx=offsets[I]+j;const auto slot=layout.map[idx];
+        return slot==detail::none?layout.constants[idx]:out[slot][lane];
+    }
+    template<Index I,Index J,class Packet> static FEM_EXPR_FORCE_INLINE Packet batch_packet(const BatchOutput<Packet>& out){
+        constexpr auto idx=offsets[I]+J;constexpr auto slot=layout.map[idx];
+        if constexpr(slot==detail::none){Packet p;p.setConstant(layout.constants[idx]);return p;}
+        else return out[slot];
+    }
     static constexpr Index graph_nodes=program.count;
     static constexpr Index workspace_size=FullPlan::value.workspace_size;
     static constexpr Index full_steps=FullPlan::value.count;
