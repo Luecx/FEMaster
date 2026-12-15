@@ -292,6 +292,8 @@ RBM removes the rigid-body nullspace without introducing a particular physical s
 
 RBM is also different from inertia relief. RBM changes the admissible kinematics by suppressing rigid motion. Inertia relief retains the free-body interpretation and balances the applied load with an equivalent rigid-body inertial field.
 
+For linear static analyses, prefer \cmd{CONSTRAINTMETHOD, TYPE=LAGRANGE} with a supported direct solver. RBM equations couple degrees of freedom throughout the selected region; elimination and nullspace projection can therefore substantially increase the number of nonzero entries in the transformed stiffness matrix. Lagrange multipliers avoid this transformation by adding only a few constraint rows and columns. For procedures that do not support \val{LAGRANGE}, use a supported constraint method instead (see Section~\ref{sec:numerical-controls}).
+
 RBM addresses rigid-body motion itself. Other singularities can instead arise from disconnected parts, released mechanisms, missing Sections, unsupported rotational degrees of freedom, or incorrect constraint definitions and remain separate model conditions.
 
 \begin{keywordparameters}

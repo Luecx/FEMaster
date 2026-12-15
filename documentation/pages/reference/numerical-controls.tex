@@ -117,6 +117,8 @@ The multipliers \(\lambda\) represent generalized constraint reactions. The adva
 
 This method requires a supported direct backend. Its additional unknowns provide multiplier reactions and preserve the original displacement variables.
 
+For linear static analyses with \cmd{RBM} or \cmd{INERTIARELIEF}, \val{LAGRANGE} is recommended over \val{ELIMINATION} and \val{NULLSPACE}. The rigid-body constraints couple degrees of freedom across the selected region. Eliminating these equations or projecting onto their nullspace can introduce substantial fill-in in the transformed stiffness matrix, increasing memory consumption and factorization cost. Lagrange multipliers retain the sparsity pattern of the original stiffness block and add only a few constraint rows and columns per RBM region (up to six). This recommendation applies only to procedures and direct solver backends that support \val{LAGRANGE}.
+
 \paragraph*{Elimination}
 
 Elimination chooses dependent degrees of freedom and expresses them in terms of independent degrees of freedom, again producing an affine relation
@@ -607,6 +609,8 @@ For a free body under a nonzero resultant external force or moment, the ordinary
 
 This represents free-flight or free-body loadcases without adding an artificial fixed support. It does not represent real bearings, bolts, fixtures, or other physical supports.
 
+FEMaster automatically adds temporary rigid-body constraints over \val{EALL} for the solve. Use \cmd{CONSTRAINTMETHOD, TYPE=LAGRANGE} with a supported direct solver (for example, CPU with MKL) to avoid the potentially substantial fill-in introduced by elimination or nullspace projection of these global constraints. No separate \cmd{RBM} definition is needed for inertia relief.
+
 All regular compiled structural elements contribute to the mass properties used by inertia relief. This includes ordinary \val{ELEMENT, TYPE=MASS} point elements: their concentrated translational mass contributes to total mass, center of gravity, and parallel-axis inertia automatically, and any point-section rotary inertia contributes directly to the inertia tensor.
 
 \key{CONSIDER_POINT_MASSES} controls only the additional auxiliary point elements generated after compilation by native \cmd{POINTMASS, NSET=...}. When enabled, their translational mass and rotary inertia are added to the regular compiled mass properties. The default is true. Disabling the option does not remove regular \val{TYPE=MASS} elements from the calculation.
@@ -625,6 +629,8 @@ inside a linear static loadcase. Here the previously defined
 *LOADS
 FLIGHT_LOADS
 *INERTIARELIEF, CONSIDER_POINT_MASSES=1
+*CONSTRAINTMETHOD, TYPE=LAGRANGE
+*SOLVER, DEVICE=CPU, METHOD=DIRECT
 *END
 \end{inputdeck}
 
