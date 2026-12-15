@@ -20,8 +20,8 @@ using Mat83 = fem::StaticMatrix<8,3>;
 using Mat624 = fem::StaticMatrix<6,24>;
 using Mat8 = fem::StaticMatrix<8,8>;
 static_assert(std::is_same_v<fem::Precision,double>, "Benchmark requires DOUBLE_PRECISION");
-constexpr std::size_t ncases = 64, npaths = 17, repeats = 7;
-constexpr const char* names[npaths] = {"expression_split", "expression_fused", "femaster_existing", "eigen_fused", "expression_unrolled", "expression_inline", "expression_ssa", "expression_factored", "expression_staged", "expression_hybrid", "expression_pullback", "expression_direct", "expression_reciprocal", "expression_factored_direct", "expression_pullback_direct", "expression_structured", "expression_compact_view"};
+constexpr std::size_t ncases = 64, npaths = 18, repeats = 7;
+constexpr const char* names[npaths] = {"expression_split", "expression_fused", "femaster_existing", "eigen_fused", "expression_unrolled", "expression_inline", "expression_ssa", "expression_factored", "expression_staged", "expression_hybrid", "expression_pullback", "expression_direct", "expression_reciprocal", "expression_factored_direct", "expression_pullback_direct", "expression_structured", "expression_compact_view", "expression_generic"};
 
 struct Case {
     ex::Tensor<ex::Shape<8,3>> X, u;
@@ -376,7 +376,8 @@ int solid_expression(int argc,char** argv) {
             [&](const Case& c,Result& r){alt.run<13>(c,r);},
             [&](const Case& c,Result& r){alt.run<14>(c,r);},
             [&](const Case& c,Result& r){alt.run<15>(c,r);},
-            [&](const Case& c,Result& r){alt.run<16>(c,r);}};
+            [&](const Case& c,Result& r){alt.run<16>(c,r);},
+            [&](const Case& c,Result& r){alt.run<17>(c,r);}};
         std::array<std::array<double,4>,npaths> errors{};
         auto active=[&](std::size_t p){return selected==npaths || selected==p;};
         for(const auto& c:cases) {

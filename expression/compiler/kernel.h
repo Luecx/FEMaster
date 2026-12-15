@@ -403,6 +403,7 @@ public:
         if constexpr(slot==detail::none){Packet p;p.setConstant(layout.constants[idx]);return p;}
         else return out[slot];
     }
+    template<Index I,Index VariableId> static constexpr bool independent_of=(dependencies[I] & (std::uint64_t{1}<<VariableId))==0;
     static constexpr Index graph_nodes=program.count;
     static constexpr Index workspace_size=FullPlan::value.workspace_size;
     static constexpr Index full_steps=FullPlan::value.count;

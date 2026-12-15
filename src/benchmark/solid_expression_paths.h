@@ -20,6 +20,7 @@ struct AlternativePaths {
     brick::hybrid::KinematicsKernel tensor_kinematics;
     brick::pullback::Kernel pullback;
     brick::structured::LocalKernel local;
+    brick::generic::Kernel generic;
     template<int Mode,class C,class R> void run(const C& c,R& r) {
         using brick::X; using brick::u; using brick::xi; using brick::S;
         if constexpr(Mode>=4 && Mode<=6) {
@@ -86,7 +87,10 @@ struct AlternativePaths {
         } else if constexpr(Mode==16){
             const auto block=compact_block(c,r);
             brick::compact::expand(block,r.G);
-        } else static_assert(Mode>=4 && Mode<=16,"invalid alternative path");
+        } else if constexpr(Mode==17){
+            generic.bind(X,c.X);generic.bind(u,c.u);generic.bind(xi,c.xi);generic.bind(S,c.S);
+            generic.evaluate_into_reciprocal({r.E.values.data(),r.B.values.data(),r.G.values.data(),&r.det});
+        } else static_assert(Mode>=4 && Mode<=17,"invalid alternative path");
     }
     template<class C,class R> auto compact_block(const C& c,R& r){
         shape.bind(brick::xi,c.xi); shape.evaluate_local<false>();

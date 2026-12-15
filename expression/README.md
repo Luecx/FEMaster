@@ -72,3 +72,19 @@ Selected stateless mode allocates neither cached nor compact coefficients per
 case. The existing expression alias selects cached. All selected expression
 paths undergo full componentwise and directional finite difference checks.
 Reported workspace size excludes temporary stack allocations.
+
+## Generic quadratic and nonlinear block pullback experiment
+New shell mode generic: zero additional persistent element cache. The mathematical
+strain expression is unchanged. compile_quadratic proves homogeneous degree two
+with respect to the selected variable using conservative DAG degree analysis,
+generates all component Hessians in one fused plan, and verifies independence
+of the state. Nonhomogeneous/nonquadratic expressions are rejected by this
+specialization and can use the existing ordinary symbolic compiler.
+BlockPullback is reusable for independent local vector maps, with complete
+second-order chain rule. RotatedVector adapts analytic SO(3) derivatives.
+The shell still explicitly selects the quadratic/cartesian specialization,
+supplies MITC reference maps, and binds local vector fields. This is not yet a
+fully automatic heterogeneous DAG with arbitrary nonlinear primitives.
+The solid expression_generic path is a direct mathematical expression with
+automatic B/G, equivalent to the prior factored-direct path; it is a
+readability/control baseline rather than a new optimization.

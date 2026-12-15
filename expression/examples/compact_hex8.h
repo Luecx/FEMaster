@@ -1,5 +1,6 @@
 #pragma once
 #include "structured_hex8.h"
+#include "../compiler/quadratic.h"
 namespace brick::compact {
 using namespace fem::expression;
 using brick::X;using brick::u;using brick::xi;using brick::S;
@@ -35,4 +36,18 @@ template<class M,class K> void expand(const M& block,K& k){
 template<class M,class K> void accumulate(const M& block,K& k,double weight){
     for(int a=0;a<8;++a)for(int b=0;b<8;++b)for(int p=0;p<3;++p)k(3*a+p,3*b+p)+=weight*block(a,b);
 }
+}
+
+namespace brick::generic {
+using namespace fem::expression;
+using brick::X;using brick::u;using brick::xi;using brick::S;
+inline constexpr auto N=brick::N;
+inline constexpr auto dN=derivative(N,xi);
+inline constexpr auto J=transpose(X)*dN;
+inline constexpr auto F=identity<3>()+transpose(u)*(dN*inverse(J));
+inline constexpr auto E=factored::strain(F);
+inline constexpr auto B=jacobian(E,u);
+inline constexpr auto G=hessian(dot(S,E),u);
+inline constexpr auto detJ=determinant(J);
+using Kernel=decltype(compile(inputs(X,u,xi,S),outputs(E,B,G,detJ)));
 }
