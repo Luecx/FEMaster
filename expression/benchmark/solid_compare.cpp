@@ -126,7 +126,10 @@ int main(int argc,char** argv) {
         std::cout<<"C3D8 standalone IP benchmark FP64 single thread\n"
                  <<"iterations="<<n<<" cases="<<ncases<<" repeats="<<repeats
                  <<" unified_nodes="<<solid_bench_detail::UnifiedSolid::graph_nodes()
-                 <<" unified_bytes="<<solid_bench_detail::UnifiedSolid::storage_bytes()<<'\n';
+                 <<" unified_bytes="<<solid_bench_detail::UnifiedSolid::storage_bytes()
+                 <<" unified_dense_bytes="<<solid_bench_detail::UnifiedSolid::dense_storage_bytes()
+                 <<" unified_recipes="<<solid_bench_detail::UnifiedSolid::numerical_recipes()
+                 <<" unified_terms="<<solid_bench_detail::UnifiedSolid::contraction_terms()<<'\n';
         for (std::size_t p=0;p<paths.size();++p) {
             std::array<double,4> err{};
             for (const auto& x:c) {

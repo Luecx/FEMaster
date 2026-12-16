@@ -26,8 +26,11 @@ Variables are bound in declaration order; outputs are read in output order.
 The lambda has no captures. Expressions contain a graph reference and a node ID
 and are typed only by tensor shape. The graph exists at compile time only;
 evaluation specializes each operation on its local shapes and arguments.
-Tensor values are stored in contiguous slots owned by the kernel. Reshape,
-slice and joins copy data, as does get(). No runtime graph interpreter, external
+The compiler analyzes structural constants and nonzero coefficients; only
+distinct demanded runtime values occupy slots owned by the kernel. Structural
+copies such as reshape, slice and joins forward logical coefficient indices at
+compile time instead of allocating duplicate storage. The public get() still
+materializes an independent dense tensor. No runtime tensor views, external
 workspaces, runtime allocations or threads are required.
 
 ## Source layout
@@ -36,9 +39,14 @@ workspaces, runtime allocations or threads are required.
 - graph/shape.h: compile-time value representation of tensor dimensions.
 - graph/graph.h: flat DAG, CSE, graph differentiation and derivative memoization.
 - graph/operations.h: typed expressions and user-facing operations.
-- graph/kernels.h: numerical tensor contractions and 3x3 matrix primitives.
+- graph/contraction.h: local contraction index rules shared by primal and
+  derivative tensors.
+- graph/kernels.h: numerical 3x3 matrix primitives.
 - graph/rotation.h: Rodrigues coefficients.
-- graph/compiler.h: dead-node removal, storage assignment and static evaluation.
+- graph/plan.h: flat graph dead-node removal and logical component offsets.
+- graph/sparsity.h: constants, structural zeros, repeated coefficients and
+  backwards demand propagation; local contraction tables, no scalar DAG.
+- graph/compiler.h: compact numerical storage and static evaluation.
 - hex8.h: C3D8 formulation using the same operations.
 - test.cpp: analytical and finite-difference tests.
 
@@ -48,7 +56,14 @@ single 3x3 primitives with analytic rules. The determinant derivative uses the
 cofactor tensor (also a bilinear contraction); it does not require invertibility.
 Rotation coefficients support derivatives through order two. Current compile-time
 construction limits: 2048 nodes, 8192 edges, 64 input and output slots, rank 12.
-The kernel retains each live node's tensor slot; storage reuse is not implemented.
+Scalar Hessians use upper-triangle symmetry for the supported smooth
+operations. Constant polynomial/rational expressions are folded; transcendental
+functions are evaluated at runtime. Identical local sum-of-product patterns
+share a numerical slot after exact structural comparison. This can change the
+floating-point addition order, and assumes finite values. Small local
+contractions are statically expanded; larger irregular contractions use compact
+tables. Cross-node arithmetic fusion and lifetime-based slot reuse are not
+implemented.
 
 ## Standalone benchmark (recommended during development)
 

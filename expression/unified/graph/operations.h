@@ -177,7 +177,7 @@ constexpr auto jacobian(F f, V v) { return reshape<Shape<F::size,V::size>>(deriv
 template<Expr F, Expr V>
 constexpr auto hessian(F f, V v) {
     static_assert(F::shape::rank == 0);
-    return reshape<Shape<V::size,V::size>>(derivative(derivative(f,v),v));
+    return symmetric(reshape<Shape<V::size,V::size>>(derivative(derivative(f,v),v)));
 }
 
 template<Expr T, Expr V>

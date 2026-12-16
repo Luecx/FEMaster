@@ -176,7 +176,8 @@ int main() {
         }
     }
     std::cout<<"C3D8 nodes="<<decltype(brick)::graph_nodes<<" raw="<<decltype(brick)::graph_raw_nodes
-             <<" bytes="<<sizeof(brick)<<" detJ="<<detJ<<" error B="<<errB<<" error G="<<errG<<"\n";
+             <<" bytes="<<sizeof(brick)<<" dense_bytes="<<decltype(brick)::dense_storage_bytes
+             <<" recipes="<<decltype(brick)::numerical_recipes<<" terms="<<decltype(brick)::contraction_terms<<" detJ="<<detJ<<" error B="<<errB<<" error G="<<errG<<"\n";
     if(errB>1e-8||errG>1e-8||std::abs(detJ-1)>1e-12)return 7;
 
     std::cout<<"PASS unified tensor expression tests\n";

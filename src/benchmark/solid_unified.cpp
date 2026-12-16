@@ -27,4 +27,7 @@ void UnifiedSolid::run(const std::array<double,24>& X, const std::array<double,2
 
 std::size_t UnifiedSolid::graph_nodes() { return ub::SolidKernel::graph_nodes; }
 std::size_t UnifiedSolid::storage_bytes() { return sizeof(ub::SolidKernel); }
+std::size_t UnifiedSolid::dense_storage_bytes() { return ub::SolidKernel::dense_storage_bytes; }
+std::size_t UnifiedSolid::numerical_recipes() { return ub::SolidKernel::numerical_recipes; }
+std::size_t UnifiedSolid::contraction_terms() { return ub::SolidKernel::contraction_terms; }
 }

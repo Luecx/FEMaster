@@ -16,6 +16,9 @@ struct UnifiedSolid {
 
     static std::size_t graph_nodes();
     static std::size_t storage_bytes();
+    static std::size_t dense_storage_bytes();
+    static std::size_t numerical_recipes();
+    static std::size_t contraction_terms();
 private:
     struct Impl;
     Impl* impl;

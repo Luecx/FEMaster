@@ -588,3 +588,14 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 elseif(MSVC)
     set_source_files_properties(expression/benchmark/solid_legacy.cpp PROPERTIES COMPILE_OPTIONS "/constexpr:steps1000000000")
 endif()
+
+# Structural coefficient analysis is linear in the local tensor contractions,
+# but compiler constexpr budgets vary. These flags apply only to the new graph.
+set(_unified_sources src/benchmark/solid_unified.cpp expression/unified/test.cpp)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_property(SOURCE ${_unified_sources} APPEND PROPERTY COMPILE_OPTIONS -fconstexpr-ops-limit=200000000)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set_property(SOURCE ${_unified_sources} APPEND PROPERTY COMPILE_OPTIONS -fconstexpr-steps=200000000)
+elseif(MSVC)
+    set_property(SOURCE ${_unified_sources} APPEND PROPERTY COMPILE_OPTIONS /constexpr:steps200000000)
+endif()
