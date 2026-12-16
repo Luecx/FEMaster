@@ -284,6 +284,104 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         for(Index j=0;j<p.gather.size();++j)output_[p.destination[j]]=w[p.gather[j]];
         ((valid_[OI]=true),...);
     }
+    // A group contains nodes with identical input dependencies and output
+    // reachability. Dependencies can only grow and reachability can only
+    // shrink along edges; lexicographic sorting therefore preserves the DAG.
+    static consteval auto make_incremental_plan(){
+        static_assert(output_count<=64);
+        using P=typename AllPlan<false,std::make_index_sequence<output_count>>::type;
+        constexpr auto& p=P::value;
+        struct Group {std::uint64_t deps{}, reach{}; Index first{},count{};};
+        struct Result {
+            std::array<Group,p.count> groups{};
+            std::array<detail::Step,p.count> steps{};
+            Index count{};
+        } result;
+        std::array<std::uint64_t,p.workspace_size> dep{},reach{};
+        for(const auto& s:p.steps){
+            if(s.op==Op::input){
+                for(Index j=0;j<Graph::max_variables;++j)
+                    if(program.base[j]!=detail::none && s.a>=program.base[j] &&
+                       s.a-program.base[j]<program.extent[j])dep[s.dst]=std::uint64_t{1}<<j;
+            }else if(s.op!=Op::constant)dep[s.dst]=dep[s.a]|dep[s.b];
+        }
+        // Full plan gathers every nonconstant unique output root.
+        for(Index o=0;o<output_count;++o){
+            const auto end=o+1==output_count?output_size:offsets[o+1];
+            for(Index j=offsets[o];j<end;++j){
+                const auto dst=layout.map[j];
+                if(dst==detail::none)continue;
+                // Full gather is in output slot order.
+                if(p.destination[dst]!=dst)throw "unexpected full gather ordering";
+                reach[p.gather[dst]]|=std::uint64_t{1}<<o;
+            }
+        }
+        for(Index i=p.count;i-->0;){
+            const auto s=p.steps[i];
+            if(s.op!=Op::constant&&s.op!=Op::input){
+                reach[s.a]|=reach[s.dst];reach[s.b]|=reach[s.dst];
+            }
+        }
+        std::array<Index,p.count> group_of{};
+        for(Index i=0;i<p.count;++i){
+            const auto s=p.steps[i];const auto d=dep[s.dst],r=reach[s.dst];
+            Index j=0;
+            for(;j<result.count;++j)if(result.groups[j].deps==d&&result.groups[j].reach==r)break;
+            if(j==result.count){result.groups[j]={d,r,0,0};++result.count;}
+            ++result.groups[j].count;group_of[i]=j;
+        }
+        // Sort group indices, then scatter steps in original topological order.
+        std::array<Index,p.count> order{},offset{};
+        for(Index i=0;i<result.count;++i){
+            Index j=i;
+            while(j>0){
+                const auto a=result.groups[order[j-1]],b=result.groups[i];
+                if(a.deps<b.deps||(a.deps==b.deps&&a.reach>=b.reach))break;
+                order[j]=order[j-1];--j;
+            }
+            order[j]=i;
+        }
+        auto unsorted=result.groups;
+        Index next=0;
+        for(Index i=0;i<result.count;++i){
+            auto g=unsorted[order[i]];g.first=next;offset[order[i]]=next;
+            next+=g.count;result.groups[i]=g;
+        }
+        for(Index i=0;i<p.count;++i)result.steps[offset[group_of[i]]++]=p.steps[i];
+        return result;
+    }
+    struct IncrementalPlan {
+        static constexpr auto raw=make_incremental_plan();
+        static constexpr auto groups=[]{
+            std::array<typename decltype(raw.groups)::value_type,raw.count> g{};
+            for(Index i=0;i<g.size();++i)g[i]=raw.groups[i];
+            return g;
+        }();
+        // Compatible with the existing straight-line scalar instruction emitter.
+        static constexpr auto value=[]{
+            struct Data {decltype(raw.steps) steps;};
+            return Data{raw.steps};
+        }();
+    };
+    template<Index G,Index BlockSize,class W,Index... C>
+    void incremental_group(W& w,std::index_sequence<C...>){
+        constexpr auto g=IncrementalPlan::groups[G];
+        (blocked_chunk<IncrementalPlan,g.first+C*BlockSize>(w,
+            std::make_index_sequence<((g.count-C*BlockSize)<BlockSize?
+                g.count-C*BlockSize:BlockSize)>{}),...);
+    }
+    template<Index G,Index BlockSize,class W>
+    void incremental_one(W& w,std::uint64_t requested){
+        constexpr auto g=IncrementalPlan::groups[G];
+        if(w.ready[G]||!(g.reach&requested))return;
+        incremental_group<G,BlockSize>(w.values,
+            std::make_index_sequence<(g.count+BlockSize-1)/BlockSize>{});
+        w.ready[G]=true;w.executed+=g.count;
+    }
+    template<Index BlockSize,class W,Index... G>
+    void incremental_run(W& w,std::uint64_t requested,std::index_sequence<G...>){
+        (incremental_one<G,BlockSize>(w,requested),...);
+    }
     // Direct dense output path: write from SSA workspace without compact gather.
     template<Index I,Index J,class P,class W> static FEM_EXPR_FORCE_INLINE double direct_component(const W& w){
         constexpr auto root=program.roots[offsets[I]+J];
@@ -333,6 +431,59 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         ((r[J]=output_component<I,J>()),...);
     }
 public:
+    // Workspace belongs to a single kernel instance and a single worker.
+    // Bind through this session only, so invalidation and values stay coherent.
+    class IncrementalSession {
+        using P=typename AllPlan<false,std::make_index_sequence<output_count>>::type;
+        Kernel& owner_;
+        std::array<double,P::value.workspace_size> values{};
+        std::array<bool,IncrementalPlan::groups.size()> ready{};
+        Index executed=0;
+        friend class Kernel;
+    public:
+        explicit IncrementalSession(Kernel& k):owner_(k){
+            owner_.valid_.fill(false);
+        }
+        IncrementalSession(const IncrementalSession&)=delete;
+        IncrementalSession& operator=(const IncrementalSession&)=delete;
+        static constexpr Index group_count=IncrementalPlan::groups.size();
+        static constexpr Index value_count=P::value.workspace_size;
+        Index last_steps()const{return executed;}
+        template<class T,class S> void bind(T v,const Tensor<S>& x){
+            constexpr auto bit=std::uint64_t{1}<<T::id;
+            constexpr auto start=program.base[T::id];
+            bool changed=!(owner_.bound_&bit);
+            // Exact bitwise equality also handles signed zero and NaNs safely.
+            for(Index i=0;i<T::size&&!changed;++i)
+                changed=std::bit_cast<std::uint64_t>(owner_.input_[start+i])!=
+                        std::bit_cast<std::uint64_t>(x[i]);
+            if(!changed)return;
+            owner_.bind(v,x);
+            for(Index i=0;i<ready.size();++i)
+                if(IncrementalPlan::groups[i].deps&bit)ready[i]=false;
+        }
+        template<Index... OI> void evaluate(){
+            static_assert(sizeof...(OI)>0&&((OI<output_count)&&...));
+            executed=0;
+            if((owner_.valid_[OI]&&...))return;
+            constexpr auto required=(dependencies[OI]|...);
+            if((owner_.bound_&required)!=required)throw std::logic_error("unbound expression input");
+            constexpr auto requested=((std::uint64_t{1}<<OI)|...);
+            owner_.template incremental_run<256>(*this,requested,
+                std::make_index_sequence<group_count>{});
+            auto gather=[&](Index o){
+                if(owner_.valid_[o])return;
+                const auto end=o+1==output_count?output_size:offsets[o+1];
+                for(Index j=offsets[o];j<end;++j){
+                    const auto dst=layout.map[j];
+                    if(dst!=detail::none)owner_.output_[dst]=values[P::value.gather[dst]];
+                }
+                owner_.valid_[o]=true;
+            };
+            (gather(OI),...);
+        }
+        template<Index I> auto get()const{return owner_.template get<I>();}
+    };
     // Structural equivalence is exact at scalar DAG level, not numerical.
     template<Index I> static constexpr auto component_map=[] {
         using S=typename std::tuple_element_t<I,OutputTuple>::shape;

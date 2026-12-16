@@ -10,6 +10,7 @@
 #include "../../expression/compiler/mapped.h"
 #include "../../expression/compiler/linear.h"
 #include "../../expression/examples/frt_scalar.h"
+#include "../../expression/examples/frt_all_ip.h"
 #include <Eigen/Dense>
 #include <array>
 #include <vector>
@@ -541,6 +542,82 @@ template<bool Unrolled> struct ScalarWorkspace {
         out.force+=out.drill_force;out.tangent=out.material+out.geometric+out.drilling;
     }
 };
+// All quadrature points in one strain graph and one drilling graph.
+// Their numerical workspaces are per worker, never per element.
+struct AllIPWorkspace {
+    frt_all_ip::StrainKernel strain_kernel;
+    frt_all_ip::DrillKernel drill_kernel;
+    frt_all_ip::StrainKernel::IncrementalSession strain{strain_kernel};
+    frt_all_ip::DrillKernel::IncrementalSession drill{drill_kernel};
+    std::size_t first_steps=0,second_steps=0,drill_steps=0;
+    template<class D> static auto matrix_input(const Eigen::MatrixBase<D>& x){
+        return ScalarWorkspace<true>::matrix_input(x);
+    }
+    void run(const Case& c,const Vec24& q,Result& out){
+        namespace f=frt_all_ip;
+        const auto& ref=c.element.reference_data();
+        strain.bind(f::q,vector_tensor(q));
+        strain.bind(f::X,matrix_input(ref.X));strain.bind(f::D,matrix_input(ref.d0));
+        drill.bind(f::q,vector_tensor(q));drill.bind(f::X,matrix_input(ref.X));
+        ex::Tensor<ex::Shape<8,4>> n,nr,ns;
+        ex::Tensor<ex::Shape<4,4>> deskew,V;
+        ex::Tensor<ex::Shape<4,9>> P;
+        ex::Tensor<ex::Shape<16>> mix,na,nb;
+        ex::Tensor<ex::Shape<12>> A,B;
+        ex::Tensor<ex::Shape<4>> kd;
+        ex::Tensor<ex::Shape<32>> S;
+        for(int t=0;t<4;++t){
+            const auto& p=ref.tying_points[t];
+            const Mat8 T=c.element.director_deskew_natural_transform(p);
+            for(int j=0;j<4;++j){
+                n(t+4,j)=p.shape(j);nr(t+4,j)=p.shape_rs(j,0);ns(t+4,j)=p.shape_rs(j,1);
+                deskew(t,j)=T(t<2?6:7,j<3?j:(t<2?6:7));
+            }
+        }
+        for(std::size_t ip=0;ip<nip;++ip){
+            const auto& p=ref.ip_points[ip];
+            for(int j=0;j<4;++j){
+                n(ip,j)=p.shape(j);nr(ip,j)=p.shape_rs(j,0);ns(ip,j)=p.shape_rs(j,1);
+                na[4*ip+j]=p.shape_ab(j,0);nb[4*ip+j]=p.shape_ab(j,1);
+            }
+            for(int j=0;j<3;++j){A[3*ip+j]=p.basis(j,0);B[3*ip+j]=p.basis(j,1);}
+            mix[4*ip]=0.5*(1-p.s);mix[4*ip+1]=0.5*(1+p.s);
+            mix[4*ip+2]=0.5*(1-p.r);mix[4*ip+3]=0.5*(1+p.r);
+            const double a=p.invJ(0,0),b=p.invJ(0,1),d=p.invJ(1,0),e=p.invJ(1,1);
+            const std::array<double,9> row{a*a,b*b,a*b,d*d,e*e,d*e,2*a*d,2*b*e,a*e+b*d};
+            for(int j=0;j<9;++j)P(ip,j)=row[j];
+            V(ip,0)=a;V(ip,1)=b;V(ip,2)=d;V(ip,3)=e;
+            kd[ip]=p.w*p.detJ*Shell::drill_scale*std::abs(c.C(2,2));
+        }
+        strain.bind(f::N,n);strain.bind(f::Nr,nr);strain.bind(f::Ns,ns);
+        strain.bind(f::deskew,deskew);strain.bind(f::mix,mix);
+        strain.bind(f::P,P);strain.bind(f::V,V);
+        strain.evaluate<0,1>();first_steps=strain.last_steps();
+        const auto ev=strain.get<0>();const auto j=strain.get<1>();
+        out.material.setZero();out.force.setZero();
+        for(std::size_t ip=0;ip<nip;++ip){
+            const auto& p=ref.ip_points[ip];
+            auto& E=out.E[ip];auto& B=out.B[ip];
+            E=Eigen::Map<const Vec8>(ev.values.data()+8*ip);
+            B=Eigen::Map<const Eigen::Matrix<double,8,24,Eigen::RowMajor>>(j.values.data()+8*24*ip);
+            const Vec8 stress=c.C*E;const double w=p.w*p.detJ;
+            out.force.noalias()+=w*B.transpose()*stress;
+            out.material.noalias()+=w*B.transpose()*c.C*B;
+            for(int i=0;i<8;++i)S[8*ip+i]=w*stress(i);
+        }
+        strain.bind(f::S,S);strain.evaluate<2>();second_steps=strain.last_steps();
+        const auto g=strain.get<2>();
+        out.geometric=Eigen::Map<const Eigen::Matrix<double,24,24,Eigen::RowMajor>>(g.values.data());
+        drill.bind(f::N,n);drill.bind(f::A,A);drill.bind(f::B,B);
+        drill.bind(f::na,na);drill.bind(f::nb,nb);drill.bind(f::kd,kd);
+        drill.evaluate<0,1>();drill_steps=drill.last_steps();
+        const auto df=drill.get<0>();const auto dk=drill.get<1>();
+        out.drill_force=Eigen::Map<const Vec24>(df.values.data());
+        out.drilling=Eigen::Map<const Eigen::Matrix<double,24,24,Eigen::RowMajor>>(dk.values.data());
+        out.geometric=(0.5*(out.geometric+out.geometric.transpose())).eval();
+        out.force+=out.drill_force;out.tangent=out.material+out.geometric+out.drilling;
+    }
+};
 // The workspace belongs to the evaluator/thread, never to an element.
 // Both stateless modes overwrite it on every call, regardless of element ID.
 struct ExpressionWorkspace {
@@ -597,7 +674,7 @@ namespace fem::benchmark {
 int shell_expression(int argc,char** argv){
     try{
         std::size_t n=10000;
-        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic|scalar|scalar_loop]");
+        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic|scalar|scalar_loop|all_ip]");
         if(argc>=3){
             const std::string arg=argv[2];
             if(arg.empty()||arg.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("invalid element count");
@@ -607,10 +684,10 @@ int shell_expression(int argc,char** argv){
         }
         const std::string mode=argc==4?argv[3]:"all";
         const std::string selected=mode=="expression"?"cached":mode;
-        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic","frt_expression_automatic","frt_expression_scalar","frt_expression_scalar_loop"};
-        constexpr const char* modes[]={"native","cached","stateless","compact","generic","automatic","scalar","scalar_loop"};
+        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic","frt_expression_automatic","frt_expression_scalar","frt_expression_scalar_loop","frt_expression_all_ip"};
+        constexpr const char* modes[]={"native","cached","stateless","compact","generic","automatic","scalar","scalar_loop","all_ip"};
         auto active=[&](int p){return selected=="all"||selected==modes[p];};
-        if(!active(0)&&!active(1)&&!active(2)&&!active(3)&&!active(4)&&!active(5)&&!active(6)&&!active(7))throw std::runtime_error("invalid shell benchmark mode");
+        if(!active(0)&&!active(1)&&!active(2)&&!active(3)&&!active(4)&&!active(5)&&!active(6)&&!active(7)&&!active(8))throw std::runtime_error("invalid shell benchmark mode");
         Eigen::setNbThreads(1);
         std::array<Case,cases_count> cases;
         const auto setup=std::chrono::steady_clock::now();
@@ -627,6 +704,7 @@ int shell_expression(int argc,char** argv){
         ExpressionWorkspace expr;
         ScalarWorkspace<true> scalar;
         ScalarWorkspace<false> scalar_loop;
+        auto all_ip=std::make_unique<AllIPWorkspace>();
         auto run=[&](int p,const Case& c,const Vec24& q,Result& out){
             switch(p){
                 case 0:native.run(c,q,out);break;
@@ -637,21 +715,25 @@ int shell_expression(int argc,char** argv){
                 case 5:expr.automatic(c,q,out);break;
                 case 6:scalar.run(c,q,out);break;
                 case 7:scalar_loop.run(c,q,out);break;
+                case 8:all_ip->run(c,q,out);break;
             }
         };
         std::cout<<"MITC4FRT full-element benchmark FP64 single thread\n"
                  <<"elements="<<n<<" repeats="<<repeats<<" cases="<<cases_count<<" IP/element="<<ips
                  <<" tying="<<ref.tying_points.size()<<" reference_setup_ms="<<setup_ms<<"\n"
                  <<"additional_cache_bytes_per_element: cached="<<sizeof(ReferenceKernel)
-                 <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0 scalar=0 scalar_loop=0"<<"\n"
+                 <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0 scalar=0 scalar_loop=0 all_ip=0"<<"\n"
                  <<"scalar_graph_nodes="<<frt_scalar::StrainKernel::graph_nodes<<"/"<<frt_scalar::DrillKernel::graph_nodes
                  <<" scalar_lowered_expressions="<<frt_scalar::StrainKernel::lowered_expressions<<"/"<<frt_scalar::DrillKernel::lowered_expressions
                  <<" scalar_lowering_cache_hits="<<frt_scalar::StrainKernel::lowering_cache_hits<<"/"<<frt_scalar::DrillKernel::lowering_cache_hits
                  <<" scalar_steps="<<frt_scalar::StrainKernel::full_steps<<"/"<<frt_scalar::DrillKernel::full_steps
                  <<" scalar_block_size=256 scalar_kernel_bytes="<<sizeof(ScalarWorkspace<true>)<<"\n"
+                 <<"all_ip_graph_nodes="<<frt_all_ip::StrainKernel::graph_nodes<<"/"<<frt_all_ip::DrillKernel::graph_nodes
+                 <<" all_ip_groups="<<frt_all_ip::StrainKernel::IncrementalSession::group_count<<"/"<<frt_all_ip::DrillKernel::IncrementalSession::group_count
+                 <<" all_ip_workspace_bytes="<<sizeof(AllIPWorkspace)<<"\n"
                  <<"expression_coefficient_workspace_bytes_per_thread="<<sizeof(ExpressionWorkspace)
                  <<" (excludes automatic temporaries and common native reference geometry)\n";
-        for(int p=1;p<8;++p)if(active(p)){
+        for(int p=1;p<9;++p)if(active(p)){
             std::array<double,8> err{};
             double fd=0;
             for(const auto& c:cases){
@@ -669,15 +751,23 @@ int shell_expression(int argc,char** argv){
                 run(p,c,c.q-h*v,b);const Vec24 minus=b.force;
                 fd=std::max(fd,(exact-(plus-minus)/(2*h)).norm()/(1.0+exact.norm()));
             }
+            if(p==8){
+                all_ip->run(cases[0],cases[0].q,b);
+                std::cout<<"all_ip stage_steps="<<all_ip->first_steps<<"/"<<all_ip->second_steps<<"/"<<all_ip->drill_steps<<"\n";
+                all_ip->run(cases[0],cases[0].q,b);
+                if(all_ip->first_steps||all_ip->second_steps||all_ip->drill_steps)
+                    throw std::runtime_error("unchanged inputs recomputed");
+                std::cout<<"PASS all_ip unchanged inputs require zero scalar steps\n";
+            }
             if(fd>2e-7)throw std::runtime_error("directional tangent finite difference failed");
             std::cout<<"PASS "<<names[p]<<" max abs E/B/Kmat/Kgeo/Kdrill/f/fdrill/K:";
             for(double e:err)std::cout<<" "<<std::scientific<<e;
             std::cout<<"\nPASS "<<names[p]<<" directional tangent relative error="<<fd<<"\n";
         }
-        std::array<std::array<double,repeats>,8> times{};
+        std::array<std::array<double,repeats>,9> times{};
         for(std::size_t r=0;r<repeats;++r){
-            for(int j=0;j<8;++j){
-                const int p=(j+r)%8;
+            for(int j=0;j<9;++j){
+                const int p=(j+r)%9;
                 if(!active(p))continue;
                 const auto m=measure([&](const Case& c,const Vec24& q,Result& out){run(p,c,q,out);},cases,b,n);
                 times[p][r]=m.first;
@@ -688,7 +778,7 @@ int shell_expression(int argc,char** argv){
         }
         for(auto& t:times)std::sort(t.begin(),t.end());
         std::cout<<"MEDIAN (lower is better)\n";
-        for(int p=0;p<8;++p){
+        for(int p=0;p<9;++p){
             if(!active(p))continue;
             std::cout<<names[p]<<" ns/element="<<std::fixed<<std::setprecision(2)<<times[p][repeats/2]
                      <<" min="<<times[p].front()<<" max="<<times[p].back();
