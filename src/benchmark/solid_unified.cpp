@@ -14,15 +14,15 @@ void UnifiedSolid::run(const std::array<double,24>& X, const std::array<double,2
                        std::array<double,6>& E, std::array<double,144>& B,
                        std::array<double,576>& G, double& det) {
     auto& k = impl->kernel;
-    k.bind(ub::X, ub::Tensor<ub::Shape<8,3>>{X});
-    k.bind(ub::u, ub::Tensor<ub::Shape<8,3>>{u});
-    k.bind(ub::xi, ub::Tensor<ub::Shape<3>>{xi});
-    k.bind(ub::S, ub::Tensor<ub::Shape<6>>{S});
+    k.bind<0>(ub::Tensor<ub::Shape<8,3>>{X});
+    k.bind<1>(ub::Tensor<ub::Shape<8,3>>{u});
+    k.bind<2>(ub::Tensor<ub::Shape<3>>{xi});
+    k.bind<3>(ub::Tensor<ub::Shape<6>>{S});
     k.evaluate();
-    E = k.get(ub::E).values;
-    B = k.get(ub::B).values;
-    G = k.get(ub::G).values;
-    det = k.get(ub::detJ)[0];
+    E = k.get<0>().values;
+    B = k.get<1>().values;
+    G = k.get<2>().values;
+    det = k.get<3>()[0];
 }
 
 std::size_t UnifiedSolid::graph_nodes() { return ub::SolidKernel::graph_nodes; }
