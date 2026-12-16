@@ -629,7 +629,24 @@ struct StructuredWorkspace {
     frt_structured::drill::Kernel drill;
     frt_structured::StrainKernel::Coefficients H;
     frt_structured::drill::Kernel::Coefficients Hd;
-    void run(const Case& c,const Vec24& q,Result& out){
+    // Instrumentation is compiled out of the regular throughput benchmark.
+    using Clock=std::chrono::steady_clock;
+    static constexpr std::array<const char*,9> stage_names{
+        "reference_inputs","strain_coefficients","drill_coefficients",
+        "rotation_and_state","strain_field_map","strain_and_B",
+        "material_force_and_weighted_forms","drilling_map_and_energy",
+        "geometric_and_finalize"};
+    std::array<double,stage_names.size()> profile_ns{};
+    template<bool Profile=false> void run(const Case& c,const Vec24& q,Result& out){
+        Clock::time_point tick;
+        if constexpr(Profile)tick=Clock::now();
+        auto mark=[&](std::size_t stage){
+            if constexpr(Profile){
+                const auto now=Clock::now();
+                profile_ns[stage]+=std::chrono::duration<double,std::nano>(now-tick).count();
+                tick=now;
+            }
+        };
         namespace f=frt_structured;
         const auto& ref=c.element.reference_data();
         ex::Tensor<ex::Shape<8,4>> n,nr,ns;
@@ -657,12 +674,16 @@ struct StructuredWorkspace {
             for(int j=0;j<9;++j)P(ip,j)=row[j];
             V(ip,0)=a;V(ip,1)=b;V(ip,2)=d;V(ip,3)=e;
         }
+        mark(0);
         strain.bind(f::n,n);strain.bind(f::nr,nr);strain.bind(f::ns,ns);
         strain.bind(f::deskew,deskew);strain.bind(f::mix,mix);strain.bind(f::P,P);strain.bind(f::V,V);
         strain.coefficients(H);
+        mark(1);
         drill.bind(f::drill::n,dn);drill.bind(f::drill::na,na);drill.bind(f::drill::nb,nb);
         drill.coefficients(Hd);
+        mark(2);
         const auto state=state_at(c,q);
+        mark(3);
         const FieldContext context{state};
         const auto x=ex::position_field();
         const auto d=ex::rotate_field([&](int a){return ref.d0.row(a).transpose();});
@@ -671,6 +692,7 @@ struct StructuredWorkspace {
         Quad<8> total=Quad<8>::Zero();
         out.material.setZero();out.geometric.setZero();out.force.setZero();
         out.drilling.setZero();out.drill_force.setZero();
+        mark(4);
         for(std::size_t ip=0;ip<nip;++ip){
             const auto& p=ref.ip_points[ip];const double w=p.w*p.detJ;
             auto& E=out.E[ip];auto& B=out.B[ip];
@@ -680,18 +702,22 @@ struct StructuredWorkspace {
                 E(m)=e.value-ex::quadratic_value(h,y0);
                 B.row(m)=e.gradient.transpose();
             }
+            mark(5);
             const Vec8 S=c.C*E;
             out.force.noalias()+=w*B.transpose()*S;
             out.material.noalias()+=w*B.transpose()*c.C*B;
             for(int m=0;m<8;++m)total.noalias()+=w*S(m)*H[8*ip+m];
+            mark(6);
             const auto a1=ex::rotate_field([&](int){return p.basis.col(0);});
             const auto a2=ex::rotate_field([&](int){return p.basis.col(1);});
             const auto dm=ex::compile<4,24>(ex::concatenate_fields(x,a1,a2),context);
             dm.add_squared_energy(Hd[ip],out.drilling,out.drill_force,w*Shell::drill_scale*std::abs(c.C(2,2)));
+            mark(7);
         }
         map.add_symmetric_hessian(total,out.geometric);
         out.geometric=(0.5*(out.geometric+out.geometric.transpose())).eval();
         out.force+=out.drill_force;out.tangent=out.material+out.geometric+out.drilling;
+        mark(8);
     }
 };
 struct ExpressionWorkspace {
@@ -748,7 +774,7 @@ namespace fem::benchmark {
 int shell_expression(int argc,char** argv){
     try{
         std::size_t n=10000;
-        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic|scalar|scalar_loop|all_ip|structured|graphs]");
+        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic|scalar|scalar_loop|all_ip|structured|structured_profile|graphs]");
         if(argc>=3){
             const std::string arg=argv[2];
             if(arg.empty()||arg.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("invalid element count");
@@ -757,7 +783,8 @@ int shell_expression(int argc,char** argv){
             n=static_cast<std::size_t>(v);
         }
         const std::string mode=argc==4?argv[3]:"all";
-        const std::string selected=mode=="expression"?"cached":mode;
+        const bool profile=mode=="structured_profile";
+        const std::string selected=profile?"structured":(mode=="expression"?"cached":mode);
         if(selected=="graphs")return benchmark_shell_graphs();
         constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic","frt_expression_automatic","frt_expression_scalar","frt_expression_scalar_loop","frt_expression_all_ip","frt_expression_structured"};
         constexpr const char* modes[]={"native","cached","stateless","compact","generic","automatic","scalar","scalar_loop","all_ip","structured"};
@@ -850,19 +877,27 @@ int shell_expression(int argc,char** argv){
             for(double e:err)std::cout<<" "<<std::scientific<<e;
             std::cout<<"\nPASS "<<names[p]<<" directional tangent relative error="<<fd<<"\n";
         }
-        std::array<std::array<double,repeats>,10> times{};
+        // Rotate only the selected methods, and visit every selected method
+        // exactly once per round. Never let an unmeasured zero into statistics.
+        std::vector<int> methods;
+        for(int p=0;p<int(std::size(modes));++p)if(active(p))methods.push_back(p);
+        std::array<std::array<double,repeats>,std::size(modes)> times{};
+        std::array<std::size_t,std::size(modes)> measured{};
         for(std::size_t r=0;r<repeats;++r){
-            for(int j=0;j<9;++j){
-                const int p=(j+r)%10;
-                if(!active(p))continue;
+            for(std::size_t j=0;j<methods.size();++j){
+                const int p=methods[(j+r)%methods.size()];
                 const auto m=measure([&](const Case& c,const Vec24& q,Result& out){run(p,c,q,out);},cases,b,n);
                 times[p][r]=m.first;
+                ++measured[p];
                 std::cout<<"round="<<r+1<<" "<<names[p]
                          <<" ns/element="<<std::fixed<<std::setprecision(2)<<m.first
                          <<" ns/ip="<<m.first/ips<<" checksum="<<std::setprecision(12)<<m.second<<"\n";
             }
         }
-        for(auto& t:times)std::sort(t.begin(),t.end());
+        for(int p:methods){
+            if(measured[p]!=repeats)throw std::runtime_error("incomplete benchmark rounds");
+            auto& t=times[p];std::sort(t.begin(),t.end());
+        }
         std::cout<<"MEDIAN (lower is better)\n";
         for(int p=0;p<10;++p){
             if(!active(p))continue;
@@ -870,6 +905,38 @@ int shell_expression(int argc,char** argv){
                      <<" min="<<times[p].front()<<" max="<<times[p].back();
             if(active(0))std::cout<<" speedup_vs_native="<<times[0][repeats/2]/times[p][repeats/2]<<"x";
             std::cout<<"\n";
+        }
+        if(profile){
+            // Profile separately, so instrumentation cannot bias the median.
+            // Warmup is outside the profile; all cases and full outputs
+            // match the normal benchmark. Clock-pair overhead is reported,
+            // not subtracted from individual stages.
+            constexpr std::size_t samples=10000;
+            double checksum=0;
+            for(std::size_t i=0;i<256;++i){const auto& c=cases[i%cases.size()];structured->run(c,c.q,b);}
+            structured->profile_ns.fill(0);
+            const auto start=StructuredWorkspace::Clock::now();
+            for(std::size_t i=0;i<n;++i){
+                const auto& c=cases[i%cases.size()];
+                structured->run<true>(c,c.q,b);checksum+=consume(b,i);
+            }
+            const double wall=std::chrono::duration<double,std::nano>(StructuredWorkspace::Clock::now()-start).count()/double(n);
+            double total=0;for(double v:structured->profile_ns)total+=v/double(n);
+            double clock_ns=0;
+            for(std::size_t i=0;i<samples;++i){
+                const auto t0=StructuredWorkspace::Clock::now();
+                const auto t1=StructuredWorkspace::Clock::now();
+                clock_ns+=std::chrono::duration<double,std::nano>(t1-t0).count();
+            }
+            std::cout<<"STRUCTURED PROFILE (separate instrumented pass, raw timings)\n"
+                     <<"profile_elements="<<n<<" wall_ns/element="<<wall
+                     <<" stage_sum_ns/element="<<total<<" clock_pair_ns="<<clock_ns/samples
+                     <<" checksum="<<checksum<<"\n";
+            for(std::size_t j=0;j<structured->profile_ns.size();++j){
+                const double ns=structured->profile_ns[j]/double(n);
+                std::cout<<"stage="<<StructuredWorkspace::stage_names[j]
+                         <<" ns/element="<<ns<<" percent="<<(total>0?100*ns/total:0)<<"\n";
+            }
         }
         return 0;
     }catch(const std::exception& e){std::cerr<<"Shell benchmark failed: "<<e.what()<<"\n";return 1;}
