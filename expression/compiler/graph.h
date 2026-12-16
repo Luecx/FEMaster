@@ -56,12 +56,23 @@ struct Graph {
     std::array<Id,expression_values_capacity> expression_values{};
     Index expression_count=0, expression_values_count=0, expression_hits=0;
     Id count=0, input_count=0;
+    unsigned rewrite=0; // 1: factor; 2: bounded associative canonicalization
+    Index factored=0, canonicalized=0;
     constexpr Graph() { base.fill(none); constant(0); constant(1); }
     static constexpr std::uint64_t mix(std::uint64_t x) {
         x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL; x ^= x >> 27; x *= 0x94d049bb133111ebULL; return x ^ (x>>31);
     }
+    constexpr Index hash(Node n) const {
+        return (mix(static_cast<unsigned>(n.op)) ^ mix((std::uint64_t(n.a)<<32)|n.b) ^
+                mix(std::bit_cast<std::uint64_t>(n.value))) & (hash_size-1);
+    }
+    constexpr Id lookup(Node n) const {
+        auto h=hash(n);
+        while(table[h]){const auto i=table[h]-1;if(nodes[i]==n)return i;h=(h+1)&(hash_size-1);}
+        return none;
+    }
     constexpr Id intern(Node n) {
-        auto h = (mix(static_cast<unsigned>(n.op)) ^ mix((std::uint64_t(n.a)<<32)|n.b) ^ mix(std::bit_cast<std::uint64_t>(n.value))) & (hash_size-1);
+        auto h=hash(n);
         while(table[h]) { Id i=table[h]-1; if(nodes[i]==n) return i; h=(h+1)&(hash_size-1); }
         if(count==capacity) throw "graph capacity exceeded";
         nodes[count]=n; table[h]=count+1; return count++;
@@ -98,9 +109,64 @@ struct Graph {
         return intern({op,a,b,0});
     }
     constexpr Id unary(Op op,Id a){return intern({op,a,0,0});}
-    constexpr Id add(Id a,Id b){if(a==b)return mul(constant(2),a);return binary(Op::add,a,b);}
-    constexpr Id sub(Id a,Id b){return binary(Op::sub,a,b);}
-    constexpr Id mul(Id a,Id b){return binary(Op::mul,a,b);}
+    constexpr Id existing_binary(Op op,Id a,Id b)const{
+        if((op==Op::add||op==Op::mul)&&b<a){auto t=a;a=b;b=t;}
+        return lookup({op,a,b,0});
+    }
+    // Candidate local rewrite; the compiler compares total reachable
+    // operation count against the baseline before accepting it.
+    constexpr Id factor_pair(Op op,Id a,Id b){
+        if(!(rewrite&1))return none;
+        const auto x=nodes[a],y=nodes[b];
+        if(x.op==Op::mul&&y.op==Op::mul){
+            for(Id i:{x.a,x.b})for(Id j:{y.a,y.b})if(i==j){
+                const Id u=i==x.a?x.b:x.a,v=j==y.a?y.b:y.a;
+                ++factored;
+                return binary(Op::mul,i,binary(op,u,v));
+            }
+        }
+        if(x.op==Op::div&&y.op==Op::div&&x.b==y.b){
+            ++factored;return binary(Op::div,binary(op,x.a,y.a),x.b);
+        }
+        return none;
+    }
+    // Bounded three-term normalization, no recursive expansion. Existing
+    // CSE pairs have priority over a new canonical pair.
+    constexpr Id associate(Op op,Id a,Id b){
+        if(!(rewrite&2))return none;
+        if(nodes[a].op!=op&&nodes[b].op==op){auto t=a;a=b;b=t;}
+        if(nodes[a].op!=op||nodes[b].op==op)return none;
+        std::array<Id,3> t{nodes[a].a,nodes[a].b,b};
+        for(Index i=1;i<3;++i)for(Index j=i;j>0&&t[j]<t[j-1];--j){auto z=t[j];t[j]=t[j-1];t[j-1]=z;}
+        Id x=t[0],y=t[1],z=t[2];
+        if(existing_binary(op,x,y)==none){
+            if(existing_binary(op,x,z)!=none){auto v=y;y=z;z=v;}
+            else if(existing_binary(op,y,z)!=none){auto v=x;x=y;y=z;z=v;}
+        }
+        ++canonicalized;
+        return binary(op,binary(op,x,y),z);
+    }
+    constexpr Id add(Id a,Id b){
+        if(a==b)return mul(constant(2),a);
+        if(a==0||b==0)return binary(Op::add,a,b);
+        if(rewrite){if(auto r=existing_binary(Op::add,a,b);r!=none)return r;
+            if(auto r=factor_pair(Op::add,a,b);r!=none)return r;
+            if(auto r=associate(Op::add,a,b);r!=none)return r;}
+        return binary(Op::add,a,b);
+    }
+    constexpr Id sub(Id a,Id b){
+        if(a==b||b==0)return binary(Op::sub,a,b);
+        if(rewrite){if(auto r=existing_binary(Op::sub,a,b);r!=none)return r;
+            if(auto r=factor_pair(Op::sub,a,b);r!=none)return r;}
+        return binary(Op::sub,a,b);
+    }
+    constexpr Id mul(Id a,Id b){
+        if(rewrite&&a>1&&b>1){
+            if(auto r=existing_binary(Op::mul,a,b);r!=none)return r;
+            if(auto r=associate(Op::mul,a,b);r!=none)return r;
+        }
+        return binary(Op::mul,a,b);
+    }
     constexpr Id div(Id a,Id b){return binary(Op::div,a,b);}
 };
 // Only stateless, type-defined expression nodes are supported by this IR.

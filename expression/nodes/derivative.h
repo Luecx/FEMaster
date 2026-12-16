@@ -25,4 +25,19 @@ template<class F,class V> struct ReverseHessian : Expression<ReverseHessian<F,V>
     }
 };
 template<Expr F,Index I,class S> constexpr auto reverse_hessian(F,Variable<I,S>){return ReverseHessian<F,Variable<I,S>>{};}
+ // Reverse sweeps of the forward gradient (reverse-over-forward).
+template<class F,class V> struct ForwardReverseHessian : Expression<ForwardReverseHessian<F,V>,Shape<V::size,V::size>> {
+    static_assert(F::shape::rank==0);
+    static constexpr auto lower(detail::Graph& g){
+        const auto v=detail::lower<V>(g);
+        const auto f=detail::lower<Derivative<F,V>>(g);
+        std::array<detail::Id,V::size*V::size> r{};
+        for(Index j=0;j<V::size;++j){
+            const auto a=detail::reverse_gradient(g,f[j]);
+            for(Index i=0;i<=j;++i)r[i*V::size+j]=r[j*V::size+i]=a[v[i]];
+        }
+        return r;
+    }
+};
+template<Expr F,Index I,class S> constexpr auto forward_reverse_hessian(F,Variable<I,S>){return ForwardReverseHessian<F,Variable<I,S>>{};}
 }

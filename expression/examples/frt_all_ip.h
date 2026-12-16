@@ -79,7 +79,10 @@ inline constexpr auto E=concat(strain<0>(),strain<1>(),strain<2>(),strain<3>());
 inline constexpr auto J=jacobian(E,q);
 // S is already multiplied by the quadrature weight and detJ.
 inline constexpr auto G=reverse_hessian(dot(S,E),q);
-using StrainKernel=decltype(compile(inputs(q,X,D,N,Nr,Ns,deskew,mix,P,V,S),outputs(E,J,G)));
+inline constexpr auto strain_inputs=inputs(q,X,D,N,Nr,Ns,deskew,mix,P,V,S);
+inline constexpr auto strain_outputs=outputs(E,J,G);
+using StrainKernel=decltype(compile(strain_inputs,strain_outputs));
+using OptimizedStrainKernel=decltype(compile<3>(strain_inputs,strain_outputs));
 
 inline constexpr auto kd=variable<15,Shape<4>>();
 template<Index I> constexpr auto drilling_energy(){
@@ -95,5 +98,8 @@ inline constexpr auto energy=drilling_energy<0>()+drilling_energy<1>()+
                              drilling_energy<2>()+drilling_energy<3>();
 inline constexpr auto force=jacobian(energy,q);
 inline constexpr auto tangent=reverse_hessian(energy,q);
-using DrillKernel=decltype(compile(inputs(q,X,A,B,N,na,nb,kd),outputs(force,tangent)));
+inline constexpr auto drill_inputs=inputs(q,X,A,B,N,na,nb,kd);
+inline constexpr auto drill_outputs=outputs(force,tangent);
+using DrillKernel=decltype(compile(drill_inputs,drill_outputs));
+using OptimizedDrillKernel=decltype(compile<3>(drill_inputs,drill_outputs));
 }

@@ -27,7 +27,8 @@ template<Index N> struct Program {
     std::array<Id,N> roots{};
     std::array<Id,Graph::max_variables> base{},extent{};
     Id count{},input_count{};
-    Index expression_count{},expression_hits{};
+    Index expression_count{},expression_hits{},factored{},canonicalized{},live_count{};
+    unsigned rewrite{};
 };
 struct Step { Op op{}; Id dst{}, a{}, b{}; double value{}; };
 template<Index N> struct Schedule {
@@ -57,8 +58,8 @@ template<class T,class... Ts> consteval Index type_index() {
 }
 }
 
-template<class I,class O> class Kernel;
-template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E...>> {
+template<class I,class O,unsigned Optimize=0> class Kernel;
+template<class... V,class... E,unsigned Optimize> class alignas(64) Kernel<Inputs<V...>,Outputs<E...>,Optimize> {
     static_assert(sizeof...(V)>0 && sizeof...(E)>0);
     static_assert((requires { V::id; } && ...),"inputs must be variables");
     using Id=detail::Id; using Op=detail::Op; using Graph=detail::Graph;
@@ -69,10 +70,10 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         std::array<Index,output_count> r{}; Index n=0,i=0;
         ((r[i++]=n,n+=E::size),...);return r;
     }();
-    static consteval auto build() {
+    static constexpr auto build_candidate(unsigned rewrite) {
         constexpr std::array<Index,sizeof...(V)> ids{V::id...};
         for(Index i=0;i<ids.size();++i)for(Index j=0;j<i;++j)if(ids[i]==ids[j])throw "duplicate variable ID";
-        Graph g;
+        Graph g;g.rewrite=rewrite;
         ((void)detail::lower<V>(g),...);
         detail::Program<output_size> p;
         Index offset=0;
@@ -81,7 +82,23 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         if(g.input_count!=input_size)throw "unregistered variable in expression";
         p.expression_count=g.expression_count;p.expression_hits=g.expression_hits;
         p.nodes=g.nodes;p.count=g.count;p.base=g.base;p.extent=g.extent;p.input_count=g.input_count;
+        p.rewrite=rewrite;p.factored=g.factored;p.canonicalized=g.canonicalized;
+        // Exact dead-code count over all declared outputs. No numerical work.
+        std::array<bool,Graph::capacity> live{};
+        for(auto id:p.roots)live[id]=true;
+        for(Id i=p.count;i-->0;)if(live[i]){
+            const auto n=p.nodes[i];++p.live_count;
+            if(n.op!=Op::constant&&n.op!=Op::input){live[n.a]=true;live[n.b]=true;}
+        }
         return p;
+    }
+    static consteval auto build(){
+        auto base=build_candidate(0);
+        if constexpr(Optimize!=0){
+            auto candidate=build_candidate(Optimize);
+            if(candidate.live_count<base.live_count)return candidate;
+        }
+        return base;
     }
     static constexpr auto program=build();
     static consteval auto input_dependencies() {
@@ -588,6 +605,12 @@ public:
     }
     template<Index I,Index VariableId> static constexpr bool independent_of=(dependencies[I] & (std::uint64_t{1}<<VariableId))==0;
     static constexpr Index graph_nodes=program.count;
+    static constexpr Index live_graph_nodes=program.live_count;
+    static constexpr unsigned selected_rewrite=program.rewrite;
+    static constexpr Index factor_rewrites=program.factored, canonical_rewrites=program.canonicalized;
+    // Run graph construction as ordinary C++ for compiler diagnostics.
+    // These measurements do not instantiate alternative unrolled kernels.
+    static auto inspect_graph(unsigned rewrite){return build_candidate(rewrite);}
     static constexpr Index lowered_expressions=program.expression_count;
     static constexpr Index lowering_cache_hits=program.expression_hits;
     static constexpr Index workspace_size=FullPlan::value.workspace_size;
@@ -699,7 +722,7 @@ public:
     template<Expr R> auto get_unrolled(R) const {return get_unrolled<detail::type_index<R,E...>()>();}
     template<Index I> static constexpr Index ssa_workspace_size=PlanImpl<false,I>::value.workspace_size;
 };
-template<class... V,class... E> constexpr auto compile(Inputs<V...>,Outputs<E...>){return Kernel<Inputs<V...>,Outputs<E...>>{};}
+template<unsigned Optimize=0,class... V,class... E> constexpr auto compile(Inputs<V...>,Outputs<E...>){return Kernel<Inputs<V...>,Outputs<E...>,Optimize>{};}
 }
 
 #undef FEM_EXPR_FORCE_INLINE

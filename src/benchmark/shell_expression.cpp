@@ -11,6 +11,7 @@
 #include "../../expression/compiler/linear.h"
 #include "../../expression/examples/frt_scalar.h"
 #include "../../expression/examples/frt_all_ip.h"
+#include "../../expression/compiler/graph_diagnostics.h"
 #include <Eigen/Dense>
 #include <array>
 #include <vector>
@@ -544,11 +545,13 @@ template<bool Unrolled> struct ScalarWorkspace {
 };
 // All quadrature points in one strain graph and one drilling graph.
 // Their numerical workspaces are per worker, never per element.
-struct AllIPWorkspace {
-    frt_all_ip::StrainKernel strain_kernel;
-    frt_all_ip::DrillKernel drill_kernel;
-    frt_all_ip::StrainKernel::IncrementalSession strain{strain_kernel};
-    frt_all_ip::DrillKernel::IncrementalSession drill{drill_kernel};
+template<bool Optimized=false> struct AllIPWorkspace {
+    using SK=std::conditional_t<Optimized,frt_all_ip::OptimizedStrainKernel,frt_all_ip::StrainKernel>;
+    using DK=std::conditional_t<Optimized,frt_all_ip::OptimizedDrillKernel,frt_all_ip::DrillKernel>;
+    SK strain_kernel;
+    DK drill_kernel;
+    typename SK::IncrementalSession strain{strain_kernel};
+    typename DK::IncrementalSession drill{drill_kernel};
     std::size_t first_steps=0,second_steps=0,drill_steps=0;
     template<class D> static auto matrix_input(const Eigen::MatrixBase<D>& x){
         return ScalarWorkspace<true>::matrix_input(x);
@@ -592,8 +595,8 @@ struct AllIPWorkspace {
         strain.bind(f::N,n);strain.bind(f::Nr,nr);strain.bind(f::Ns,ns);
         strain.bind(f::deskew,deskew);strain.bind(f::mix,mix);
         strain.bind(f::P,P);strain.bind(f::V,V);
-        strain.evaluate<0,1>();first_steps=strain.last_steps();
-        const auto ev=strain.get<0>();const auto j=strain.get<1>();
+        strain.template evaluate<0,1>();first_steps=strain.last_steps();
+        const auto ev=strain.template get<0>();const auto j=strain.template get<1>();
         out.material.setZero();out.force.setZero();
         for(std::size_t ip=0;ip<nip;++ip){
             const auto& p=ref.ip_points[ip];
@@ -605,13 +608,13 @@ struct AllIPWorkspace {
             out.material.noalias()+=w*B.transpose()*c.C*B;
             for(int i=0;i<8;++i)S[8*ip+i]=w*stress(i);
         }
-        strain.bind(f::S,S);strain.evaluate<2>();second_steps=strain.last_steps();
-        const auto g=strain.get<2>();
+        strain.bind(f::S,S);strain.template evaluate<2>();second_steps=strain.last_steps();
+        const auto g=strain.template get<2>();
         out.geometric=Eigen::Map<const Eigen::Matrix<double,24,24,Eigen::RowMajor>>(g.values.data());
         drill.bind(f::N,n);drill.bind(f::A,A);drill.bind(f::B,B);
         drill.bind(f::na,na);drill.bind(f::nb,nb);drill.bind(f::kd,kd);
-        drill.evaluate<0,1>();drill_steps=drill.last_steps();
-        const auto df=drill.get<0>();const auto dk=drill.get<1>();
+        drill.template evaluate<0,1>();drill_steps=drill.last_steps();
+        const auto df=drill.template get<0>();const auto dk=drill.template get<1>();
         out.drill_force=Eigen::Map<const Vec24>(df.values.data());
         out.drilling=Eigen::Map<const Eigen::Matrix<double,24,24,Eigen::RowMajor>>(dk.values.data());
         out.geometric=(0.5*(out.geometric+out.geometric.transpose())).eval();
@@ -674,7 +677,7 @@ namespace fem::benchmark {
 int shell_expression(int argc,char** argv){
     try{
         std::size_t n=10000;
-        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic|scalar|scalar_loop|all_ip]");
+        if(argc>4)throw std::runtime_error("Usage: FEMaster --benchmark-shell [elements] [all|native|expression|cached|stateless|compact|generic|automatic|scalar|scalar_loop|all_ip|all_ip_opt|graphs]");
         if(argc>=3){
             const std::string arg=argv[2];
             if(arg.empty()||arg.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("invalid element count");
@@ -684,10 +687,22 @@ int shell_expression(int argc,char** argv){
         }
         const std::string mode=argc==4?argv[3]:"all";
         const std::string selected=mode=="expression"?"cached":mode;
-        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic","frt_expression_automatic","frt_expression_scalar","frt_expression_scalar_loop","frt_expression_all_ip"};
-        constexpr const char* modes[]={"native","cached","stateless","compact","generic","automatic","scalar","scalar_loop","all_ip"};
+        if(selected=="graphs"){
+            namespace f=frt_all_ip;
+            for(unsigned rewrite=0;rewrite<4;++rewrite){
+                ex::inspect_graph(std::cout,"strain_reverse_forward",rewrite,f::strain_inputs,f::strain_outputs);
+                ex::inspect_graph(std::cout,"drill_reverse_forward",rewrite,f::drill_inputs,f::drill_outputs);
+                ex::inspect_graph(std::cout,"strain_forward_forward",rewrite,f::strain_inputs,ex::outputs(f::E,f::J,ex::hessian(ex::dot(f::S,f::E),f::q)));
+                ex::inspect_graph(std::cout,"drill_forward_forward",rewrite,f::drill_inputs,ex::outputs(f::force,ex::hessian(f::energy,f::q)));
+                ex::inspect_graph(std::cout,"strain_forward_reverse",rewrite,f::strain_inputs,ex::outputs(f::E,f::J,ex::forward_reverse_hessian(ex::dot(f::S,f::E),f::q)));
+                ex::inspect_graph(std::cout,"drill_forward_reverse",rewrite,f::drill_inputs,ex::outputs(f::force,ex::forward_reverse_hessian(f::energy,f::q)));
+            }
+            return 0;
+        }
+        constexpr const char* names[]={"frt_native","frt_expression_cached","frt_expression_stateless","frt_expression_compact","frt_expression_generic","frt_expression_automatic","frt_expression_scalar","frt_expression_scalar_loop","frt_expression_all_ip","frt_expression_all_ip_opt"};
+        constexpr const char* modes[]={"native","cached","stateless","compact","generic","automatic","scalar","scalar_loop","all_ip","all_ip_opt"};
         auto active=[&](int p){return selected=="all"||selected==modes[p];};
-        if(!active(0)&&!active(1)&&!active(2)&&!active(3)&&!active(4)&&!active(5)&&!active(6)&&!active(7)&&!active(8))throw std::runtime_error("invalid shell benchmark mode");
+        if(!active(0)&&!active(1)&&!active(2)&&!active(3)&&!active(4)&&!active(5)&&!active(6)&&!active(7)&&!active(8)&&!active(9))throw std::runtime_error("invalid shell benchmark mode");
         Eigen::setNbThreads(1);
         std::array<Case,cases_count> cases;
         const auto setup=std::chrono::steady_clock::now();
@@ -704,7 +719,8 @@ int shell_expression(int argc,char** argv){
         ExpressionWorkspace expr;
         ScalarWorkspace<true> scalar;
         ScalarWorkspace<false> scalar_loop;
-        auto all_ip=std::make_unique<AllIPWorkspace>();
+        auto all_ip=std::make_unique<AllIPWorkspace<>>();
+        auto all_ip_opt=std::make_unique<AllIPWorkspace<true>>();
         auto run=[&](int p,const Case& c,const Vec24& q,Result& out){
             switch(p){
                 case 0:native.run(c,q,out);break;
@@ -716,13 +732,14 @@ int shell_expression(int argc,char** argv){
                 case 6:scalar.run(c,q,out);break;
                 case 7:scalar_loop.run(c,q,out);break;
                 case 8:all_ip->run(c,q,out);break;
+                case 9:all_ip_opt->run(c,q,out);break;
             }
         };
         std::cout<<"MITC4FRT full-element benchmark FP64 single thread\n"
                  <<"elements="<<n<<" repeats="<<repeats<<" cases="<<cases_count<<" IP/element="<<ips
                  <<" tying="<<ref.tying_points.size()<<" reference_setup_ms="<<setup_ms<<"\n"
                  <<"additional_cache_bytes_per_element: cached="<<sizeof(ReferenceKernel)
-                 <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0 scalar=0 scalar_loop=0 all_ip=0"<<"\n"
+                 <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0 scalar=0 scalar_loop=0 all_ip=0 all_ip_opt=0"<<"\n"
                  <<"scalar_graph_nodes="<<frt_scalar::StrainKernel::graph_nodes<<"/"<<frt_scalar::DrillKernel::graph_nodes
                  <<" scalar_lowered_expressions="<<frt_scalar::StrainKernel::lowered_expressions<<"/"<<frt_scalar::DrillKernel::lowered_expressions
                  <<" scalar_lowering_cache_hits="<<frt_scalar::StrainKernel::lowering_cache_hits<<"/"<<frt_scalar::DrillKernel::lowering_cache_hits
@@ -730,10 +747,14 @@ int shell_expression(int argc,char** argv){
                  <<" scalar_block_size=256 scalar_kernel_bytes="<<sizeof(ScalarWorkspace<true>)<<"\n"
                  <<"all_ip_graph_nodes="<<frt_all_ip::StrainKernel::graph_nodes<<"/"<<frt_all_ip::DrillKernel::graph_nodes
                  <<" all_ip_groups="<<frt_all_ip::StrainKernel::IncrementalSession::group_count<<"/"<<frt_all_ip::DrillKernel::IncrementalSession::group_count
-                 <<" all_ip_workspace_bytes="<<sizeof(AllIPWorkspace)<<"\n"
+                 <<" all_ip_workspace_bytes="<<sizeof(AllIPWorkspace<>)<<"\n"
+                 <<"all_ip_opt_graph_nodes="<<frt_all_ip::OptimizedStrainKernel::graph_nodes<<"/"<<frt_all_ip::OptimizedDrillKernel::graph_nodes
+                 <<" all_ip_opt_live_nodes="<<frt_all_ip::OptimizedStrainKernel::live_graph_nodes<<"/"<<frt_all_ip::OptimizedDrillKernel::live_graph_nodes
+                 <<" all_ip_opt_selected_rewrite="<<frt_all_ip::OptimizedStrainKernel::selected_rewrite<<"/"<<frt_all_ip::OptimizedDrillKernel::selected_rewrite
+                 <<" all_ip_opt_workspace_bytes="<<sizeof(AllIPWorkspace<true>)<<"\n"
                  <<"expression_coefficient_workspace_bytes_per_thread="<<sizeof(ExpressionWorkspace)
                  <<" (excludes automatic temporaries and common native reference geometry)\n";
-        for(int p=1;p<9;++p)if(active(p)){
+        for(int p=1;p<10;++p)if(active(p)){
             std::array<double,8> err{};
             double fd=0;
             for(const auto& c:cases){
@@ -751,23 +772,27 @@ int shell_expression(int argc,char** argv){
                 run(p,c,c.q-h*v,b);const Vec24 minus=b.force;
                 fd=std::max(fd,(exact-(plus-minus)/(2*h)).norm()/(1.0+exact.norm()));
             }
-            if(p==8){
+            if(p==8||p==9){
+                auto check_incremental=[&](auto& workspace){
+                auto* all_ip=&workspace;
                 all_ip->run(cases[0],cases[0].q,b);
                 std::cout<<"all_ip stage_steps="<<all_ip->first_steps<<"/"<<all_ip->second_steps<<"/"<<all_ip->drill_steps<<"\n";
                 all_ip->run(cases[0],cases[0].q,b);
                 if(all_ip->first_steps||all_ip->second_steps||all_ip->drill_steps)
                     throw std::runtime_error("unchanged inputs recomputed");
-                std::cout<<"PASS all_ip unchanged inputs require zero scalar steps\n";
+                std::cout<<"PASS "<<names[p]<<" unchanged inputs require zero scalar steps\n";
+                };
+                if(p==8)check_incremental(*all_ip);else check_incremental(*all_ip_opt);
             }
             if(fd>2e-7)throw std::runtime_error("directional tangent finite difference failed");
             std::cout<<"PASS "<<names[p]<<" max abs E/B/Kmat/Kgeo/Kdrill/f/fdrill/K:";
             for(double e:err)std::cout<<" "<<std::scientific<<e;
             std::cout<<"\nPASS "<<names[p]<<" directional tangent relative error="<<fd<<"\n";
         }
-        std::array<std::array<double,repeats>,9> times{};
+        std::array<std::array<double,repeats>,10> times{};
         for(std::size_t r=0;r<repeats;++r){
-            for(int j=0;j<9;++j){
-                const int p=(j+r)%9;
+            for(int j=0;j<10;++j){
+                const int p=(j+r)%10;
                 if(!active(p))continue;
                 const auto m=measure([&](const Case& c,const Vec24& q,Result& out){run(p,c,q,out);},cases,b,n);
                 times[p][r]=m.first;
@@ -778,7 +803,7 @@ int shell_expression(int argc,char** argv){
         }
         for(auto& t:times)std::sort(t.begin(),t.end());
         std::cout<<"MEDIAN (lower is better)\n";
-        for(int p=0;p<9;++p){
+        for(int p=0;p<10;++p){
             if(!active(p))continue;
             std::cout<<names[p]<<" ns/element="<<std::fixed<<std::setprecision(2)<<times[p][repeats/2]
                      <<" min="<<times[p].front()<<" max="<<times[p].back();
