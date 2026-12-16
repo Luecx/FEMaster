@@ -1,27 +1,30 @@
 # Unified tensor expression prototype
 
-The only execution path is compile(inputs(...), outputs(...)). Every node
-has a statically shaped owned Tensor, including rank-zero scalars.
-Expression types identify DAG nodes; the compiler deduplicates them and
-runs a topological fold. No threads, views, separate workspaces, numerical
-cache, Eigen dependency, scalar IR, or runtime allocations.
+Include `expression.h`. The library is single-threaded, owns every tensor
+value, and has one compile/evaluate path. No views, separate workspaces,
+runtime allocations, or external dependencies.
 
-Each operation has one derivative rule. Bilinear operations append derivative
-axes and retain their tensor contraction, rather than forming one expression
-graph per scalar direction. Linear copy operations retain their index map
-and copy all trailing derivative axes. Repeated differentiation uses the
-same rules. Jacobian and Hessian are reshapes of derivatives.
+## Source layout
 
-Initially every evaluate() recomputes all non-input nodes. All storage is
-owned by the kernel, and the inputs must be bound before evaluation.
-Structural zeros and identical types are simplified; no algebraic search.
+- core/shape.h, tensor.h, node.h: basic types.
+- nodes/: mathematical operations, with local evaluation and derivative rules.
+- core/bilinear.h: shared product rule and derivative-axis bookkeeping for all
+  bilinear operations. The mathematical contraction lives in its own node header.
+- core/derivative.h: Jacobian and Hessian convenience wrappers.
+- compiler/graph.h: type-level topological traversal and deduplication.
+- compiler/compiler.h: owned tensor values and evaluation.
+- test.cpp: analytical and structural derivative checks.
 
-This isolated prototype intentionally leaves the older experimental
-benchmarks intact. It does not yet replace the production element or
-legacy expression headers. SO(3) primitives support derivatives through
-second order; inverse and determinant are 3x3 compositions; division has
-scalar denominator. No performance claim until measured.
+Structural operations have explicit eval and diff implementations; there is
+no generic Copy/Map abstraction. Reshape copies the array, Slice copies a
+contiguous interval, transpose swaps axes, and blocks copy their entries.
+Differentiation appends axes, including for non-scalar variables.
 
-Build: cmake --build build-bench --target expression_unified -j64
-Run: ./build-bench/bin/expression_unified
-Or directly: c++ -std=c++20 -O2 expression/unified/test.cpp -o /tmp/expression_unified
+The older experimental implementations remain untouched. This prototype
+recomputes every non-input node per evaluation; no numerical caching or
+performance claim. Rotation coefficients support derivatives through order two,
+and inverse/determinant support 3x3 matrices.
+
+Build: `cmake --build build-bench --target expression_unified -j64`
+Run: `./build-bench/bin/expression_unified`
+Standalone: `c++ -std=c++20 -O2 expression/unified/test.cpp -o /tmp/expression_unified`

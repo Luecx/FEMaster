@@ -54,5 +54,28 @@ int main(){
         err=std::max(err,std::abs(km.get(mixed)(i,j,l,m)-double(i==j&&l==m)));
     std::cout<<"mixed derivative error="<<err<<"\n";
     if(err>1e-12)return 3;
+    // Structural operations must preserve the appended derivative axes.
+    constexpr auto Q=variable<0,Shape<2,2>>();
+    constexpr auto tr=transpose(Q);
+    constexpr auto sl=slice<1,2>(Q);
+    constexpr auto sy=symmetric(Q);
+    constexpr auto di=diagonal(sl);
+    constexpr auto rs=reshape<Shape<4>>(Q);
+    auto ks=compile(inputs(Q),outputs(derivative(tr,Q),derivative(sl,Q),
+        derivative(sy,Q),derivative(di,Q),derivative(rs,Q)));
+    ks.bind(Q,Tensor<Shape<2,2>>{{1,2,3,4}});
+    ks.evaluate();
+    err=0;
+    for(Index i=0;i<2;++i)for(Index j=0;j<2;++j)for(Index k=0;k<4;++k){
+        err=std::max(err,std::abs(ks.get(derivative(tr,Q))[4*(2*i+j)+k]-double(k==2*j+i)));
+        err=std::max(err,std::abs(ks.get(derivative(sy,Q))[4*(2*i+j)+k]-double(k==(i<=j?2*i+j:2*j+i))));
+        err=std::max(err,std::abs(ks.get(derivative(di,Q))[4*(2*i+j)+k]-double(i==j&&k==1+i)));
+    }
+    for(Index i=0;i<2;++i)for(Index k=0;k<4;++k)
+        err=std::max(err,std::abs(ks.get(derivative(sl,Q))[4*i+k]-double(k==1+i)));
+    for(Index i=0;i<4;++i)for(Index k=0;k<4;++k)
+        err=std::max(err,std::abs(ks.get(derivative(rs,Q))[4*i+k]-double(i==k)));
+    std::cout<<"structural derivative error="<<err<<"\n";
+    if(err>1e-12)return 4;
     std::cout<<"PASS unified tensor expression tests\n";
 }
