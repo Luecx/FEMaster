@@ -546,3 +546,12 @@ add_custom_target(femaster-info
         COMMAND ${CMAKE_COMMAND} -E echo "cuDSS: ${FEMASTER_ENABLE_CUDSS} (${FEMASTER_CUDSS_VERSION})"
         VERBATIM
 )
+
+# Standalone graph compiler diagnostics: no FEMaster library or unrolled kernels.
+add_executable(expression_graphs EXCLUDE_FROM_ALL src/benchmark/shell_graphs.cpp)
+target_compile_definitions(expression_graphs PRIVATE FEM_EXPRESSION_GRAPH_STANDALONE)
+target_compile_features(expression_graphs PRIVATE cxx_std_20)
+target_include_directories(expression_graphs PRIVATE "${eigen_SOURCE_DIR}")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(src/benchmark/shell_graphs.cpp PROPERTIES COMPILE_OPTIONS "-O1")
+endif()
