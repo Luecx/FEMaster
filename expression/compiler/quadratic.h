@@ -11,8 +11,8 @@ namespace fem::expression {
 template<class F,class V> struct QuadraticCertificate {
     static consteval bool check(){
         detail::Graph g;
-        auto y=V::lower(g);
-        auto f=F::lower(g);
+        auto y=detail::lower<V>(g);
+        auto f=detail::lower<F>(g);
         // Degree analysis of the original DAG, relative to V only.
         // Bitset of possible degrees, saturated at degree >=3.
         std::array<unsigned char,detail::Graph::capacity> degree{};

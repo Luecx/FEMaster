@@ -8,12 +8,12 @@ template<class A,class B> struct MatMul : Expression<MatMul<A,B>,typename Produc
     static_assert(A::shape::rank==2 && (B::shape::rank==1||B::shape::rank==2));
     static_assert(A::shape::dims[1]==B::shape::dims[0]);
     using S=typename ProductShape<A,B>::type;
-    static constexpr auto lower(detail::Graph& g){auto a=A::lower(g),b=B::lower(g);constexpr Index m=A::shape::dims[0],n=A::shape::dims[1],p=B::size/n;std::array<detail::Id,S::size> r{};for(Index i=0;i<m;++i)for(Index j=0;j<p;++j)for(Index k=0;k<n;++k)r[i*p+j]=g.add(r[i*p+j],g.mul(a[i*n+k],b[k*p+j]));return r;}
+    static constexpr auto lower(detail::Graph& g){auto a=detail::lower<A>(g),b=detail::lower<B>(g);constexpr Index m=A::shape::dims[0],n=A::shape::dims[1],p=B::size/n;std::array<detail::Id,S::size> r{};for(Index i=0;i<m;++i)for(Index j=0;j<p;++j)for(Index k=0;k<n;++k)r[i*p+j]=g.add(r[i*p+j],g.mul(a[i*n+k],b[k*p+j]));return r;}
 };
 template<Expr A,Expr B> requires(A::shape::rank==2 && (B::shape::rank==1||B::shape::rank==2)) constexpr auto operator*(A,B){return MatMul<A,B>{};}
 template<class A,class B> struct Dot : Expression<Dot<A,B>,Shape<>> {
     static_assert(std::same_as<typename A::shape,typename B::shape>);
-    static constexpr auto lower(detail::Graph& g){auto a=A::lower(g),b=B::lower(g);detail::Id r=0;for(Index i=0;i<A::size;++i)r=g.add(r,g.mul(a[i],b[i]));return std::array{r};}
+    static constexpr auto lower(detail::Graph& g){auto a=detail::lower<A>(g),b=detail::lower<B>(g);detail::Id r=0;for(Index i=0;i<A::size;++i)r=g.add(r,g.mul(a[i],b[i]));return std::array{r};}
 };
 template<Expr A,Expr B> constexpr auto dot(A,B){return Dot<A,B>{};}
 namespace detail {
@@ -22,12 +22,12 @@ constexpr Id det(Graph& g,const std::array<Id,9>& a,const std::array<Id,9>& adj)
 }
 template<class A> struct Determinant : Expression<Determinant<A>,Shape<>> {
     static_assert(std::same_as<typename A::shape,Shape<3,3>>);
-    static constexpr auto lower(detail::Graph& g){auto a=A::lower(g);return std::array{detail::det(g,a,detail::adjugate(g,a))};}
+    static constexpr auto lower(detail::Graph& g){auto a=detail::lower<A>(g);return std::array{detail::det(g,a,detail::adjugate(g,a))};}
 };
 template<Expr A> constexpr auto determinant(A){return Determinant<A>{};}
 template<class A> struct Inverse : Expression<Inverse<A>,Shape<3,3>> {
     static_assert(std::same_as<typename A::shape,Shape<3,3>>);
-    static constexpr auto lower(detail::Graph& g){auto a=A::lower(g),r=detail::adjugate(g,a);auto d=detail::det(g,a,r);for(auto& i:r)i=g.div(i,d);return r;}
+    static constexpr auto lower(detail::Graph& g){auto a=detail::lower<A>(g),r=detail::adjugate(g,a);auto d=detail::det(g,a,r);for(auto& i:r)i=g.div(i,d);return r;}
 };
 template<Expr A> constexpr auto inverse(A){return Inverse<A>{};}
 }

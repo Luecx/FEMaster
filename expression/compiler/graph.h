@@ -47,6 +47,14 @@ struct Graph {
     std::array<Id,hash_size> table{}; // id+1, 0 means empty
     std::array<Id,max_variables> base{}, extent{}, rank{};
     std::array<std::array<Index,max_rank>,max_variables> dims{};
+    // Cache expression identities, not numerical values. A pointer to a
+    // distinct inline constexpr object is an exact C++ type token; no hashes
+    // of compiler-dependent type names and no possibility of hash collisions.
+    static constexpr Index expression_capacity=8192, expression_values_capacity=131072;
+    struct ExpressionEntry {const void* type=nullptr; Id offset=0;};
+    std::array<ExpressionEntry,expression_capacity> expressions{};
+    std::array<Id,expression_values_capacity> expression_values{};
+    Index expression_count=0, expression_values_count=0, expression_hits=0;
     Id count=0, input_count=0;
     constexpr Graph() { base.fill(none); constant(0); constant(1); }
     static constexpr std::uint64_t mix(std::uint64_t x) {
@@ -95,6 +103,30 @@ struct Graph {
     constexpr Id mul(Id a,Id b){return binary(Op::mul,a,b);}
     constexpr Id div(Id a,Id b){return binary(Op::div,a,b);}
 };
+// Only stateless, type-defined expression nodes are supported by this IR.
+// The token's address is used solely for equality during graph construction.
+template<class E> inline constexpr unsigned char expression_token=0;
+template<class E> constexpr auto lower(Graph& g){
+    constexpr auto token=static_cast<const void*>(&expression_token<E>);
+    // Recent nodes are often accessed repeatedly by adjacent tensor components.
+    for(Index i=g.expression_count;i-->0;){
+        if(g.expressions[i].type==token){
+            ++g.expression_hits;
+            std::array<Id,E::size> out{};
+            const auto start=g.expressions[i].offset;
+            for(Index j=0;j<E::size;++j)out[j]=g.expression_values[start+j];
+            return out;
+        }
+    }
+    const auto out=E::lower(g);
+    if(g.expression_count==Graph::expression_capacity ||
+       g.expression_values_count+E::size>Graph::expression_values_capacity)
+        throw "expression lowering cache capacity exceeded";
+    const auto start=g.expression_values_count;
+    for(auto id:out)g.expression_values[g.expression_values_count++]=id;
+    g.expressions[g.expression_count++]={token,static_cast<Id>(start)};
+    return out;
+}
 // One memoized symbolic forward sweep per scalar input component.
 struct DerivativeSweep {
     Graph& g; Id variable;

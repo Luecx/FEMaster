@@ -27,6 +27,7 @@ template<Index N> struct Program {
     std::array<Id,N> roots{};
     std::array<Id,Graph::max_variables> base{},extent{};
     Id count{},input_count{};
+    Index expression_count{},expression_hits{};
 };
 struct Step { Op op{}; Id dst{}, a{}, b{}; double value{}; };
 template<Index N> struct Schedule {
@@ -72,12 +73,13 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         constexpr std::array<Index,sizeof...(V)> ids{V::id...};
         for(Index i=0;i<ids.size();++i)for(Index j=0;j<i;++j)if(ids[i]==ids[j])throw "duplicate variable ID";
         Graph g;
-        ((void)V::lower(g),...);
+        ((void)detail::lower<V>(g),...);
         detail::Program<output_size> p;
         Index offset=0;
         auto append=[&](auto r){for(auto x:r)p.roots[offset++]=x;};
-        (append(E::lower(g)),...);
+        (append(detail::lower<E>(g)),...);
         if(g.input_count!=input_size)throw "unregistered variable in expression";
+        p.expression_count=g.expression_count;p.expression_hits=g.expression_hits;
         p.nodes=g.nodes;p.count=g.count;p.base=g.base;p.extent=g.extent;p.input_count=g.input_count;
         return p;
     }
@@ -435,6 +437,8 @@ public:
     }
     template<Index I,Index VariableId> static constexpr bool independent_of=(dependencies[I] & (std::uint64_t{1}<<VariableId))==0;
     static constexpr Index graph_nodes=program.count;
+    static constexpr Index lowered_expressions=program.expression_count;
+    static constexpr Index lowering_cache_hits=program.expression_hits;
     static constexpr Index workspace_size=FullPlan::value.workspace_size;
     static constexpr Index full_steps=FullPlan::value.count;
     template<Index... OI> static constexpr Index steps=Plan<OI...>::value.count;

@@ -21,7 +21,7 @@ struct RotatedVector {
 template<class T,class V> struct Rotate : Expression<Rotate<T,V>,Shape<3>> {
     static_assert(std::same_as<typename T::shape,Shape<3>>&&std::same_as<typename V::shape,Shape<3>>);
     static constexpr auto lower(detail::Graph& g){
-        const auto t=T::lower(g),v=V::lower(g);
+        const auto t=detail::lower<T>(g),v=detail::lower<V>(g);
         auto cross=[&](const auto& a,const auto& b){
             return std::array{g.sub(g.mul(a[1],b[2]),g.mul(a[2],b[1])),
                               g.sub(g.mul(a[2],b[0]),g.mul(a[0],b[2])),

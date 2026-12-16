@@ -15,8 +15,8 @@ struct Elementwise : Expression<Derived, ElementwiseShape<A, B>> {
     using S = ElementwiseShape<A, B>;
 
     static constexpr auto lower(detail::Graph& g) {
-        auto a = A::lower(g);
-        auto b = B::lower(g);
+        auto a = detail::lower<A>(g);
+        auto b = detail::lower<B>(g);
         std::array<detail::Id, S::size> r{};
         for (Index i = 0; i < S::size; ++i)
             r[i] = g.binary(O, a[A::shape::rank == 0 ? 0 : i],

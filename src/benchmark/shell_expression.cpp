@@ -645,6 +645,8 @@ int shell_expression(int argc,char** argv){
                  <<"additional_cache_bytes_per_element: cached="<<sizeof(ReferenceKernel)
                  <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0 scalar=0 scalar_loop=0"<<"\n"
                  <<"scalar_graph_nodes="<<frt_scalar::StrainKernel::graph_nodes<<"/"<<frt_scalar::DrillKernel::graph_nodes
+                 <<" scalar_lowered_expressions="<<frt_scalar::StrainKernel::lowered_expressions<<"/"<<frt_scalar::DrillKernel::lowered_expressions
+                 <<" scalar_lowering_cache_hits="<<frt_scalar::StrainKernel::lowering_cache_hits<<"/"<<frt_scalar::DrillKernel::lowering_cache_hits
                  <<" scalar_steps="<<frt_scalar::StrainKernel::full_steps<<"/"<<frt_scalar::DrillKernel::full_steps
                  <<" scalar_block_size=256 scalar_kernel_bytes="<<sizeof(ScalarWorkspace<true>)<<"\n"
                  <<"expression_coefficient_workspace_bytes_per_thread="<<sizeof(ExpressionWorkspace)
