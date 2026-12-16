@@ -2,6 +2,7 @@
 #include "../model/solid/c3d8.h"
 #include <Eigen/Dense>
 #include "solid_expression_paths.h"
+#include "solid_unified.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -20,8 +21,8 @@ using Mat83 = fem::StaticMatrix<8,3>;
 using Mat624 = fem::StaticMatrix<6,24>;
 using Mat8 = fem::StaticMatrix<8,8>;
 static_assert(std::is_same_v<fem::Precision,double>, "Benchmark requires DOUBLE_PRECISION");
-constexpr std::size_t ncases = 64, npaths = 18, repeats = 7;
-constexpr const char* names[npaths] = {"expression_split", "expression_fused", "femaster_existing", "eigen_fused", "expression_unrolled", "expression_inline", "expression_ssa", "expression_factored", "expression_staged", "expression_hybrid", "expression_pullback", "expression_direct", "expression_reciprocal", "expression_factored_direct", "expression_pullback_direct", "expression_structured", "expression_compact_view", "expression_generic"};
+constexpr std::size_t ncases = 64, npaths = 19, repeats = 7;
+constexpr const char* names[npaths] = {"expression_split", "expression_fused", "femaster_existing", "eigen_fused", "expression_unrolled", "expression_inline", "expression_ssa", "expression_factored", "expression_staged", "expression_hybrid", "expression_pullback", "expression_direct", "expression_reciprocal", "expression_factored_direct", "expression_pullback_direct", "expression_structured", "expression_compact_view", "expression_generic", "expression_unified"};
 
 struct Case {
     ex::Tensor<ex::Shape<8,3>> X, u;
@@ -349,7 +350,7 @@ int solid_expression(int argc,char** argv) {
         }
         const std::string group=argc==4?argv[3]:"all";
         std::size_t selected=npaths;
-        if(group!="all" && group!="batch" && group!="assembly"){
+        if(group!="all" && group!="compare" && group!="batch" && group!="assembly"){
             for(std::size_t p=0;p<npaths;++p)if(std::string(argv[3])==names[p])selected=p;
             if(selected==npaths)throw std::runtime_error("unknown benchmark path");
         }
@@ -363,6 +364,7 @@ int solid_expression(int argc,char** argv) {
         auto p2=[&](const Case& c,Result& r){ existing(element,c,r); };
         auto p3=[&](const Case& c,Result& r){ eigen_fused(c,r); };
         solid_bench_detail::AlternativePaths alt;
+        solid_bench_detail::UnifiedSolid unified;
         auto paths=std::tuple{p0,p1,p2,p3,
             [&](const Case& c,Result& r){alt.run<4>(c,r);},
             [&](const Case& c,Result& r){alt.run<5>(c,r);},
@@ -377,9 +379,10 @@ int solid_expression(int argc,char** argv) {
             [&](const Case& c,Result& r){alt.run<14>(c,r);},
             [&](const Case& c,Result& r){alt.run<15>(c,r);},
             [&](const Case& c,Result& r){alt.run<16>(c,r);},
-            [&](const Case& c,Result& r){alt.run<17>(c,r);}};
+            [&](const Case& c,Result& r){alt.run<17>(c,r);},
+            [&](const Case& c,Result& r){unified.run(c.X.values,c.u.values,c.xi.values,c.S.values,r.E.values,r.B.values,r.G.values,r.det);}};
         std::array<std::array<double,4>,npaths> errors{};
-        auto active=[&](std::size_t p){return selected==npaths || selected==p;};
+        auto active=[&](std::size_t p){return group=="compare" ? (p==1 || p==2 || p==3 || p==16 || p==18) : (selected==npaths || selected==p);};
         for(const auto& c:cases) {
             Result ref, out; p2(c,ref);
             for(std::size_t p=0;p<npaths;++p) if(active(p)){
@@ -394,7 +397,8 @@ int solid_expression(int argc,char** argv) {
                   << " staged_steps=" << brick::staged::GeometryKernel::full_steps << "+" << brick::staged::StrainKernel::full_steps
                   << " pullback_steps=" << brick::pullback::Kernel::full_steps
                   << " local_steps=" << brick::structured::LocalKernel::full_steps
-                  << " shared_reciprocals=" << brick::SolidKernel::shared_reciprocals << "\n";
+                  << " shared_reciprocals=" << brick::SolidKernel::shared_reciprocals << "\n"
+                  << "unified_nodes=" << unified.graph_nodes() << " unified_bytes=" << unified.storage_bytes() << "\n";
         for(std::size_t p=0;p<npaths;++p) if(active(p)){
             std::cout << "PASS " << names[p] << " max_abs_error E/B/G/det:";
             for(double e:errors[p]) std::cout << ' ' << std::scientific << e;
@@ -411,7 +415,7 @@ int solid_expression(int argc,char** argv) {
                 std::cout << "round=" << r+1 << " " << names[p] << " ns/ip=" << std::fixed << std::setprecision(2) << m.first
                           << " total_ms=" << m.first*double(n)/1e6 << " checksum=" << std::setprecision(12) << m.second << '\n';
             }
-            if(selected==npaths)for(auto c:checks) { double err=0; check(c,checks[2],err); }
+            if(selected==npaths)for(std::size_t p=0;p<npaths;++p)if(active(p)) { double err=0; check(checks[p],checks[2],err); }
         }
         for(auto& t:times) std::sort(t.begin(),t.end());
         const double base=times[3][repeats/2];

@@ -28,3 +28,15 @@ and inverse/determinant support 3x3 matrices.
 Build: `cmake --build build-bench --target expression_unified -j64`
 Run: `./build-bench/bin/expression_unified`
 Standalone: `c++ -std=c++20 -O2 expression/unified/test.cpp -o /tmp/expression_unified`
+
+## C3D8 comparison
+
+The complete total-Lagrangian formulation is in hex8.h. It computes the
+shape functions and their derivatives, reference Jacobian, deformation
+gradient, Green-Lagrange strain, B and stress-weighted geometric Hessian.
+No hand-derived element derivatives. The existing solid benchmark includes
+expression_unified and a compare group (old fused, native, Eigen, old
+compact and unified). All 64 cases and dense outputs are checked before
+seven timed rounds. Kernel storage is allocated once outside timing.
+
+`taskset -c 0 ./build-bench/bin/FEMaster --benchmark-solid 100000 compare`
