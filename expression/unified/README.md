@@ -50,7 +50,29 @@ Rotation coefficients support derivatives through order two. Current compile-tim
 construction limits: 2048 nodes, 8192 edges, 64 input and output slots, rank 12.
 The kernel retains each live node's tensor slot; storage reuse is not implemented.
 
-## Benchmark
+## Standalone benchmark (recommended during development)
+
+Build only the new C3D8 graph and independent Eigen reference, without
+compiling the old shell graphs or the FEMaster solver:
+
+```sh
+cmake --build build-bench --target expression_solid -j64
+taskset -c 0 ./build-bench/bin/expression_solid 100000
+```
+
+To add the old scalar fused graph to the same comparison:
+
+```sh
+cmake --build build-bench --target expression_solid_legacy -j64
+taskset -c 0 ./build-bench/bin/expression_solid_legacy 100000
+```
+
+Both standalone targets use the same 64 distorted cases, complete dense
+E/B/G/detJ validation and seven timing rounds. They share the compiled new
+kernel object. Native FEMaster element and legacy compact-view timings are
+available only in the full benchmark below.
+
+## Full FEMaster benchmark and tests
 
 ```sh
 cmake --build build-bench --target expression_unified -j64

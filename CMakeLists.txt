@@ -559,3 +559,32 @@ endif()
 # Clean standalone tensor-only prototype, independent of production FEMaster.
 add_executable(expression_unified EXCLUDE_FROM_ALL expression/unified/test.cpp)
 target_compile_features(expression_unified PRIVATE cxx_std_20)
+
+# Small standalone C3D8 comparison. No FEMaster core, native elements or shell
+# expressions are compiled. Keep the new kernel in its own object target so a
+# graph change never forces recompilation of the legacy benchmark.
+add_library(expression_solid_kernel OBJECT EXCLUDE_FROM_ALL src/benchmark/solid_unified.cpp)
+target_compile_features(expression_solid_kernel PRIVATE cxx_std_20)
+
+add_executable(expression_solid EXCLUDE_FROM_ALL
+    expression/benchmark/solid_compare.cpp
+    $<TARGET_OBJECTS:expression_solid_kernel>)
+add_executable(expression_solid_legacy EXCLUDE_FROM_ALL
+    expression/benchmark/solid_compare.cpp
+    expression/benchmark/solid_legacy.cpp
+    $<TARGET_OBJECTS:expression_solid_kernel>)
+target_compile_definitions(expression_solid_legacy PRIVATE FEM_EXPRESSION_COMPARE_LEGACY)
+foreach(_target IN ITEMS expression_solid expression_solid_legacy)
+    target_compile_features(${_target} PRIVATE cxx_std_20)
+    target_link_libraries(${_target} PRIVATE Eigen3::Eigen)
+    target_compile_definitions(${_target} PRIVATE EIGEN_DONT_PARALLELIZE
+        $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
+endforeach()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(expression/benchmark/solid_legacy.cpp PROPERTIES COMPILE_OPTIONS "-fconstexpr-ops-limit=1000000000")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set_source_files_properties(expression/benchmark/solid_legacy.cpp PROPERTIES COMPILE_OPTIONS "-fconstexpr-steps=1000000000")
+elseif(MSVC)
+    set_source_files_properties(expression/benchmark/solid_legacy.cpp PROPERTIES COMPILE_OPTIONS "/constexpr:steps1000000000")
+endif()
