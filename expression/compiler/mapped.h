@@ -47,6 +47,18 @@ public:
     }
     template<class H> auto gradient(const H& h)const{return evaluate(h).gradient;}
     template<class H> double value(const H& h)const{return evaluate(h).value;}
+    // Explicit mathematical structure, not an element-specific derivative.
+    template<class H,class K> void add_symmetric_hessian(const H& h,K& k,double scale=1.0)const{
+        map.add_symmetric_hessian(h,h*map.y,k,scale);
+    }
+    template<class H,class K> void add_squared_energy(const H& h,K& k,typename BlockPullback<Nodes*count,Q>::Gradient& f,double weight)const{
+        const typename BlockPullback<Nodes*count,Q>::Values g=h*map.y;
+        const double v=0.5*(map.y.array()*g.array()).sum();
+        const auto j=map.gradient(g);
+        f.noalias()+=weight*v*j;
+        k.noalias()+=weight*j*j.transpose();
+        map.add_symmetric_hessian(h,g,k,weight*v);
+    }
     template<class H,class K> void add_hessian(const H& h,K& k,double scale=1.0)const{
         map.add_hessian(h,h*map.y,k,scale);
     }

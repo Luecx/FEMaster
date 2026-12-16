@@ -38,6 +38,34 @@ template<int M,int Q,int D=3> struct BlockPullback {
         }
         return result;
     }
+    // H is symmetric by construction (Hessian of a scalar function).
+    // Visit one triangle in the small Cartesian coefficient matrix.
+    // Repeated input blocks are allowed: both contributions are accumulated
+    // even when the two output blocks map to the same DOF block.
+    void add_symmetric_hessian(const Hessian& H,const Values& g,Tangent& k,double scale=1.0)const{
+        for(int i=0;i<M;++i){
+            const auto& a=blocks[i];
+            for(int j=i;j<M;++j){
+                const double w=scale*H(i,j);if(w==0.0)continue;
+                const auto& b=blocks[j];
+                if(a.affine&&b.affine){
+                    k.template block<D,D>(a.base,b.base).diagonal().array()+=w;
+                    if(i!=j)k.template block<D,D>(b.base,a.base).diagonal().array()+=w;
+                }else{
+                    Matrix v;
+                    if(a.affine)v=w*b.J;
+                    else if(b.affine)v=w*a.J.transpose();
+                    else v.noalias()=w*a.J.transpose()*b.J;
+                    k.template block<D,D>(a.base,b.base)+=v;
+                    if(i!=j)k.template block<D,D>(b.base,a.base)+=v.transpose();
+                }
+            }
+            if(!a.affine){
+                auto dst=k.template block<D,D>(a.base,a.base);
+                for(int d=0;d<D;++d)dst.noalias()+=scale*g(i,d)*a.H[d];
+            }
+        }
+    }
     void add_hessian(const Hessian& H,const Values& g,Tangent& k,double scale=1.0)const{
         for(int i=0;i<M;++i)for(int j=0;j<M;++j){
             const double w=scale*H(i,j);if(w==0.0)continue;
