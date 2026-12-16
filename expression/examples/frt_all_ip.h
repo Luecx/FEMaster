@@ -22,29 +22,29 @@ inline constexpr auto nb=variable<14,Shape<16>>();
 template<Index Start,Expr T,Index... I>
 constexpr auto slice_impl(T t,std::index_sequence<I...>){return stack(at<Start+I>(t)...);}
 template<Index Start,Index Count,Expr T>
-constexpr auto slice(T t){return slice_impl<Start>(t,std::make_index_sequence<Count>{});}
+constexpr auto scalar_slice(T t){return slice_impl<Start>(t,std::make_index_sequence<Count>{});}
 template<Expr U,Expr W,Expr Y,Expr Z>
 constexpr auto rows(U u,W w,Y y,Z z){
     return reshape<Shape<4,3>>(stack(at<0>(u),at<1>(u),at<2>(u),
         at<0>(w),at<1>(w),at<2>(w),at<0>(y),at<1>(y),at<2>(y),
         at<0>(z),at<1>(z),at<2>(z)));
 }
-inline constexpr auto u=rows(slice<0,3>(q),slice<6,3>(q),slice<12,3>(q),slice<18,3>(q));
+inline constexpr auto u=rows(scalar_slice<0,3>(q),scalar_slice<6,3>(q),scalar_slice<12,3>(q),scalar_slice<18,3>(q));
 inline constexpr auto x=X+u;
 template<Expr R> constexpr auto rotated_rows(R r){
-    return rows(rotate(slice<3,3>(q),slice<0,3>(r)),
-                rotate(slice<9,3>(q),slice<3,3>(r)),
-                rotate(slice<15,3>(q),slice<6,3>(r)),
-                rotate(slice<21,3>(q),slice<9,3>(r)));
+    return rows(rotate(scalar_slice<3,3>(q),scalar_slice<0,3>(r)),
+                rotate(scalar_slice<9,3>(q),scalar_slice<3,3>(r)),
+                rotate(scalar_slice<15,3>(q),scalar_slice<6,3>(r)),
+                rotate(scalar_slice<21,3>(q),scalar_slice<9,3>(r)));
 }
 template<Expr R> constexpr auto rotate_repeated(R r){
-    return rows(rotate(slice<3,3>(q),r),rotate(slice<9,3>(q),r),
-                rotate(slice<15,3>(q),r),rotate(slice<21,3>(q),r));
+    return rows(rotate(scalar_slice<3,3>(q),r),rotate(scalar_slice<9,3>(q),r),
+                rotate(scalar_slice<15,3>(q),r),rotate(scalar_slice<21,3>(q),r));
 }
 inline constexpr auto d=rotated_rows(D);
 template<Index Point,Expr C,Expr R>
 constexpr auto metric(C c,R r){
-    const auto nr=slice<4*Point,4>(Nr);const auto ns=slice<4*Point,4>(Ns);const auto n=slice<4*Point,4>(N);
+    const auto nr=scalar_slice<4*Point,4>(Nr);const auto ns=scalar_slice<4*Point,4>(Ns);const auto n=scalar_slice<4*Point,4>(N);
     const auto xr=transpose(c)*nr;const auto xs=transpose(c)*ns;
     const auto dr=transpose(r)*nr;const auto ds=transpose(r)*ns;const auto dv=transpose(r)*n;
     return stack(constant<1,2>()*dot(xr,xr),constant<1,2>()*dot(xs,xs),dot(xr,xs),
@@ -53,15 +53,15 @@ constexpr auto metric(C c,R r){
 template<Index Point> constexpr auto compatible(){return metric<Point>(x,d)-metric<Point>(X,D);}
 template<Index T> constexpr auto shear(){
     constexpr auto e=compatible<T+4>();
-    return dot(slice<4*T,4>(deskew),stack(at<0>(e),at<1>(e),at<2>(e),at<(T<2?6:7)>(e)));
+    return dot(scalar_slice<4*T,4>(deskew),stack(at<0>(e),at<1>(e),at<2>(e),at<(T<2?6:7)>(e)));
 }
 // All four integration points share the same nodal and tying-point DAG.
 template<Index I> constexpr auto strain(){
     constexpr auto raw=compatible<I>();
-    constexpr auto p=reshape<Shape<3,3>>(slice<9*I,9>(P));
-    constexpr auto v=reshape<Shape<2,2>>(slice<4*I,4>(V));
-    constexpr auto m=p*slice<0,3>(raw);
-    constexpr auto b=p*slice<3,3>(raw);
+    constexpr auto p=reshape<Shape<3,3>>(scalar_slice<9*I,9>(P));
+    constexpr auto v=reshape<Shape<2,2>>(scalar_slice<4*I,4>(V));
+    constexpr auto m=p*scalar_slice<0,3>(raw);
+    constexpr auto b=p*scalar_slice<3,3>(raw);
     constexpr auto t=v*stack(at<4*I>(mix)*shear<0>()+at<4*I+1>(mix)*shear<1>(),
                              at<4*I+2>(mix)*shear<2>()+at<4*I+3>(mix)*shear<3>());
     return stack(at<0>(m),at<1>(m),at<2>(m),at<0>(b),at<1>(b),at<2>(b),at<0>(t),at<1>(t));
@@ -87,12 +87,12 @@ using StrainKernel=decltype(compile(strain_inputs,strain_outputs));
 
 inline constexpr auto kd=variable<15,Shape<4>>();
 template<Index I> constexpr auto drilling_energy(){
-    constexpr auto a1=rotate_repeated(slice<3*I,3>(A));
-    constexpr auto a2=rotate_repeated(slice<3*I,3>(B));
-    constexpr auto n=slice<4*I,4>(N);
+    constexpr auto a1=rotate_repeated(scalar_slice<3*I,3>(A));
+    constexpr auto a2=rotate_repeated(scalar_slice<3*I,3>(B));
+    constexpr auto n=scalar_slice<4*I,4>(N);
     constexpr auto gamma=constant<1,2>()*(
-        dot(transpose(a1)*n,transpose(x)*slice<4*I,4>(nb))-
-        dot(transpose(a2)*n,transpose(x)*slice<4*I,4>(na)));
+        dot(transpose(a1)*n,transpose(x)*scalar_slice<4*I,4>(nb))-
+        dot(transpose(a2)*n,transpose(x)*scalar_slice<4*I,4>(na)));
     return constant<1,2>()*at<I>(kd)*gamma*gamma;
 }
 inline constexpr auto energy=drilling_energy<0>()+drilling_energy<1>()+
