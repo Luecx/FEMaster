@@ -21,8 +21,8 @@ namespace loadcase {
 /**
  * Prepares the starting configuration of the current analysis.
  *
- * A resumed analysis preserves the prior converged geometry, material history
- * and contact multipliers. An independent analysis restores reference geometry
+ * A resumed analysis preserves the prior converged geometry and material
+ * history. An independent analysis restores reference geometry
  * and discards material history, which is lazily recreated before element
  * evaluation. Explicit initial temperature and velocity remain unchanged.
  */
@@ -35,10 +35,6 @@ void LoadCase::prepare_state() const {
         ? std::make_shared<model::Field>(*reference_temperature) : nullptr;
     model->_data->material_state_old.reset();
     model->_data->material_state_new.reset();
-
-    for (const auto& contact : model->_data->contacts) {
-        contact.reset_state();
-    }
 }
 
 /**
