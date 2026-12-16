@@ -50,7 +50,33 @@ void validate_edge(const char* name,I inputs,H edge,R reference,unsigned rewrite
     }catch(const char* e){std::cout<<"validation "<<name<<" unavailable: "<<e<<"\n";}
 }
 
+
+// Small mixed graph regression: block assembly, scalar/tensor algebra,
+// transpose, and two recursive derivatives. The old scalar AD is reference.
+bool test_tensor_graph(){
+    constexpr auto q=ex::variable<0,ex::Shape<2>>();
+    constexpr auto a=ex::reshape<ex::Shape<2,1>>(q);
+    constexpr auto b=ex::transpose(a);
+    constexpr auto A=a*b;
+    constexpr auto M=ex::block_matrix(ex::block_row(A,a),ex::block_row(b,ex::identity<1>()));
+    constexpr auto f=ex::dot(M,M);
+    constexpr auto dM=ex::tensor_derivative(M,q);
+    constexpr auto H=ex::tensor_hessian(f,q);
+    static_assert(std::same_as<typename decltype(dM)::shape,ex::Shape<3,3,2>>);
+    auto k=ex::compile(ex::inputs(q),ex::outputs(M,dM,ex::derivative(M,q),H,ex::hessian(f,q)));
+    ex::Tensor<ex::Shape<2>> x;x[0]=0.3;x[1]=-0.7;
+    k.bind(q,x);k.template evaluate_local<false>();
+    const auto d=k.template get<1>(),dr=k.template get<2>();
+    const auto h=k.template get<3>(),hr=k.template get<4>();
+    double error=0;
+    for(std::size_t i=0;i<d.values.size();++i)error=std::max(error,std::abs(d.values[i]-dr.values[i]));
+    for(std::size_t i=0;i<h.values.size();++i)error=std::max(error,std::abs(h.values[i]-hr.values[i]));
+    std::cout<<(error<1e-12?"PASS ":"FAIL ")<<"mixed tensor graph block Jacobian/Hessian error="<<error<<"\n";
+    return error<1e-12;
+}
+
 int benchmark_shell_graphs(){
+    if(!test_tensor_graph())return 1;
     namespace ex=fem::expression;
             namespace f=frt_all_ip;
             for(unsigned rewrite=0;rewrite<4;++rewrite){
