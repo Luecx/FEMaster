@@ -8,10 +8,13 @@
 
 #if defined(__GNUC__) || defined(__clang__)
 #define FEM_EXPR_FORCE_INLINE inline __attribute__((always_inline))
+#define FEM_EXPR_NOINLINE __attribute__((noinline))
 #elif defined(_MSC_VER)
 #define FEM_EXPR_FORCE_INLINE __forceinline
+#define FEM_EXPR_NOINLINE __declspec(noinline)
 #else
 #define FEM_EXPR_FORCE_INLINE inline
+#define FEM_EXPR_NOINLINE
 #endif
 namespace fem::expression {
 template<class... V> struct Inputs {};
@@ -255,6 +258,30 @@ template<class... V,class... E> class alignas(64) Kernel<Inputs<V...>,Outputs<E.
         local_gather<P>(w,std::make_index_sequence<P::gather.size()>{});
         ((valid_[OI]=true),...);
     }
+    // Each chunk is straight-line code, but the optimizer sees independent
+    // functions instead of a single enormous inlined SSA function.
+    template<class P,Index Start,class W,Index... J>
+    FEM_EXPR_NOINLINE void blocked_chunk(W& w,std::index_sequence<J...>){
+        (local_step<P,Start+J>(w),...);
+    }
+    template<Index BlockSize,class P,class W,Index... C>
+    void blocked_run(W& w,std::index_sequence<C...>){
+        (blocked_chunk<P,C*BlockSize>(w,std::make_index_sequence<
+            ((P::value.count-C*BlockSize)<BlockSize?
+             P::value.count-C*BlockSize:BlockSize)>{}),...);
+    }
+    template<Index BlockSize,bool Reuse,Index... OI>
+    void evaluate_blocked_impl(std::index_sequence<OI...>){
+        static_assert(BlockSize>0);
+        using P=PlanImpl<Reuse,OI...>;constexpr auto& p=P::value;
+        if((valid_[OI]&&...))return;
+        if((bound_&p.required)!=p.required)throw std::logic_error("unbound expression input");
+        std::array<double,p.workspace_size> w;
+        blocked_run<BlockSize,P>(w,std::make_index_sequence<(p.count+BlockSize-1)/BlockSize>{});
+        // Avoid an additional large unrolled gather function.
+        for(Index j=0;j<p.gather.size();++j)output_[p.destination[j]]=w[p.gather[j]];
+        ((valid_[OI]=true),...);
+    }
     // Direct dense output path: write from SSA workspace without compact gather.
     template<Index I,Index J,class P,class W> static FEM_EXPR_FORCE_INLINE double direct_component(const W& w){
         constexpr auto root=program.roots[offsets[I]+J];
@@ -495,6 +522,14 @@ public:
         direct_all<P>(w,dst,std::make_index_sequence<output_count>{});
     }
     static constexpr Index shared_reciprocals=ReciprocalPlan<typename AllPlan<false,std::make_index_sequence<output_count>>::type>::plan.second;
+    // Statically dispatched unrolled chunks. No opcode interpreter.
+    template<Index BlockSize=256,bool Reuse=false,Index... OI>
+    void evaluate_blocked(){
+        if constexpr(sizeof...(OI)==0)
+            evaluate_blocked_impl<BlockSize,Reuse>(std::make_index_sequence<output_count>{});
+        else
+            evaluate_blocked_impl<BlockSize,Reuse>(std::index_sequence<OI...>{});
+    }
     template<bool Reuse=true> void evaluate_local(){evaluate_local_impl<Reuse>(std::make_index_sequence<output_count>{});}
     template<bool Reuse=true,Expr... R> requires(sizeof...(R)>0) void evaluate_local(R...){
         evaluate_local_impl<Reuse>(std::index_sequence<detail::type_index<R,E...>()...>{});
@@ -512,3 +547,4 @@ template<class... V,class... E> constexpr auto compile(Inputs<V...>,Outputs<E...
 }
 
 #undef FEM_EXPR_FORCE_INLINE
+#undef FEM_EXPR_NOINLINE

@@ -513,7 +513,7 @@ template<bool Unrolled> struct ScalarWorkspace {
             Eigen::Matrix3d P;
             P<<a*a,b*b,a*b,d*d,e*e,d*e,2*a*d,2*b*e,a*e+b*d;
             strain.bind(f::P,matrix_input(P));strain.bind(f::V,matrix_input(p.invJ));
-            if constexpr(Unrolled)strain.evaluate_local<false>(f::E,f::J);
+            if constexpr(Unrolled)strain.evaluate_blocked<256,false,0,1>();
             else strain.evaluate_schedule<0,1>();
             const auto ev=strain.get<0>();const auto j=strain.get<1>();
             auto& E=out.E[ip];auto& B=out.B[ip];
@@ -523,14 +523,14 @@ template<bool Unrolled> struct ScalarWorkspace {
             out.force.noalias()+=w*B.transpose()*S;
             out.material.noalias()+=w*B.transpose()*c.C*B;
             strain.bind(f::S,vector_tensor(S));
-            if constexpr(Unrolled)strain.evaluate_local<false>(f::G);
+            if constexpr(Unrolled)strain.evaluate_blocked<256,false,2>();
             else strain.evaluate_schedule<2>();
             const auto g=strain.get<2>();
             out.geometric.noalias()+=w*Eigen::Map<const Eigen::Matrix<double,24,24,Eigen::RowMajor>>(g.values.data());
             drill.bind(f::N,n);drill.bind(f::A,vector_tensor(p.basis.col(0)));
             drill.bind(f::B,vector_tensor(p.basis.col(1)));
             drill.bind(f::na,vector_tensor(p.shape_ab.col(0)));drill.bind(f::nb,vector_tensor(p.shape_ab.col(1)));
-            if constexpr(Unrolled)drill.evaluate_local<false>();
+            if constexpr(Unrolled)drill.evaluate_blocked<256,false>();
             else drill.evaluate_schedule<0,1>();
             const auto df=drill.get<0>();const auto dk=drill.get<1>();
             const double kd=w*Shell::drill_scale*std::abs(c.C(2,2));
@@ -646,7 +646,7 @@ int shell_expression(int argc,char** argv){
                  <<" stateless=0 compact="<<sizeof(CompactReference)<<" generic=0 automatic=0 scalar=0 scalar_loop=0"<<"\n"
                  <<"scalar_graph_nodes="<<frt_scalar::StrainKernel::graph_nodes<<"/"<<frt_scalar::DrillKernel::graph_nodes
                  <<" scalar_steps="<<frt_scalar::StrainKernel::full_steps<<"/"<<frt_scalar::DrillKernel::full_steps
-                 <<" scalar_kernel_bytes="<<sizeof(ScalarWorkspace<true>)<<"\n"
+                 <<" scalar_block_size=256 scalar_kernel_bytes="<<sizeof(ScalarWorkspace<true>)<<"\n"
                  <<"expression_coefficient_workspace_bytes_per_thread="<<sizeof(ExpressionWorkspace)
                  <<" (excludes automatic temporaries and common native reference geometry)\n";
         for(int p=1;p<8;++p)if(active(p)){
