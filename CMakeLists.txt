@@ -555,3 +555,7 @@ target_include_directories(expression_graphs PRIVATE "${eigen_SOURCE_DIR}")
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(src/benchmark/shell_graphs.cpp PROPERTIES COMPILE_OPTIONS "-O1")
 endif()
+
+# Clean standalone tensor-only prototype, independent of production FEMaster.
+add_executable(expression_unified EXCLUDE_FROM_ALL expression/unified/test.cpp)
+target_compile_features(expression_unified PRIVATE cxx_std_20)
