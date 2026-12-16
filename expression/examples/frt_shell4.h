@@ -11,15 +11,15 @@ using namespace fem::expression;
 template<Index Start,Expr A,Index... I>
 constexpr auto slice_impl(A a,std::index_sequence<I...>){return stack(at<Start+I>(a)...);}
 template<Index Start,Index Count,Expr A>
-constexpr auto slice(A a){return slice_impl<Start>(a,std::make_index_sequence<Count>{});}
+constexpr auto scalar_slice(A a){return slice_impl<Start>(a,std::make_index_sequence<Count>{});}
 namespace compatible {
 inline constexpr auto y=variable<0,Shape<8>>();
 inline constexpr auto nr=variable<1,Shape<4>>();
 inline constexpr auto ns=variable<2,Shape<4>>();
 inline constexpr auto n=variable<3,Shape<4>>();
 inline constexpr auto weights=variable<4,Shape<8>>();
-inline constexpr auto x=slice<0,4>(y);
-inline constexpr auto d=slice<4,4>(y);
+inline constexpr auto x=scalar_slice<0,4>(y);
+inline constexpr auto d=scalar_slice<4,4>(y);
 inline constexpr auto xr=dot(x,nr);
 inline constexpr auto xs=dot(x,ns);
 inline constexpr auto dr=dot(d,nr);
@@ -43,9 +43,9 @@ inline constexpr auto y=variable<0,Shape<12>>();
 inline constexpr auto na=variable<1,Shape<4>>();
 inline constexpr auto nb=variable<2,Shape<4>>();
 inline constexpr auto n=variable<3,Shape<4>>();
-inline constexpr auto x=slice<0,4>(y);
-inline constexpr auto a1=slice<4,4>(y);
-inline constexpr auto a2=slice<8,4>(y);
+inline constexpr auto x=scalar_slice<0,4>(y);
+inline constexpr auto a1=scalar_slice<4,4>(y);
+inline constexpr auto a2=scalar_slice<8,4>(y);
 inline constexpr auto gamma=constant<1,2>()*(dot(a1,n)*dot(x,nb)-dot(a2,n)*dot(x,na));
 inline constexpr auto H=hessian(gamma,y);
 using Kernel=decltype(compile(inputs(y,na,nb,n),outputs(H)));
