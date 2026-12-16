@@ -1,6 +1,7 @@
 #pragma once
 #include "derivative.h"
 #include "block.h"
+#include "rotation.h"
 namespace fem::expression {
 namespace structured_detail {
 template<class T> struct is_zero:std::false_type{};
@@ -91,6 +92,48 @@ template<class... A,class V,Index K> struct Rule<Stack<A...>,V,K>{
 };
 template<Index Axis,class A,class B,class V,Index K> struct Rule<Concat<Axis,A,B>,V,K>{
     static constexpr auto apply(){return concatenate<Axis>(d<A,V,K>(),d<B,V,K>());}
+};
+template<class A,class V,Index K> struct Rule<Symmetric<A>,V,K>{
+    static constexpr auto apply(){return symmetric(d<A,V,K>());}
+};
+template<class A,class V,Index K> struct Rule<Diagonal<A>,V,K>{
+    static constexpr auto apply(){return diagonal(d<A,V,K>());}
+};
+template<class A,class B,class V,Index K> struct Rule<Outer<A,B>,V,K>{
+    static constexpr auto apply(){return add(outer(d<A,V,K>(),B{}),outer(A{},d<B,V,K>()));}
+};
+template<Index Start,Index Count,class A,class V,Index K> struct Rule<Slice<Start,Count,A>,V,K>{
+    static constexpr auto apply(){return slice<Start,Count>(d<A,V,K>());}
+};
+template<class A,class B,class V,Index K> struct Rule<Cross<A,B>,V,K>{
+    static constexpr auto apply(){
+        constexpr auto a=d<A,V,K>();constexpr auto b=d<B,V,K>();
+        if constexpr(is_zero_v<std::remove_cv_t<decltype(a)>> && is_zero_v<std::remove_cv_t<decltype(b)>>)return zero<Shape<3>>();
+        else return add(cross(a,B{}),cross(A{},b));
+    }
+};
+template<detail::Op O,class A,class V,Index K> struct Rule<RotationScalar<O,A>,V,K>{
+    static constexpr auto apply(){
+        using D=decltype(d<A,V,K>());
+        if constexpr(is_zero_v<D>)return zero<Shape<>>();
+        else{
+            static_assert(O!=detail::Op::sinc2_d2&&O!=detail::Op::cosc2_d2,"rotation derivative order > 2");
+            return mul(rotation_scalar_expression<static_cast<detail::Op>(static_cast<unsigned>(O)+1)>(A{}),D{});
+        }
+    }
+};
+template<class T,class A,class V,Index K> struct Rule<Rotate<T,A>,V,K>{
+    static constexpr auto apply(){return d<decltype(rodrigues(T{},A{})),V,K>();}
+};
+// Polynomial determinant avoids introducing an inverse at singular inputs.
+template<class A> constexpr auto determinant_polynomial(){
+    constexpr auto a=A{};
+    return at<0>(a)*(at<4>(a)*at<8>(a)-at<5>(a)*at<7>(a))
+          -at<1>(a)*(at<3>(a)*at<8>(a)-at<5>(a)*at<6>(a))
+          +at<2>(a)*(at<3>(a)*at<7>(a)-at<4>(a)*at<6>(a));
+}
+template<class A,class V,Index K> struct Rule<Determinant<A>,V,K>{
+    static constexpr auto apply(){return d<decltype(determinant_polynomial<A>()),V,K>();}
 };
 // Each column is a shaped expression. Assembly adds the variable's axes
 // at the end, not between the original tensor's axes.

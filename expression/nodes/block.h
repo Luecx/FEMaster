@@ -58,4 +58,39 @@ template<Index I,Index J,class A> struct SwapAxes : Expression<SwapAxes<I,J,A>,t
     }
 };
 template<Index I,Index J,Expr A> constexpr auto swap_axes(A){return SwapAxes<I,J,A>{};}
+ // Explicit structural constructions: a symmetric matrix mirrors its upper
+ // triangle; diagonal and outer product retain their children as expressions.
+template<class A> struct Symmetric : Expression<Symmetric<A>,typename A::shape>{
+    static_assert(A::shape::rank==2&&A::shape::dims[0]==A::shape::dims[1]);
+    static constexpr auto lower(detail::Graph& g){
+        auto a=detail::lower<A>(g);constexpr Index n=A::shape::dims[0];
+        for(Index i=0;i<n;++i)for(Index j=0;j<i;++j)a[i*n+j]=a[j*n+i];return a;
+    }
+};
+template<Expr A> constexpr auto symmetric(A){return Symmetric<A>{};}
+template<class A> struct Diagonal : Expression<Diagonal<A>,Shape<A::size,A::size>>{
+    static_assert(A::shape::rank==1);
+    static constexpr auto lower(detail::Graph& g){
+        const auto a=detail::lower<A>(g);std::array<detail::Id,A::size*A::size> r{};
+        for(Index i=0;i<A::size;++i)r[i*A::size+i]=a[i];return r;
+    }
+};
+template<Expr A> constexpr auto diagonal(A){return Diagonal<A>{};}
+template<class A,class B> struct Outer : Expression<Outer<A,B>,Shape<A::size,B::size>>{
+    static_assert(A::shape::rank==1&&B::shape::rank==1);
+    static constexpr auto lower(detail::Graph& g){
+        const auto a=detail::lower<A>(g);const auto b=detail::lower<B>(g);
+        std::array<detail::Id,A::size*B::size> out{};
+        for(Index i=0;i<A::size;++i)for(Index j=0;j<B::size;++j)out[i*B::size+j]=g.mul(a[i],b[j]);return out;
+    }
+};
+template<Expr A,Expr B> constexpr auto outer(A,B){return Outer<A,B>{};}
+template<Index Start,Index Count,class A> struct Slice : Expression<Slice<Start,Count,A>,Shape<Count>>{
+    static_assert(Start+Count<=A::size);
+    static constexpr auto lower(detail::Graph& g){
+        const auto a=detail::lower<A>(g);std::array<detail::Id,Count> out{};
+        for(Index i=0;i<Count;++i)out[i]=a[Start+i];return out;
+    }
+};
+template<Index Start,Index Count,Expr A> constexpr auto slice(A){return Slice<Start,Count,A>{};}
 }

@@ -2,6 +2,7 @@
 #include "../../expression/examples/frt_all_ip.h"
 #include "../../expression/compiler/graph_diagnostics.h"
 #include "../../expression/compiler/edge_pushing.h"
+#include "../../expression/compiler/tensor_kernel.h"
 #include <iostream>
 namespace ex=fem::expression;
 
@@ -71,12 +72,50 @@ bool test_tensor_graph(){
     double error=0;
     for(std::size_t i=0;i<d.values.size();++i)error=std::max(error,std::abs(d.values[i]-dr.values[i]));
     for(std::size_t i=0;i<h.values.size();++i)error=std::max(error,std::abs(h.values[i]-hr.values[i]));
+    auto direct=ex::compile_tensor(ex::inputs(q),ex::outputs(M,dM,H));
+    direct.bind(q,x);direct.evaluate();
+    const auto& dt=direct.get(dM);const auto& ht=direct.get(H);
+    for(std::size_t i=0;i<d.values.size();++i)error=std::max(error,std::abs(dt[i]-d.values[i]));
+    for(std::size_t i=0;i<h.values.size();++i)error=std::max(error,std::abs(ht(i/2,i%2)-h.values[i]));
+    const auto& mt=direct.get(M);const auto mr=k.template get<0>();
+    for(std::size_t i=0;i<mr.values.size();++i)error=std::max(error,std::abs(mt(i/3,i%3)-mr.values[i]));
+    const auto first=direct.last_nodes();
+    direct.bind(q,x);direct.evaluate();
+    if(direct.last_nodes()!=0)return false;
+    x[0]+=0.12;direct.bind(q,x);direct.evaluate();
+    k.bind(q,x);k.template evaluate_local<false>();
+    const auto changed=k.template get<3>();
+    for(std::size_t i=0;i<changed.values.size();++i)error=std::max(error,std::abs(direct.get(H)(i/2,i%2)-changed[i]));
+    std::cout<<"tensor_nodes="<<decltype(direct)::graph_nodes<<" first_evaluated="<<first<<" changed_evaluated="<<direct.last_nodes()<<"\n";
     std::cout<<(error<1e-12?"PASS ":"FAIL ")<<"mixed tensor graph block Jacobian/Hessian error="<<error<<"\n";
     return error<1e-12;
 }
 
+bool test_tensor_rotation(){
+    constexpr auto q=ex::variable<0,ex::Shape<>>();
+    constexpr auto t=ex::stack(q,ex::constant<1,5>(),ex::constant<0>());
+    constexpr auto v=ex::stack(ex::constant<1>(),ex::constant<2>(),ex::constant<3>());
+    constexpr auto a=ex::rotate(t,v);
+    constexpr auto D=ex::diagonal(a);
+    constexpr auto M=ex::symmetric(ex::outer(a,v)+D);
+    constexpr auto f=ex::dot(M,M);
+    constexpr auto J=ex::tensor_derivative(f,q);
+    constexpr auto H=ex::tensor_hessian(f,q);
+    auto direct=ex::compile_tensor(ex::inputs(q),ex::outputs(f,J,H));
+    auto scalar=ex::compile(ex::inputs(q),ex::outputs(f,ex::derivative(f,q),ex::hessian(f,q)));
+    double error=0;
+    for(double angle:{0.,0.4,1.1}){
+        ex::Tensor<ex::Shape<>> x;x[0]=angle;
+        direct.bind(q,x);direct.evaluate();scalar.bind(q,x);scalar.template evaluate_local<false>();
+        error=std::max(error,std::abs(direct.get(f)-scalar.template get<0>()[0]));
+        error=std::max(error,std::abs(direct.get(J)-scalar.template get<1>()[0]));
+        error=std::max(error,std::abs(direct.get(H)(0,0)-scalar.template get<2>()[0]));
+    }
+    std::cout<<(error<1e-10?"PASS ":"FAIL ")<<"tensor rotation/structure error="<<error<<"\n";
+    return error<1e-10;
+}
 int benchmark_shell_graphs(){
-    if(!test_tensor_graph())return 1;
+    if(!test_tensor_graph()||!test_tensor_rotation())return 1;
     namespace ex=fem::expression;
             namespace f=frt_all_ip;
             for(unsigned rewrite=0;rewrite<4;++rewrite){

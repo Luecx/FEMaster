@@ -36,4 +36,26 @@ template<class T,class V> struct Rotate : Expression<Rotate<T,V>,Shape<3>> {
     }
 };
 template<Expr T,Expr V> constexpr auto rotate(T,V){return Rotate<T,V>{};}
+template<class A,class B> struct Cross : Expression<Cross<A,B>,Shape<3>>{
+    static_assert(std::same_as<typename A::shape,Shape<3>>&&std::same_as<typename B::shape,Shape<3>>);
+    static constexpr auto lower(detail::Graph& g){
+        const auto a=detail::lower<A>(g);const auto b=detail::lower<B>(g);
+        return std::array{g.sub(g.mul(a[1],b[2]),g.mul(a[2],b[1])),
+                          g.sub(g.mul(a[2],b[0]),g.mul(a[0],b[2])),
+                          g.sub(g.mul(a[0],b[1]),g.mul(a[1],b[0]))};
+    }
+};
+template<Expr A,Expr B> constexpr auto cross(A,B){return Cross<A,B>{};}
+template<detail::Op O,class A> struct RotationScalar : Expression<RotationScalar<O,A>,Shape<>>{
+    static_assert(A::shape::rank==0);
+    static constexpr auto lower(detail::Graph& g){return std::array{g.unary(O,detail::lower<A>(g)[0])};}
+};
+template<detail::Op O,Expr A> constexpr auto rotation_scalar_expression(A){return RotationScalar<O,A>{};}
+template<Expr T,Expr V> constexpr auto rodrigues(T t,V v){
+    const auto tt=dot(t,t);
+    const auto a=rotation_scalar_expression<detail::Op::sinc2>(tt);
+    const auto b=rotation_scalar_expression<detail::Op::cosc2>(tt);
+    const auto w=cross(t,v);
+    return v+a*w+b*cross(t,w);
+}
 } // namespace fem::expression
