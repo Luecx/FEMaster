@@ -36,3 +36,4 @@ template<class T,class V> struct Rotate : Expression<Rotate<T,V>,Shape<3>> {
     }
 };
 template<Expr T,Expr V> constexpr auto rotate(T,V){return Rotate<T,V>{};}
+} // namespace fem::expression

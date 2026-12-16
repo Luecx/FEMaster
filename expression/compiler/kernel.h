@@ -451,7 +451,8 @@ public:
     template<Index I> static constexpr auto sparsity=[] {
         static_assert(I<output_count);
         std::array<bool,std::tuple_element_t<I,OutputTuple>::size> r{};
-        for(Index j=0;j<r.size();++j)r[j]=layout.nonzero[offsets[I]+j];return r;
+        for(Index j=0;j<r.size();++j)r[j]=layout.nonzero[offsets[I]+j];
+        return r;
     }();
     template<Index I> static constexpr Index unique_components=[] {
         static_assert(I<output_count);
