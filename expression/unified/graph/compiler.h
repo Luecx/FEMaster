@@ -55,34 +55,72 @@ class Kernel {
     template<NodeId Id>
     void evaluate_large() {
         constexpr auto l=sparse.layouts[Id];
-        constexpr Index first=sparse.recipes[l.first_recipe].first_term;
-        constexpr Index end=[] {
-            constexpr auto r=sparse.recipes[sparse.layouts[Id].first_recipe+sparse.layouts[Id].recipe_count-1];
-            return r.first_term+r.term_count;
-        }();
-        static constexpr auto terms=[] {
-            std::array<detail::Term,end-first> values{};
-            for (Index i=0;i<values.size();++i) values[i]=sparse.terms[first+i];
-            return values;
-        }();
-        static constexpr auto recipes=[] {
+        constexpr auto first_recipe=sparse.recipes[l.first_recipe];
+        constexpr auto first_term=sparse.terms[first_recipe.first_term];
+        // Common case in derivative contractions: each distinct result is
+        // a single product (or scaling). Keep the loop free of inner dispatch.
+        constexpr bool uniform=[] {
             constexpr auto layout=sparse.layouts[Id];
-            std::array<detail::Recipe,layout.recipe_count> values{};
-            for (Index i=0;i<values.size();++i) {
-                values[i]=sparse.recipes[layout.first_recipe+i];
-                values[i].first_term-=first;
+            constexpr auto first=sparse.recipes[layout.first_recipe];
+            constexpr auto term=sparse.terms[first.first_term];
+            for (Index i=0;i<layout.recipe_count;++i) {
+                const auto r=sparse.recipes[layout.first_recipe+i];
+                if (r.term_count!=1 || r.constant!=0. || r.destination!=first.destination+i)
+                    return false;
+                const auto t=sparse.terms[r.first_term];
+                if (t.scale!=term.scale || (t.b==invalid_node)!=(term.b==invalid_node))
+                    return false;
             }
-            return values;
+            return true;
         }();
-        for (auto r:recipes) {
-            double sum=r.constant;
-            for (Index i=0;i<r.term_count;++i) {
-                const auto t=terms[r.first_term+i];
-                double v=storage_[t.a];
-                if (t.b!=invalid_node) v*=storage_[t.b];
-                sum+=t.scale*v;
+
+        if constexpr (uniform) {
+            static constexpr auto indices=[] {
+                constexpr auto layout=sparse.layouts[Id];
+                std::array<Index,layout.recipe_count> a{},b{};
+                for (Index i=0;i<layout.recipe_count;++i) {
+                    const auto t=sparse.terms[sparse.recipes[layout.first_recipe+i].first_term];
+                    a[i]=t.a;b[i]=t.b;
+                }
+                return std::pair{a,b};
+            }();
+            auto* out=storage_.data()+first_recipe.destination;
+            for (Index i=0;i<l.recipe_count;++i) {
+                double v=storage_[indices.first[i]];
+                if constexpr (first_term.b!=invalid_node) v*=storage_[indices.second[i]];
+                if constexpr (first_term.scale!=1.) v*=first_term.scale;
+                out[i]=v;
             }
-            storage_[r.destination]=sum;
+        } else {
+            constexpr Index first=first_recipe.first_term;
+            constexpr Index end=[] {
+                constexpr auto r=sparse.recipes[sparse.layouts[Id].first_recipe+sparse.layouts[Id].recipe_count-1];
+                return r.first_term+r.term_count;
+            }();
+            static constexpr auto terms=[] {
+                std::array<detail::Term,end-first> values{};
+                for (Index i=0;i<values.size();++i) values[i]=sparse.terms[first+i];
+                return values;
+            }();
+            static constexpr auto recipes=[] {
+                constexpr auto layout=sparse.layouts[Id];
+                std::array<detail::Recipe,layout.recipe_count> values{};
+                for (Index i=0;i<values.size();++i) {
+                    values[i]=sparse.recipes[layout.first_recipe+i];
+                    values[i].first_term-=first;
+                }
+                return values;
+            }();
+            for (auto r:recipes) {
+                double sum=r.constant;
+                for (Index i=0;i<r.term_count;++i) {
+                    const auto t=terms[r.first_term+i];
+                    double v=storage_[t.a];
+                    if (t.b!=invalid_node) v*=storage_[t.b];
+                    sum+=t.scale*v;
+                }
+                storage_[r.destination]=sum;
+            }
         }
     }
 

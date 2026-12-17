@@ -59,11 +59,4 @@ constexpr Index max_terms_per_entry(const Plan& plan) {
     return count;
 }
 
-constexpr Index max_tensor_size(const Plan& plan) {
-    Index count=1;
-    for (Index i=0;i<plan.count;++i)
-        count=std::max(count,plan.graph.nodes[plan.order[i]].shape.size());
-    return count;
-}
-
 } // namespace fem::tensor_expression::detail

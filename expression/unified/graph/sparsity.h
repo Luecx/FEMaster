@@ -98,9 +98,10 @@ template<Index Components,Index Terms,Index Width,Index TableSize>
 class SparseBuilder {
     const Plan& plan_;
     SparsePlan<Components,Terms> result_{};
-    // Local hash table reused between tensor nodes. A hit is always verified
-    // against all terms; a hash collision cannot merge different values.
+    // Global common-subexpression table. A hit is always verified against
+    // all terms; a hash collision cannot merge different values.
     std::array<Index,TableSize> table_{};
+    std::array<Index,Components> producer_{}; // recipe index + 1, or zero
 
     constexpr Component& component(NodeId id,Index i) {
         return result_.components[plan_.offset[id]+i];
@@ -112,8 +113,39 @@ class SparseBuilder {
 
     constexpr Component new_slot() { return {result_.slot_count++,0.}; }
 
-    constexpr Component materialize(LocalSum<Width> sum,Index first_recipe) {
+    constexpr Component materialize(LocalSum<Width> sum) {
         sum.simplify();
+        // Fuse pure linear scalings across nodes. Do not duplicate products
+        // or expand a sum of products just to eliminate a temporary.
+        bool linear_chain=false;
+        for (Index i=0;i<sum.count;++i) {
+            const auto& t=sum.terms[i];
+            if (t.b==invalid_node && producer_[t.a]) {
+                const auto& r=result_.recipes[producer_[t.a]-1];
+                linear_chain|=r.constant==0. && r.term_count==1 &&
+                              result_.terms[r.first_term].b==invalid_node;
+            }
+        }
+        if (linear_chain) {
+            LocalSum<Width> normalized;
+            normalized.constant=sum.constant;
+            for (Index i=0;i<sum.count;++i) {
+                auto t=sum.terms[i];
+                if (t.b==invalid_node) {
+                    while (producer_[t.a]) {
+                        const auto& r=result_.recipes[producer_[t.a]-1];
+                        if (r.constant!=0. || r.term_count!=1) break;
+                        const auto source=result_.terms[r.first_term];
+                        if (source.b!=invalid_node) break;
+                        t.a=source.a;
+                        t.scale*=source.scale;
+                    }
+                    normalized.linear({t.a,0.},t.scale);
+                } else normalized.add({t.a,0.},{t.b,0.},t.scale);
+            }
+            normalized.simplify();
+            sum=normalized;
+        }
         if (sum.count==0) return {invalid_node,sum.constant};
         // Identity, copies and multiplication by one forward the coefficient.
         // No runtime views are created: this is a compile-time slot assignment.
@@ -123,7 +155,7 @@ class SparseBuilder {
         Index bucket=sum.hash()%TableSize;
         for (;;) {
             const Index entry=table_[bucket];
-            if (!entry || entry-1<first_recipe) break;
+            if (!entry) break;
             const auto& r=result_.recipes[entry-1];
             if (r.constant==sum.constant && r.term_count==sum.count) {
                 bool equal=true;
@@ -138,6 +170,7 @@ class SparseBuilder {
         result_.recipes[entry]={dst.slot,result_.term_count,sum.count,sum.constant};
         for (Index i=0;i<sum.count;++i) result_.terms[result_.term_count++]=sum.terms[i];
         table_[bucket]=entry+1;
+        producer_[dst.slot]=entry+1;
         return dst;
     }
 
@@ -226,7 +259,7 @@ class SparseBuilder {
                     contraction_terms(n.op,n.left,n.right,i,[&](Index j,Index k,double scale) {
                         sum.add(a[j*ix.left_stride+ix.left],b[k*ix.right_stride+ix.right],scale);
                     });
-                    dst[i*axes+d]=materialize(sum,layout.first_recipe);
+                    dst[i*axes+d]=materialize(sum);
                 }
             }
         } else if (n.op==Operation::add || n.op==Operation::negate) {
@@ -237,7 +270,7 @@ class SparseBuilder {
                 LocalSum<Width> sum;
                 sum.linear(a[i],b?1.:-1.);
                 if (b) sum.linear(b[i]);
-                dst[i]=materialize(sum,layout.first_recipe);
+                dst[i]=materialize(sum);
             }
         } else {
             switch (n.op) {
@@ -356,9 +389,9 @@ public:
 template<class Definition>
 consteval auto make_sparse_plan() {
     constexpr auto p=make_plan<Definition>();
-    // More than twice the maximum entries of one tensor: the hash table is
-    // always less than half full for the current node.
-    using Builder=SparseBuilder<p.storage_size,term_capacity(p),max_terms_per_entry(p),2*max_tensor_size(p)+1>;
+    // There can be at most one recipe per logical component, so the global
+    // hash table is always less than half full.
+    using Builder=SparseBuilder<p.storage_size,term_capacity(p),max_terms_per_entry(p),2*p.storage_size+1>;
     // Keep forward coefficient analysis and backwards demand analysis separate
     // constexpr evaluations, rather than exhausting a single evaluator budget.
     constexpr auto raw=Builder(p).build();

@@ -58,12 +58,13 @@ Rotation coefficients support derivatives through order two. Current compile-tim
 construction limits: 2048 nodes, 8192 edges, 64 input and output slots, rank 12.
 Scalar Hessians use upper-triangle symmetry for the supported smooth
 operations. Constant polynomial/rational expressions are folded; transcendental
-functions are evaluated at runtime. Identical local sum-of-product patterns
-share a numerical slot after exact structural comparison. This can change the
-floating-point addition order, and assumes finite values. Small local
-contractions are statically expanded; larger irregular contractions use compact
-tables. Cross-node arithmetic fusion and lifetime-based slot reuse are not
-implemented.
+functions are evaluated at runtime. Identical sum-of-product patterns across all tensor nodes
+share a numerical slot after exact structural comparison. Pure linear scaling
+chains are fused without duplicating products. This can change the
+floating-point addition order, and assumes finite values. Small local contractions are statically expanded; large uniform single-term
+contractions use a branch-free loop, and irregular contractions use compact
+tables. General cross-node arithmetic fusion and lifetime-based slot reuse are
+not implemented.
 
 ## Standalone benchmark (recommended during development)
 
