@@ -5,6 +5,13 @@
 #include <stdexcept>
 #include <type_traits>
 
+// Keep the numerical kernel visible to the optimizer, even for large graphs.
+#if defined(__GNUC__) || defined(__clang__)
+#define FEM_TENSOR_EXPRESSION_INLINE [[gnu::always_inline]] inline
+#else
+#define FEM_TENSOR_EXPRESSION_INLINE inline
+#endif
+
 namespace fem::tensor_expression {
 
 template<class Definition>
@@ -41,7 +48,7 @@ class Kernel {
     // Each remaining scalar assignment is expanded exactly once. The
     // template parameters are flat recipe/term indices, never expression trees.
     template<Index R,Index... I>
-    void evaluate_recipe(std::index_sequence<I...>) {
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate_recipe(std::index_sequence<I...>) {
         constexpr auto r=sparse.recipes[R];
         static_assert(r.term_count>0);
         double sum=term<r.first_term>();
@@ -51,10 +58,7 @@ class Kernel {
     }
 
     template<NodeId Id,Index Offset=0,Index... I>
-#if defined(__GNUC__) || defined(__clang__)
-    [[gnu::always_inline]]
-#endif
-    inline void evaluate_recipes(std::index_sequence<I...>) {
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate_recipes(std::index_sequence<I...>) {
         constexpr Index first=sparse.layouts[Id].first_recipe+Offset;
         (evaluate_recipe<first+I>(std::make_index_sequence<sparse.recipes[first+I].term_count-1>{}),...);
     }
@@ -65,10 +69,7 @@ class Kernel {
     }
 
     template<NodeId Id,Index... Blocks>
-#if defined(__GNUC__) || defined(__clang__)
-    [[gnu::always_inline]]
-#endif
-    inline void evaluate_recipe_blocks(std::index_sequence<Blocks...>) {
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate_recipe_blocks(std::index_sequence<Blocks...>) {
         constexpr Index count=sparse.layouts[Id].recipe_count;
         constexpr Index width=128;
         (evaluate_recipes<Id,Blocks*width>(std::make_index_sequence<
@@ -76,10 +77,7 @@ class Kernel {
     }
 
     template<NodeId Id>
-#if defined(__GNUC__) || defined(__clang__)
-    [[gnu::always_inline]]
-#endif
-    inline void evaluate_special() {
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate_special() {
         constexpr auto n=plan.graph.nodes[Id];
         constexpr auto input=plan.graph.child(Id,0);
         constexpr auto offset=sparse.layouts[Id].special_offset;
@@ -108,10 +106,7 @@ class Kernel {
     }
 
     template<NodeId Id>
-#if defined(__GNUC__) || defined(__clang__)
-    [[gnu::always_inline]]
-#endif
-    inline void evaluate_node() {
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate_node() {
         constexpr auto l=sparse.layouts[Id];
         if constexpr (l.special_offset!=invalid_node) evaluate_special<Id>();
         // Limit large folds while preserving the original GCC path for
@@ -128,7 +123,7 @@ class Kernel {
     }
 
     template<Index... I>
-    void evaluate_all(std::index_sequence<I...>) {
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate_all(std::index_sequence<I...>) {
         (evaluate_node<plan.order[I]>(),...);
     }
 
@@ -137,13 +132,13 @@ class Kernel {
     static constexpr Index output_block_size=64;
 
     template<bool Add,NodeId Id,Index First,Index... I>
-    void write_output_block(double* destination,std::index_sequence<I...>) const {
+    FEM_TENSOR_EXPRESSION_INLINE void write_output_block(double* destination,std::index_sequence<I...>) const {
         if constexpr (Add) ((destination[First+I]+=component<Id,First+I>()),...);
         else ((destination[First+I]=component<Id,First+I>()),...);
     }
 
     template<bool Add,NodeId Id,Index Block>
-    void write_output_block(double* destination) const {
+    FEM_TENSOR_EXPRESSION_INLINE void write_output_block(double* destination) const {
         constexpr Index first=Block*output_block_size;
         constexpr Index size=plan.graph.nodes[Id].shape.size();
         constexpr Index count=std::min(output_block_size,size-first);
@@ -151,12 +146,12 @@ class Kernel {
     }
 
     template<bool Add,NodeId Id,Index... Block>
-    void write_output(double* destination,std::index_sequence<Block...>) const {
+    FEM_TENSOR_EXPRESSION_INLINE void write_output(double* destination,std::index_sequence<Block...>) const {
         (write_output_block<Add,Id,Block>(destination),...);
     }
 
     template<bool Add,Index I,Index N>
-    void output_into(std::array<double,N>& destination) const {
+    FEM_TENSOR_EXPRESSION_INLINE void output_into(std::array<double,N>& destination) const {
         static_assert(I<plan.output_count);
         constexpr auto id=plan.outputs[I];
         static_assert(N==plan.graph.nodes[id].shape.size());
@@ -184,7 +179,7 @@ public:
         bound_[I]=true;valid_=false;
     }
 
-    void evaluate() {
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate() {
         for (bool b:bound_) if (!b) throw std::logic_error("unbound tensor input");
         evaluate_all(std::make_index_sequence<plan.count>{});
         valid_=true;
@@ -199,7 +194,7 @@ public:
 
     // Assemble an integration-point contribution without a temporary tensor.
     template<Index I,Index N>
-    void add_into(std::array<double,N>& destination) const {
+    FEM_TENSOR_EXPRESSION_INLINE void add_into(std::array<double,N>& destination) const {
         output_into<true,I>(destination);
     }
 
@@ -221,3 +216,5 @@ auto compile(Definition) {
 }
 
 } // namespace fem::tensor_expression
+
+#undef FEM_TENSOR_EXPRESSION_INLINE
