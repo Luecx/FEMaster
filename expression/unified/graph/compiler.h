@@ -50,18 +50,29 @@ class Kernel {
         storage_[r.destination]=sum;
     }
 
-    template<NodeId Id,Index... I>
+    template<NodeId Id,Index Offset=0,Index... I>
 #if defined(__GNUC__) || defined(__clang__)
     [[gnu::always_inline]]
 #endif
     inline void evaluate_recipes(std::index_sequence<I...>) {
-        constexpr Index first=sparse.layouts[Id].first_recipe;
+        constexpr Index first=sparse.layouts[Id].first_recipe+Offset;
         (evaluate_recipe<first+I>(std::make_index_sequence<sparse.recipes[first+I].term_count-1>{}),...);
     }
 
     template<NodeId Id,Index... I>
     auto gather(std::index_sequence<I...>) const {
         return std::array<double,sizeof...(I)>{component<Id,I>()...};
+    }
+
+    template<NodeId Id,Index... Blocks>
+#if defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
+#endif
+    inline void evaluate_recipe_blocks(std::index_sequence<Blocks...>) {
+        constexpr Index count=sparse.layouts[Id].recipe_count;
+        constexpr Index width=128;
+        (evaluate_recipes<Id,Blocks*width>(std::make_index_sequence<
+            std::min(width,count-Blocks*width)>{}),...);
     }
 
     template<NodeId Id>
@@ -103,7 +114,16 @@ class Kernel {
     inline void evaluate_node() {
         constexpr auto l=sparse.layouts[Id];
         if constexpr (l.special_offset!=invalid_node) evaluate_special<Id>();
-        if constexpr (l.recipe_count>0)
+        // Limit large folds while preserving the original GCC path for
+        // smaller kernels. Clang has a default expression depth of 256.
+#if defined(__clang__)
+        constexpr Index fold_limit=128;
+#else
+        constexpr Index fold_limit=512;
+#endif
+        if constexpr (l.recipe_count>fold_limit)
+            evaluate_recipe_blocks<Id>(std::make_index_sequence<(l.recipe_count+127)/128>{});
+        else if constexpr (l.recipe_count>0)
             evaluate_recipes<Id>(std::make_index_sequence<l.recipe_count>{});
     }
 
@@ -116,22 +136,33 @@ class Kernel {
     // structural constants. Small blocks limit the size of fold expressions.
     static constexpr Index output_block_size=64;
 
-    template<NodeId Id,Index First,Index... I>
+    template<bool Add,NodeId Id,Index First,Index... I>
     void write_output_block(double* destination,std::index_sequence<I...>) const {
-        ((destination[First+I]=component<Id,First+I>()),...);
+        if constexpr (Add) ((destination[First+I]+=component<Id,First+I>()),...);
+        else ((destination[First+I]=component<Id,First+I>()),...);
     }
 
-    template<NodeId Id,Index Block>
+    template<bool Add,NodeId Id,Index Block>
     void write_output_block(double* destination) const {
         constexpr Index first=Block*output_block_size;
         constexpr Index size=plan.graph.nodes[Id].shape.size();
         constexpr Index count=std::min(output_block_size,size-first);
-        write_output_block<Id,first>(destination,std::make_index_sequence<count>{});
+        write_output_block<Add,Id,first>(destination,std::make_index_sequence<count>{});
     }
 
-    template<NodeId Id,Index... Block>
+    template<bool Add,NodeId Id,Index... Block>
     void write_output(double* destination,std::index_sequence<Block...>) const {
-        (write_output_block<Id,Block>(destination),...);
+        (write_output_block<Add,Id,Block>(destination),...);
+    }
+
+    template<bool Add,Index I,Index N>
+    void output_into(std::array<double,N>& destination) const {
+        static_assert(I<plan.output_count);
+        constexpr auto id=plan.outputs[I];
+        static_assert(N==plan.graph.nodes[id].shape.size());
+        if (!valid_) throw std::logic_error("evaluate first");
+        constexpr Index blocks=(N+output_block_size-1)/output_block_size;
+        write_output<Add,id>(destination.data(),std::make_index_sequence<blocks>{});
     }
 
 public:
@@ -163,12 +194,13 @@ public:
     // depends on the compact internal representation.
     template<Index I,Index N>
     void get_into(std::array<double,N>& destination) const {
-        static_assert(I<plan.output_count);
-        constexpr auto id=plan.outputs[I];
-        static_assert(N==plan.graph.nodes[id].shape.size());
-        if (!valid_) throw std::logic_error("evaluate first");
-        constexpr Index blocks=(N+output_block_size-1)/output_block_size;
-        write_output<id>(destination.data(),std::make_index_sequence<blocks>{});
+        output_into<false,I>(destination);
+    }
+
+    // Assemble an integration-point contribution without a temporary tensor.
+    template<Index I,Index N>
+    void add_into(std::array<double,N>& destination) const {
+        output_into<true,I>(destination);
     }
 
     template<Index I>

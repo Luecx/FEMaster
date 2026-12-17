@@ -107,3 +107,42 @@ The unified benchmark uses a local kernel in each call. Its numerical
 slots do not survive the call, allowing the C++ optimizer to eliminate
 intermediate stores. The reported storage size is the logical kernel size,
 not the actual machine-code stack usage.
+
+
+## Full-element tangent benchmark
+
+The standalone target compares the complete 24x24 C3D8 tangent with eight
+Gauss points, not just strain and geometric stiffness. The input is reference
+geometry, displacement, and a fully dense 6x6 material matrix C (row-major).
+For a constant material tangent the benchmark evaluates S = C E with
+Green-Lagrange engineering strains. All 36 coefficients of C are independent;
+half the validation cases are non-symmetric. The geometric contribution is
+computed from the strain Hessian at fixed PK2 stress, not by differentiating
+the stress-dependent term again. The result uses FEMaster column-major storage.
+
+```sh
+cmake -S . -B build-bench
+cmake --build build-bench --target expression_solid_full -j8
+taskset -c 0 ./build-bench/bin/expression_solid_full 100000
+```
+
+The `femaster_reproduced` reference transcribes the C3D8 shape derivatives,
+reference and current Jacobian mappings, B matrix, and stiffness assembly from
+c3d8.cpp, element_solid.ipp and element_solid_compute.ipp. It includes the
+repeated Jacobian evaluations of the production path. The fused Eigen reference
+shares intermediates instead. The unified path compiles the IP contributions
+once and adds the eight contributions directly into the element output.
+An optional target uses the actual FEMaster C3D8 kinematic routines with the
+same prescribed material law and assembly, requiring a build of femaster_core:
+
+```sh
+cmake --build build-bench --target expression_solid_full_native -j8
+taskset -c 0 ./build-bench/bin/expression_solid_full_native 100000
+```
+
+Pass 0 to either executable for validation only. Both check every coefficient
+at each IP and for the integrated element, and compare the directional tangent
+against a finite-difference derivative of the independently assembled force.
+No temperature, material-state history, virtual material dispatch, global
+scatter or element-level object traversal is included. This is a numerical
+tangent benchmark, not a full solver operation.

@@ -176,6 +176,8 @@ add_library(LZ4::lz4 ALIAS femaster_lz4)
 
 file(GLOB_RECURSE FEMASTER_CPP_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 list(REMOVE_ITEM FEMASTER_CPP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+# The full solid numerical kernel is built only by its standalone targets.
+list(REMOVE_ITEM FEMASTER_CPP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/solid_full_unified.cpp")
 
 set(FEMASTER_SOURCES ${FEMASTER_CPP_SOURCES})
 
@@ -589,9 +591,35 @@ elseif(MSVC)
     set_source_files_properties(expression/benchmark/solid_legacy.cpp PROPERTIES COMPILE_OPTIONS "/constexpr:steps1000000000")
 endif()
 
+# Full eight-point C3D8 tangent with dense material C. The standalone
+# reference reproduces the production numerics without pulling in the solver.
+add_library(expression_solid_full_kernel OBJECT EXCLUDE_FROM_ALL src/benchmark/solid_full_unified.cpp)
+target_compile_features(expression_solid_full_kernel PRIVATE cxx_std_20)
+add_executable(expression_solid_full EXCLUDE_FROM_ALL
+    expression/benchmark/solid_full_compare.cpp
+    $<TARGET_OBJECTS:expression_solid_full_kernel>)
+target_compile_features(expression_solid_full PRIVATE cxx_std_20)
+target_link_libraries(expression_solid_full PRIVATE Eigen3::Eigen)
+target_compile_definitions(expression_solid_full PRIVATE EIGEN_DONT_PARALLELIZE
+    $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
+
+# Optional comparison against the real C3D8 kinematic methods. This target
+# requires the FEMaster core, unlike expression_solid_full.
+if(FEMASTER_DOUBLE_PRECISION)
+    add_executable(expression_solid_full_native EXCLUDE_FROM_ALL
+        expression/benchmark/solid_full_compare.cpp
+        $<TARGET_OBJECTS:expression_solid_full_kernel>)
+    target_compile_features(expression_solid_full_native PRIVATE cxx_std_20)
+    target_compile_definitions(expression_solid_full_native PRIVATE FEM_FULL_SOLID_NATIVE EIGEN_DONT_PARALLELIZE
+        $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
+        $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
+    target_link_libraries(expression_solid_full_native PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,femaster_core>")
+endif()
+
 # Structural coefficient analysis is linear in the local tensor contractions,
 # but compiler constexpr budgets vary. These flags apply only to the new graph.
-set(_unified_sources src/benchmark/solid_unified.cpp expression/unified/test.cpp)
+set(_unified_sources src/benchmark/solid_unified.cpp src/benchmark/solid_full_unified.cpp expression/unified/test.cpp)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set_property(SOURCE ${_unified_sources} APPEND PROPERTY COMPILE_OPTIONS -fconstexpr-ops-limit=200000000)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")

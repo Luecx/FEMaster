@@ -4,12 +4,8 @@
 namespace unified_brick {
 using namespace fem::tensor_expression;
 
-inline constexpr auto definition = [](Graph& g) {
-    auto X = g.variable<8,3>();
-    auto u = g.variable<8,3>();
-    auto xi = g.variable<3>();
-    auto S = g.variable<6>();
-
+// Common reference mapping and engineering Green-Lagrange strain.
+constexpr auto kinematics(Graph& g,auto X,auto u,auto xi) {
     // Evaluate the eight trilinear shape functions together as a vector.
     auto m = g.constant(-1.);
     auto p = g.constant(1.);
@@ -25,6 +21,15 @@ inline constexpr auto definition = [](Graph& g) {
 
     // Engineering shear convention: xx, yy, zz, yz, xz, xy.
     auto E = stack(at<0>(e),at<4>(e),at<8>(e),2.*at<5>(e),2.*at<2>(e),2.*at<1>(e));
+    return std::pair{E,J0};
+}
+
+inline constexpr auto definition = [](Graph& g) {
+    auto X = g.variable<8,3>();
+    auto u = g.variable<8,3>();
+    auto xi = g.variable<3>();
+    auto S = g.variable<6>();
+    auto [E,J0] = kinematics(g,X,u,xi);
     auto B = jacobian(E,u);
     auto G = hessian(dot(S,E),u);
     return outputs(E,B,G,determinant(J0));
