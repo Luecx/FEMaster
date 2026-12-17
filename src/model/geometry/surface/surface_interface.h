@@ -15,6 +15,7 @@
 #include "surface_polygon.h"
 
 #include <array>
+#include <utility>
 #include <memory>
 #include <vector>
 
@@ -75,6 +76,13 @@ struct SurfaceInterface {
     virtual DynamicMatrix integrate_scalar_shape_matrix(
         const Field& node_coords,
         const ScalarField& field) const = 0;
+
+    // Integrate N f(T) and N N^T f'(T) with identical quadrature, where
+    // T is interpolated from the supplied local nodal values.
+    virtual void integrate_scalar_nonlinear(
+        const Field& node_coords, const DynamicVector& values,
+        const std::function<std::pair<Precision, Precision>(Precision)>& law,
+        DynamicVector& residual, DynamicMatrix& tangent) const = 0;
 
     // Consistent nodal forces of surface loads in the configuration given by
     // node_coords. Results use surface-connectivity ordering with the three

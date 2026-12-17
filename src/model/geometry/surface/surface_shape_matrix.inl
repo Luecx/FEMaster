@@ -98,4 +98,43 @@ DynamicMatrix Surface<N>::integrate_scalar_shape_matrix(
     return matrix;
 }
 
+// Six-point Gauss-Legendre in each direction integrates the degree-ten
+// products N_i T^4 on straight quadratic faces. For triangles, a Duffy
+// transformation maps the square to the unit triangle with its Jacobian.
+// Curved faces retain the usual numerical approximation of the area measure.
+template<Index N>
+void Surface<N>::integrate_scalar_nonlinear(
+    const Field& node_coords, const DynamicVector& values,
+    const std::function<std::pair<Precision, Precision>(Precision)>& law,
+    DynamicVector& residual, DynamicMatrix& tangent) const {
+    constexpr Precision points[] = {
+        -0.932469514203152, -0.661209386466265, -0.238619186083197,
+         0.238619186083197,  0.661209386466265,  0.932469514203152
+    };
+    constexpr Precision weights[] = {
+        0.171324492379170, 0.360761573048139, 0.467913934572691,
+        0.467913934572691, 0.360761573048139, 0.171324492379170
+    };
+    const auto coordinates = node_coords_global(node_coords);
+    residual = DynamicVector::Zero(N);
+    tangent = DynamicMatrix::Zero(N, N);
+    for (Index i = 0; i < 6; ++i) {
+        for (Index j = 0; j < 6; ++j) {
+            Precision r = points[i], s = points[j];
+            Precision weight = weights[i] * weights[j];
+            if constexpr (N == 3 || N == 6) {
+                r = (r + 1) / 2;
+                s = (s + 1) / 2 * (1 - r);
+                weight *= (1 - r) / 4;
+            }
+            const auto shape = shape_function(r, s);
+            const auto jac = jacobian(coordinates, r, s);
+            const Precision area = jac.col(0).cross(jac.col(1)).norm() * weight;
+            const auto [flux, derivative] = law(shape.dot(values));
+            residual.noalias() += area * flux * shape;
+            tangent.noalias() += area * derivative * (shape * shape.transpose());
+        }
+    }
+}
+
 } // namespace fem::model

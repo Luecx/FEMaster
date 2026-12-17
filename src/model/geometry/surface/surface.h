@@ -133,6 +133,11 @@ struct Surface : public SurfaceInterface {
         const Field&       node_coords,
         const ScalarField& field) const override;
 
+    void integrate_scalar_nonlinear(
+        const Field& node_coords, const DynamicVector& values,
+        const std::function<std::pair<Precision, Precision>(Precision)>& law,
+        DynamicVector& residual, DynamicMatrix& tangent) const override;
+
     // Surface loads with their analytic derivative with respect to the nodal
     // positions. The tangent is the exact derivative of the quadrature-based
     // force, so Newton iterations remain consistent with the residual.

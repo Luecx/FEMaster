@@ -1,10 +1,11 @@
 /**
  * @file steady_state_heat_transfer.h
- * @brief Declares linear steady-state heat conduction with prescribed temperatures.
+ * @brief Declares steady-state heat conduction with prescribed temperatures.
  *
  * The thermal primary variable is one scalar temperature per active node.
  * Material conductivity and linear surface convection form the stationary
  * operator; heat-flux and convection histories form its right-hand side.
+ * Surface radiation adds a nonlinear heat flow and consistent tangent.
  * Temperature boundary conditions are enforced by the common constraint
  * transformer. No thermal capacity or time integration is involved.
  *

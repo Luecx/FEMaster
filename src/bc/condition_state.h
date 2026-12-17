@@ -41,6 +41,7 @@ enum ConditionFamily : Index {
     HEAT_FLUX,
     CONVECTION,
     CFLUX,
+    RADIATION,
     N_CONDITION_FAMILIES
 };
 

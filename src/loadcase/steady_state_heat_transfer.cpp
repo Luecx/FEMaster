@@ -1,6 +1,6 @@
 /**
  * @file steady_state_heat_transfer.cpp
- * @brief Solves linear stationary heat transfer on the compiled FEM model.
+ * @brief Solves stationary heat transfer on the compiled FEM model.
  *
  * The formulation integrates heat conduction in the reference configuration
  * and adds Newton-cooling surface contributions to the same scalar operator.
@@ -14,13 +14,17 @@
 
 #include "steady_state_heat_transfer.h"
 #include "../core/config.h"
+#include "../bc/thermal/radiation.h"
 
 #include "../core/logging.h"
 #include "../core/timer.h"
 #include "../mattools/all_finite.h"
 #include "../model/model.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
+#include <vector>
 #include <memory>
 #include <utility>
 
@@ -99,26 +103,134 @@ void SteadyStateHeatTransfer::run() {
         [&]() { return model->collect_thermal_constraints(target_conditions); },
         "collecting prescribed temperatures");
 
+    // Collect active nonlinear boundary conditions once. A zero amplitude or
+    // emissivity leaves the original linear solution path untouched.
+    std::vector<std::pair<const bc::Radiation*, Precision>> radiation;
+    for (const auto& condition : target_conditions.get(bc::RADIATION)) {
+        const auto* rad = dynamic_cast<const bc::Radiation*>(condition.get());
+        logging::error(rad != nullptr, "Invalid RADIATION condition");
+        const Precision scale = rad->amplitude_ ? rad->amplitude_->evaluate(step_period) : Precision(1);
+        if (rad->coefficient(scale) > 0) radiation.emplace_back(rad, scale);
+    }
+
     ConstraintTransformer::Options options;
     options.method = constraint_method;
+    // Keep the augmented Jacobian consistent with the nonlinear residual.
+    // In particular, do not introduce a temperature-dependent penalty into C T=d.
+    if (!radiation.empty()) options.lagrange_regularization = 0;
     ConstraintTransformer transformer(equations, dofs, n_dofs, options);
 
-    SparseMatrix       A = transformer.assemble_system_matrix(K);
-    const DynamicVector b = transformer.assemble_system_rhs(K, f);
-
-    logging::error(mattools::all_finite(A),
-        "Thermal system matrix contains NaN/Inf entries");
-    logging::error(b.allFinite(),
-        "Thermal right-hand side contains NaN/Inf entries");
-
-    // Solve the constrained equilibrium and recover absolute nodal temperatures
     const auto matrix_type = constraint_method == Method::Lagrange
         ? solver::DirectSolverMatrixType::General
         : solver::DirectSolverMatrixType::SPD;
-    const DynamicVector q = Timer::measure(
-        [&]() { return solve(device, method, A, b, matrix_type); },
-        "solving steady-state heat transfer");
-    const DynamicVector T = transformer.recover_displacement(q);
+
+    auto solve_system = [&](SparseMatrix& A, const DynamicVector& b) -> DynamicVector {
+        logging::error(mattools::all_finite(A) && b.allFinite(),
+            "Thermal system contains NaN/Inf entries");
+        if (A.rows() == 0) return DynamicVector::Zero(0);
+        return solve(device, method, A, b, matrix_type);
+    };
+
+    DynamicVector q;
+    DynamicVector T;
+    // Final linearization, also used to check equilibrium with radiative flux.
+    SparseMatrix check_matrix;
+    DynamicVector check_rhs;
+
+    if (radiation.empty()) {
+        SparseMatrix A = transformer.assemble_system_matrix(K);
+        const DynamicVector b = transformer.assemble_system_rhs(K, f);
+        q = Timer::measure([&]() { return solve_system(A, b); },
+            "solving steady-state heat transfer");
+        T = transformer.recover_displacement(q);
+        check_matrix = std::move(K);
+        check_rhs = f;
+    } else {
+        struct Linearization {
+            SparseMatrix jacobian;
+            DynamicVector rhs;
+            SparseMatrix A;
+            DynamicVector b;
+            bool physical = true;
+        };
+
+        // R(T) = K T + g_rad(T) - f. Newton solves the affine problem for
+        // the next TOTAL temperature: (K + J_rad) T_next =
+        // f - g_rad(T) + J_rad T. The common transformer consequently
+        // handles nonzero prescribed temperatures without imposing them twice.
+        const auto linearize = [&](const DynamicVector& temperature) {
+            DynamicVector heat = DynamicVector::Zero(n_dofs);
+            TripletList triplets;
+            Linearization result;
+            for (const auto& [rad, scale] : radiation) {
+                rad->assemble(*model->_data, dofs, temperature, heat, triplets, scale, result.physical);
+            }
+            SparseMatrix J(n_dofs, n_dofs);
+            J.setFromTriplets(triplets.begin(), triplets.end());
+            result.jacobian = K + J;
+            result.jacobian.makeCompressed();
+            result.rhs = f - heat + J * temperature;
+            result.A = transformer.assemble_system_matrix(result.jacobian);
+            result.b = transformer.assemble_system_rhs(result.jacobian, result.rhs);
+            logging::error(mattools::all_finite(result.A) && result.b.allFinite(),
+                "RADIATION: nonfinite Newton system");
+            return result;
+        };
+
+        // Positive initial linearization also anchors a radiation-only model,
+        // whose conductivity matrix would otherwise have a constant null mode.
+        Precision seed = 300;
+        for (const auto& [rad, scale] : radiation)
+            seed = std::max(seed, rad->ambient_temperature_);
+        auto current = linearize(DynamicVector::Constant(n_dofs, seed));
+        q = solve_system(current.A, current.b);
+        logging::error(q.allFinite(), "RADIATION: nonfinite temperature iterate");
+        T = transformer.recover_displacement(q);
+        current = linearize(T);
+
+        const Precision tolerance = std::max(Precision(1e-9),
+            Precision(100) * std::numeric_limits<Precision>::epsilon());
+        const Precision initial_reference = std::max(current.b.norm(), (current.A * q).norm());
+        bool converged = false;
+        for (Index iteration = 0; iteration < 100; ++iteration) {
+            const DynamicVector residual = current.A * q - current.b;
+            const Precision norm = residual.norm();
+            const Precision reference = std::max({
+                current.b.norm(), (current.A * q).norm(), std::numeric_limits<Precision>::min()
+            });
+            logging::info(true, "Radiation Newton iteration ", iteration, ": residual = ", norm);
+            if (norm <= tolerance * std::max(reference, initial_reference)) {
+                converged = true;
+                break;
+            }
+
+            const DynamicVector direction = solve_system(current.A, current.b) - q;
+            logging::error(direction.allFinite(), "RADIATION: nonfinite Newton direction");
+            bool accepted = false;
+            Precision alpha = 1;
+            // Backtracking on the transformed residual preserves the affine
+            // constraints and avoids overshooting the fourth-power law.
+            for (Index trial = 0; trial < 30; ++trial, alpha *= Precision(0.5)) {
+                DynamicVector candidate = q + alpha * direction;
+                DynamicVector candidate_temperature = transformer.recover_displacement(candidate);
+                auto next = linearize(candidate_temperature);
+                const Precision candidate_norm = (next.A * candidate - next.b).norm();
+                if (candidate_norm < norm) {
+                    q = std::move(candidate);
+                    T = std::move(candidate_temperature);
+                    current = std::move(next);
+                    accepted = true;
+                    break;
+                }
+            }
+            logging::error(accepted, "RADIATION: Newton line search failed");
+        }
+        logging::error(converged, "RADIATION: stationary Newton solve did not converge");
+        logging::error(current.physical && T.allFinite() && T.minCoeff() >= 0,
+            "RADIATION: converged temperature must be nonnegative Kelvin");
+        check_matrix = std::move(current.jacobian);
+        check_rhs = std::move(current.rhs);
+    }
 
     model::Field temperature = dofs.expand(T);
     temperature.name = "TEMPERATURE";
@@ -149,7 +261,7 @@ void SteadyStateHeatTransfer::run() {
     output.provide(OutputField::TEMPERATURE, *model->_data->temperature_target);
     output.write_frame(*writer, model->_data.get());
 
-    transformer.post_check_static(K, f, q);
+    transformer.post_check_static(check_matrix, check_rhs, q);
     model->step_end();
 }
 
