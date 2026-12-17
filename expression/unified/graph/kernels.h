@@ -5,12 +5,18 @@
 
 namespace fem::tensor_expression::detail {
 
-constexpr std::array<double,9> cofactors(const double* a) {
-    std::array<double,9> c{};
-    for (Index i=0;i<9;++i)
-        contraction_terms(Operation::cofactor,dimensions<Shape<3,3>>(),dimensions<Shape<3,3>>(),i,
-            [&](Index j,Index k,double scale) { c[i]+=scale*a[j]*a[k]; });
+template<Index I>
+constexpr double cofactor_entry(const double* a) {
+    double c=0.;
+    contraction_terms(Operation::cofactor,dimensions<Shape<3,3>>(),dimensions<Shape<3,3>>(),I,
+        [&](Index j,Index k,double scale) { c+=scale*a[j]*a[k]; });
     return c;
+}
+
+constexpr std::array<double,9> cofactors(const double* a) {
+    return [&]<Index... I>(std::index_sequence<I...>) {
+        return std::array<double,9>{cofactor_entry<I>(a)...};
+    }(std::make_index_sequence<9>{});
 }
 
 constexpr double determinant3(const double* a,const std::array<double,9>& c) {

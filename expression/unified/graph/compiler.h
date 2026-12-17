@@ -38,90 +38,22 @@ class Kernel {
         else return t.scale*result;
     }
 
+    // Each remaining scalar assignment is expanded exactly once. The
+    // template parameters are flat recipe/term indices, never expression trees.
     template<Index R,Index... I>
     void evaluate_recipe(std::index_sequence<I...>) {
         constexpr auto r=sparse.recipes[R];
-        storage_[r.destination]=(r.constant+...+term<r.first_term+I>());
+        static_assert(r.term_count>0);
+        double sum=term<r.first_term>();
+        if constexpr (r.constant!=0.) sum=r.constant+sum;
+        ((sum+=term<r.first_term+1+I>()),...);
+        storage_[r.destination]=sum;
     }
 
     template<NodeId Id,Index... I>
     void evaluate_recipes(std::index_sequence<I...>) {
         constexpr Index first=sparse.layouts[Id].first_recipe;
-        (evaluate_recipe<first+I>(std::make_index_sequence<sparse.recipes[first+I].term_count>{}),...);
-    }
-
-    // Large, irregular tensors use compact contraction tables instead of
-    // generating a separate C++ instantiation for every coefficient.
-    template<NodeId Id>
-    void evaluate_large() {
-        constexpr auto l=sparse.layouts[Id];
-        constexpr auto first_recipe=sparse.recipes[l.first_recipe];
-        constexpr auto first_term=sparse.terms[first_recipe.first_term];
-        // Common case in derivative contractions: each distinct result is
-        // a single product (or scaling). Keep the loop free of inner dispatch.
-        constexpr bool uniform=[] {
-            constexpr auto layout=sparse.layouts[Id];
-            constexpr auto first=sparse.recipes[layout.first_recipe];
-            constexpr auto term=sparse.terms[first.first_term];
-            for (Index i=0;i<layout.recipe_count;++i) {
-                const auto r=sparse.recipes[layout.first_recipe+i];
-                if (r.term_count!=1 || r.constant!=0. || r.destination!=first.destination+i)
-                    return false;
-                const auto t=sparse.terms[r.first_term];
-                if (t.scale!=term.scale || (t.b==invalid_node)!=(term.b==invalid_node))
-                    return false;
-            }
-            return true;
-        }();
-
-        if constexpr (uniform) {
-            static constexpr auto indices=[] {
-                constexpr auto layout=sparse.layouts[Id];
-                std::array<Index,layout.recipe_count> a{},b{};
-                for (Index i=0;i<layout.recipe_count;++i) {
-                    const auto t=sparse.terms[sparse.recipes[layout.first_recipe+i].first_term];
-                    a[i]=t.a;b[i]=t.b;
-                }
-                return std::pair{a,b};
-            }();
-            auto* out=storage_.data()+first_recipe.destination;
-            for (Index i=0;i<l.recipe_count;++i) {
-                double v=storage_[indices.first[i]];
-                if constexpr (first_term.b!=invalid_node) v*=storage_[indices.second[i]];
-                if constexpr (first_term.scale!=1.) v*=first_term.scale;
-                out[i]=v;
-            }
-        } else {
-            constexpr Index first=first_recipe.first_term;
-            constexpr Index end=[] {
-                constexpr auto r=sparse.recipes[sparse.layouts[Id].first_recipe+sparse.layouts[Id].recipe_count-1];
-                return r.first_term+r.term_count;
-            }();
-            static constexpr auto terms=[] {
-                std::array<detail::Term,end-first> values{};
-                for (Index i=0;i<values.size();++i) values[i]=sparse.terms[first+i];
-                return values;
-            }();
-            static constexpr auto recipes=[] {
-                constexpr auto layout=sparse.layouts[Id];
-                std::array<detail::Recipe,layout.recipe_count> values{};
-                for (Index i=0;i<values.size();++i) {
-                    values[i]=sparse.recipes[layout.first_recipe+i];
-                    values[i].first_term-=first;
-                }
-                return values;
-            }();
-            for (auto r:recipes) {
-                double sum=r.constant;
-                for (Index i=0;i<r.term_count;++i) {
-                    const auto t=terms[r.first_term+i];
-                    double v=storage_[t.a];
-                    if (t.b!=invalid_node) v*=storage_[t.b];
-                    sum+=t.scale*v;
-                }
-                storage_[r.destination]=sum;
-            }
-        }
+        (evaluate_recipe<first+I>(std::make_index_sequence<sparse.recipes[first+I].term_count-1>{}),...);
     }
 
     template<NodeId Id,Index... I>
@@ -142,7 +74,9 @@ class Kernel {
             if constexpr (n.op==Operation::determinant) out[0]=det;
             else {
                 const double inv_det=1./det;
-                for (Index i=0;i<3;++i) for (Index j=0;j<3;++j) out[3*i+j]=c[3*j+i]*inv_det;
+                [&]<Index... I>(std::index_sequence<I...>) {
+                    ((out[I]=c[(I%3)*3+I/3]*inv_det),...);
+                }(std::make_index_sequence<9>{});
             }
         } else {
             const double a=component<input,0>();
@@ -160,11 +94,8 @@ class Kernel {
     void evaluate_node() {
         constexpr auto l=sparse.layouts[Id];
         if constexpr (l.special_offset!=invalid_node) evaluate_special<Id>();
-        if constexpr (l.recipe_count>0) {
-            if constexpr (l.recipe_count<=128)
-                evaluate_recipes<Id>(std::make_index_sequence<l.recipe_count>{});
-            else evaluate_large<Id>();
-        }
+        if constexpr (l.recipe_count>0)
+            evaluate_recipes<Id>(std::make_index_sequence<l.recipe_count>{});
     }
 
     template<Index... I>

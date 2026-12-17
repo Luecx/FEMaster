@@ -61,9 +61,9 @@ operations. Constant polynomial/rational expressions are folded; transcendental
 functions are evaluated at runtime. Identical sum-of-product patterns across all tensor nodes
 share a numerical slot after exact structural comparison. Pure linear scaling
 chains are fused without duplicating products. This can change the
-floating-point addition order, and assumes finite values. Small local contractions are statically expanded; large uniform single-term
-contractions use a branch-free loop, and irregular contractions use compact
-tables. General cross-node arithmetic fusion and lifetime-based slot reuse are
+floating-point addition order, and assumes finite values. All scalar recipes are statically expanded using flat compile-time indices.
+No contraction tables are interpreted at runtime; only input/output copying
+and numerical primitives such as transcendental functions need their own code. General cross-node arithmetic fusion and lifetime-based slot reuse are
 not implemented.
 
 ## Standalone benchmark (recommended during development)
