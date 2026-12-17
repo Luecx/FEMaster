@@ -19,9 +19,9 @@ void UnifiedSolid::run(const std::array<double,24>& X, const std::array<double,2
     k.bind<2>(ub::Tensor<ub::Shape<3>>{xi});
     k.bind<3>(ub::Tensor<ub::Shape<6>>{S});
     k.evaluate();
-    E = k.get<0>().values;
-    B = k.get<1>().values;
-    G = k.get<2>().values;
+    k.get_into<0>(E);
+    k.get_into<1>(B);
+    k.get_into<2>(G);
     det = k.get<3>()[0];
 }
 

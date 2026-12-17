@@ -103,29 +103,26 @@ class Kernel {
         (evaluate_node<plan.order[I]>(),...);
     }
 
-    struct OutputEntry {
-        Index index;
-        detail::Component value;
-    };
+    // Dense outputs use static source and destination indices, including
+    // structural constants. Small blocks limit the size of fold expressions.
+    static constexpr Index output_block_size=64;
 
-    template<NodeId Id,bool Fixed>
-    static consteval auto output_entries() {
-        constexpr auto size=plan.graph.nodes[Id].shape.size();
-        constexpr auto count=[] {
-            Index n=0;
-            for (Index i=0;i<plan.graph.nodes[Id].shape.size();++i) {
-                const auto c=sparse.components[plan.offset[Id]+i];
-                if (c.fixed()==Fixed && (!Fixed || c.constant!=0.)) ++n;
-            }
-            return n;
-        }();
-        std::array<OutputEntry,count> result{};
-        Index next=0;
-        for (Index i=0;i<size;++i) {
-            const auto c=sparse.components[plan.offset[Id]+i];
-            if (c.fixed()==Fixed && (!Fixed || c.constant!=0.)) result[next++]={i,c};
-        }
-        return result;
+    template<NodeId Id,Index First,Index... I>
+    void write_output_block(double* destination,std::index_sequence<I...>) const {
+        ((destination[First+I]=component<Id,First+I>()),...);
+    }
+
+    template<NodeId Id,Index Block>
+    void write_output_block(double* destination) const {
+        constexpr Index first=Block*output_block_size;
+        constexpr Index size=plan.graph.nodes[Id].shape.size();
+        constexpr Index count=std::min(output_block_size,size-first);
+        write_output_block<Id,first>(destination,std::make_index_sequence<count>{});
+    }
+
+    template<NodeId Id,Index... Block>
+    void write_output(double* destination,std::index_sequence<Block...>) const {
+        (write_output_block<Id,Block>(destination),...);
     }
 
 public:
@@ -155,17 +152,23 @@ public:
 
     // Outputs are always independent, dense tensors. Nothing in the public API
     // depends on the compact internal representation.
+    template<Index I,Index N>
+    void get_into(std::array<double,N>& destination) const {
+        static_assert(I<plan.output_count);
+        constexpr auto id=plan.outputs[I];
+        static_assert(N==plan.graph.nodes[id].shape.size());
+        if (!valid_) throw std::logic_error("evaluate first");
+        constexpr Index blocks=(N+output_block_size-1)/output_block_size;
+        write_output<id>(destination.data(),std::make_index_sequence<blocks>{});
+    }
+
     template<Index I>
     auto get() const {
         static_assert(I<plan.output_count);
-        if (!valid_) throw std::logic_error("evaluate first");
         constexpr auto id=plan.outputs[I];
         using S=ShapeOf<plan.graph.nodes[id].shape>;
         Tensor<S> result;
-        static constexpr auto dynamic=output_entries<id,false>();
-        static constexpr auto fixed=output_entries<id,true>();
-        for (const auto& e:dynamic) result[e.index]=storage_[e.value.slot];
-        for (const auto& e:fixed) result[e.index]=e.value.constant;
+        get_into<I>(result.values);
         return result;
     }
 };

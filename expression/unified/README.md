@@ -30,7 +30,9 @@ The compiler analyzes structural constants and nonzero coefficients; only
 distinct demanded runtime values occupy slots owned by the kernel. Structural
 copies such as reshape, slice and joins forward logical coefficient indices at
 compile time instead of allocating duplicate storage. The public get() still
-materializes an independent dense tensor. No runtime tensor views, external
+materializes an independent dense tensor. Alternatively, get_into<I>(array)
+writes the entire dense result directly into an existing std::array of the
+correct size. No runtime tensor views, external
 workspaces, runtime allocations or threads are required.
 
 ## Source layout
@@ -62,8 +64,10 @@ functions are evaluated at runtime. Identical sum-of-product patterns across all
 share a numerical slot after exact structural comparison. Pure linear scaling
 chains are fused without duplicating products. This can change the
 floating-point addition order, and assumes finite values. All scalar recipes are statically expanded using flat compile-time indices.
-No contraction tables are interpreted at runtime; only input/output copying
-and numerical primitives such as transcendental functions need their own code. General cross-node arithmetic fusion and lifetime-based slot reuse are
+No contraction or output tables are interpreted at runtime; dense output
+coefficients are written through static indices, including structural zeros.
+Input copying and numerical primitives such as transcendental functions
+use their own code. General cross-node arithmetic fusion and lifetime-based slot reuse are
 not implemented.
 
 ## Standalone benchmark (recommended during development)
