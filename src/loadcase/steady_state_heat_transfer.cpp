@@ -13,6 +13,7 @@
  */
 
 #include "steady_state_heat_transfer.h"
+#include "tools/newton_solver.h"
 #include "../core/config.h"
 #include "../bc/thermal/radiation.h"
 
@@ -185,47 +186,53 @@ void SteadyStateHeatTransfer::run() {
         auto current = linearize(DynamicVector::Constant(n_dofs, seed));
         q = solve_system(current.A, current.b);
         logging::error(q.allFinite(), "RADIATION: nonfinite temperature iterate");
+        current = linearize(transformer.recover_displacement(q));
+
+        // Use the common Newton kernel in transformed coordinates. The
+        // linearized total-temperature system A*q_next=b yields the
+        // correction equation A*dq=b-A*q, including the Lagrange blocks.
+        // Keep the residual normalization constant across line-search trials.
+        const Precision reference = std::max({
+            current.b.norm(), (current.A * q).norm(), std::numeric_limits<Precision>::min()
+        });
+        tools::NewtonSolver newton;
+        newton.maximum_iterations = 100;
+        newton.residual_tolerance = std::max(Precision(1e-9),
+            Precision(100) * std::numeric_limits<Precision>::epsilon());
+        newton.correction_tolerance = std::max(Precision(1e-6),
+            Precision(100) * std::numeric_limits<Precision>::epsilon());
+
+        const bool converged = newton.solve(
+            q,
+            [&](const DynamicVector& state, DynamicVector& residual, SparseMatrix& tangent) {
+                auto trial = linearize(transformer.recover_displacement(state));
+                residual = trial.b - trial.A * state;
+                tangent = std::move(trial.A);
+            },
+            [&](const SparseMatrix& tangent, const DynamicVector& residual) {
+                SparseMatrix matrix = tangent;
+                return solve_system(matrix, residual);
+            },
+            [&](const DynamicVector& residual) {
+                return residual.norm() / reference;
+            },
+            [&](const DynamicVector& state, const DynamicVector& correction) {
+                // Temperature correction only; Lagrange multipliers have
+                // different physical units and must not enter this norm.
+                const DynamicVector dT = transformer.recover_increment(correction);
+                const DynamicVector temperature = transformer.recover_displacement(state);
+                return dT.norm() / std::max(Precision(1), temperature.norm());
+            },
+            [&](Index iteration, Precision residual, Precision correction,
+                Index line_search_iterations, Time, Time) {
+                logging::info(true, "Radiation Newton iteration ", iteration,
+                    ": residual = ", residual, ", correction = ", correction,
+                    ", line-search trials = ", line_search_iterations);
+            }
+        );
+        logging::error(converged, "RADIATION: stationary Newton solve failed: ", newton.failure_reason());
         T = transformer.recover_displacement(q);
         current = linearize(T);
-
-        const Precision tolerance = std::max(Precision(1e-9),
-            Precision(100) * std::numeric_limits<Precision>::epsilon());
-        const Precision initial_reference = std::max(current.b.norm(), (current.A * q).norm());
-        bool converged = false;
-        for (Index iteration = 0; iteration < 100; ++iteration) {
-            const DynamicVector residual = current.A * q - current.b;
-            const Precision norm = residual.norm();
-            const Precision reference = std::max({
-                current.b.norm(), (current.A * q).norm(), std::numeric_limits<Precision>::min()
-            });
-            logging::info(true, "Radiation Newton iteration ", iteration, ": residual = ", norm);
-            if (norm <= tolerance * std::max(reference, initial_reference)) {
-                converged = true;
-                break;
-            }
-
-            const DynamicVector direction = solve_system(current.A, current.b) - q;
-            logging::error(direction.allFinite(), "RADIATION: nonfinite Newton direction");
-            bool accepted = false;
-            Precision alpha = 1;
-            // Backtracking on the transformed residual preserves the affine
-            // constraints and avoids overshooting the fourth-power law.
-            for (Index trial = 0; trial < 30; ++trial, alpha *= Precision(0.5)) {
-                DynamicVector candidate = q + alpha * direction;
-                DynamicVector candidate_temperature = transformer.recover_displacement(candidate);
-                auto next = linearize(candidate_temperature);
-                const Precision candidate_norm = (next.A * candidate - next.b).norm();
-                if (candidate_norm < norm) {
-                    q = std::move(candidate);
-                    T = std::move(candidate_temperature);
-                    current = std::move(next);
-                    accepted = true;
-                    break;
-                }
-            }
-            logging::error(accepted, "RADIATION: Newton line search failed");
-        }
-        logging::error(converged, "RADIATION: stationary Newton solve did not converge");
         logging::error(current.physical && T.allFinite() && T.minCoeff() >= 0,
             "RADIATION: converged temperature must be nonnegative Kelvin");
         check_matrix = std::move(current.jacobian);
