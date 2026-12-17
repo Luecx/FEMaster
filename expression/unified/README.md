@@ -103,4 +103,7 @@ taskset -c 0 ./build-bench/bin/FEMaster --benchmark-solid 100000 compare
 
 The existing compare group validates dense outputs across 64 cases and times
 the native, Eigen, legacy fused, legacy compact and unified implementations.
-Kernel storage is allocated once outside timing.
+The unified benchmark uses a local kernel in each call. Its numerical
+slots do not survive the call, allowing the C++ optimizer to eliminate
+intermediate stores. The reported storage size is the logical kernel size,
+not the actual machine-code stack usage.

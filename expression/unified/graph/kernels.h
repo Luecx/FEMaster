@@ -13,10 +13,15 @@ constexpr double cofactor_entry(const double* a) {
     return c;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::always_inline]]
+#endif
 constexpr std::array<double,9> cofactors(const double* a) {
-    return [&]<Index... I>(std::index_sequence<I...>) {
-        return std::array<double,9>{cofactor_entry<I>(a)...};
-    }(std::make_index_sequence<9>{});
+    return {
+        cofactor_entry<0>(a),cofactor_entry<1>(a),cofactor_entry<2>(a),
+        cofactor_entry<3>(a),cofactor_entry<4>(a),cofactor_entry<5>(a),
+        cofactor_entry<6>(a),cofactor_entry<7>(a),cofactor_entry<8>(a)
+    };
 }
 
 constexpr double determinant3(const double* a,const std::array<double,9>& c) {

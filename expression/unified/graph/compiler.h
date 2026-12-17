@@ -51,7 +51,10 @@ class Kernel {
     }
 
     template<NodeId Id,Index... I>
-    void evaluate_recipes(std::index_sequence<I...>) {
+#if defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
+#endif
+    inline void evaluate_recipes(std::index_sequence<I...>) {
         constexpr Index first=sparse.layouts[Id].first_recipe;
         (evaluate_recipe<first+I>(std::make_index_sequence<sparse.recipes[first+I].term_count-1>{}),...);
     }
@@ -62,7 +65,10 @@ class Kernel {
     }
 
     template<NodeId Id>
-    void evaluate_special() {
+#if defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
+#endif
+    inline void evaluate_special() {
         constexpr auto n=plan.graph.nodes[Id];
         constexpr auto input=plan.graph.child(Id,0);
         constexpr auto offset=sparse.layouts[Id].special_offset;
@@ -91,7 +97,10 @@ class Kernel {
     }
 
     template<NodeId Id>
-    void evaluate_node() {
+#if defined(__GNUC__) || defined(__clang__)
+    [[gnu::always_inline]]
+#endif
+    inline void evaluate_node() {
         constexpr auto l=sparse.layouts[Id];
         if constexpr (l.special_offset!=invalid_node) evaluate_special<Id>();
         if constexpr (l.recipe_count>0)

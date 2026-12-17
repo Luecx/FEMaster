@@ -3,17 +3,13 @@
 
 namespace solid_bench_detail {
 namespace ub = unified_brick;
-struct UnifiedSolid::Impl {
-    ub::SolidKernel kernel;
-};
-UnifiedSolid::UnifiedSolid() : impl(new Impl{}) {}
-UnifiedSolid::~UnifiedSolid() { delete impl; }
-
 void UnifiedSolid::run(const std::array<double,24>& X, const std::array<double,24>& u,
                        const std::array<double,3>& xi, const std::array<double,6>& S,
                        std::array<double,6>& E, std::array<double,144>& B,
                        std::array<double,576>& G, double& det) {
-    auto& k = impl->kernel;
+    // All numerical values live only for this call. The compiler can
+    // eliminate stores whose values are not needed after returning.
+    ub::SolidKernel k;
     k.bind<0>(ub::Tensor<ub::Shape<8,3>>{X});
     k.bind<1>(ub::Tensor<ub::Shape<8,3>>{u});
     k.bind<2>(ub::Tensor<ub::Shape<3>>{xi});
