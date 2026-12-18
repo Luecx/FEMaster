@@ -163,13 +163,13 @@ TEST(Reader_Parser, LinearStaticUsesNamedAmplitudeAtStepTime) {
         parser.conditions().add(bc::CLOAD, load, "NODE:1");
 
         const auto at_start = parser.model().build_load_matrix(
-            active->initial_conditions, active->target_conditions,
+            parser.conditions().initial(), parser.conditions().target(),
             Precision(0), Precision(0), model::SystemDofs{}, nullptr);
         const auto at_middle = parser.model().build_load_matrix(
-            active->initial_conditions, active->target_conditions,
+            parser.conditions().initial(), parser.conditions().target(),
             linear->step_period / Precision(2), Precision(0.5), model::SystemDofs{}, nullptr);
         const auto at_end = parser.model().build_load_matrix(
-            active->initial_conditions, active->target_conditions,
+            parser.conditions().initial(), parser.conditions().target(),
             linear->step_period, Precision(1), model::SystemDofs{}, nullptr);
         const Index   node_id  = parser.model().compiled_node_id(1);
 
