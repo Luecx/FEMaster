@@ -77,7 +77,7 @@ Commands inside the loadcase select support and load collectors and configure th
 
 A deck may contain several native loadcases, which FEMaster executes in input order. Persistent direct structural conditions (such as Abaqus-style boundary and single-DOF concentrated-load definitions) carry their target values into subsequent analyses until modified. Unnamed native vector loads and supports participate in their current analysis, while named load and support collectors are activated for each analysis by its own \cmd{LOADS} and \cmd{SUPPORTS} selections. The analysis procedure determines which model and solution state it uses.
 
-A loadcase can activate reusable named collectors with \cmd{SUPPORTS} and \cmd{LOADS}. The active direct condition history also participates in the analysis, independently of the collector selections.
+A structural loadcase can activate reusable named collectors with \cmd{SUPPORTS} and \cmd{LOADS}; a heat-transfer loadcase selects thermal collectors with \cmd{THERMALS}. The active direct condition history also participates in the analysis, independently of the collector selections.
 
 \begin{keywordparameters}
 \key{TYPE} & required & Supported native analysis type listed above. \\
@@ -172,6 +172,38 @@ GRAVITY, PRESSURE, ACTUATOR
 Direct \cmd{CLOAD}, \cmd{DLOAD}, and \cmd{DSLOAD} definitions
 may also be specified inside \cmd{STEP}, without first activating
 named load collectors.
+
+\keywordnestedpage{THERMALS}
+
+\cmd{THERMALS} activates one or more previously defined named thermal
+collectors for the current stationary heat-transfer analysis. It is
+accepted in a native \val{STEADYHEATTRANSFER} loadcase or after an Abaqus
+\cmd{HEAT TRANSFER} procedure. Each selected collector may contain
+prescribed temperatures, concentrated or surface heat fluxes, convection,
+and radiation. The entries combine with active direct thermal history.
+Repeated selection of the same collector does not duplicate its contributions.
+Selections are local to the analysis and must be repeated in later analyses
+that need them.
+
+\begin{keyworddata}
+\val{collector_1, collector_2, ...} & Names of previously defined thermal collectors. \\
+\end{keyworddata}
+
+\exampleheading
+\begin{inputdeck}
+*BOUNDARY, THERMAL_COLLECTOR=BC
+BOTTOM, 11, 11, 300.
+*CFLUX, THERMAL_COLLECTOR=HEATING
+TOP, 11, 250.
+*CONVECTION, THERMAL_COLLECTOR=COOLING
+TOP_SURFACE, 5., 293.15
+*RADIATION, THERMAL_COLLECTOR=COOLING
+TOP_SURFACE, 0.8, 293.15
+*LOADCASE, TYPE=STEADYHEATTRANSFER
+*THERMALS
+BC, HEATING, COOLING
+*END
+\end{inputdeck}
 
 \keywordnestedpage{END}
 

@@ -1071,6 +1071,7 @@ void Parser::register_commands(io::dsl::Registry& registry) {
     commands::register_step(registry, *this);
     commands::register_loadcase_supports(registry, *this);
     commands::register_loadcase_loads(registry, *this);
+    commands::register_loadcase_thermals(registry, *this);
     commands::register_loadcase_solver(registry, *this);
     commands::register_loadcase_constraintmethod(registry, *this);
     commands::register_loadcase_frequency(registry, *this);

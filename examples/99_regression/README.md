@@ -5,3 +5,4 @@
 - `992_regression_surface_loads_pressure_traction.inp`
 - `993_regression_thermal_loads.inp`
 - `994_regression_solver_matrix_requests.inp`
+- `995_regression_thermal_collectors.inp`

@@ -1,7 +1,7 @@
 \section{Loads and Boundary Conditions}
 \label{sec:loads-bcs}
 
-Loads and boundary conditions define how the finite-element model is forced and supported. FEMaster supports reusable named load and support collectors, step-local native load definitions, and persistent Abaqus-style condition histories. Named collectors are activated with \cmd{LOADS} and \cmd{SUPPORTS}. Unnamed native vector loads and native supports participate in the current analysis, while Abaqus-style \cmd{BOUNDARY}, single-DOF \cmd{CLOAD}, labeled \cmd{DLOAD}, and \cmd{DSLOAD} definitions update persistent conditions that are inherited by subsequent analyses.
+Loads and boundary conditions define how the finite-element model is forced and supported. FEMaster supports reusable named load, support, and thermal collectors, step-local native load definitions, and persistent Abaqus-style condition histories. Named collectors are activated with \cmd{LOADS}, \cmd{SUPPORTS}, and \cmd{THERMALS}. Unnamed native vector loads and native supports participate in the current analysis, while Abaqus-style \cmd{BOUNDARY}, single-DOF \cmd{CLOAD}, labeled \cmd{DLOAD}, and \cmd{DSLOAD} definitions update persistent conditions that are inherited by subsequent analyses.
 
 For persistent direct conditions, \key{OP=MOD} (the default)
 replaces matching components or targets; \key{OP=NEW} retires the
@@ -10,7 +10,15 @@ ones. For step-local native definitions, the supplied values apply
 to the current analysis; \key{OP=NEW} also clears any inherited direct
 entries of that family. Named collector definitions are reusable
 between analyses. Thermal prescriptions maintain separate temperature,
-heat-flux, concentrated heat-flow, and convection histories.
+heat-flux, concentrated heat-flow, convection, and radiation histories.
+For heat transfer, \key{THERMAL_COLLECTOR} (alias \key{NAME}) on any of
+\cmd{BOUNDARY} (DOF 11 only), \cmd{CFLUX}, \cmd{HEATFLUX}, \cmd{DSFLUX},
+\cmd{CONVECTION}, \cmd{SFILM}, or \cmd{RADIATION} appends reusable
+definitions to the named thermal collector instead of changing direct history.
+A collector may combine different condition types; it contributes only when
+selected with \cmd{THERMALS}. Both \key{OP=MOD} and \key{OP=NEW} affect
+only unnamed direct history, not named collector definitions.
+The structural predefined-temperature keyword \cmd{TEMPERATURE} remains separate.
 
 Structural loads are dead loads by default and act in the reference
 configuration. \cmd{CLOAD}, \cmd{DLOAD}, \cmd{DSLOAD}, \cmd{PLOAD}, and
@@ -130,6 +138,7 @@ If the target nodes have an Abaqus \cmd{TRANSFORM}, the boundary components are 
 Native \cmd{SUPPORT} presents all six generalized components in one row. Abaqus \cmd{BOUNDARY} uses DOF ranges, so the same constraint can require several rows.
 
 \begin{keywordparameters}
+\key{THERMAL_COLLECTOR} & optional & Named thermal collector for DOF 11 only; incompatible with \key{AMPLITUDE}. \\
 \key{TYPE} & optional & Supported form \val{DISPLACEMENT}; default \val{DISPLACEMENT}. \\
 \key{AMPLITUDE} & optional & Named amplitude for the prescribed boundary history. \\
 \key{OP} & optional & \val{MOD} (default) or \val{NEW} for direct support history. \\
@@ -489,6 +498,7 @@ heat-input density. \key{OP=MOD} replaces the matching surface target;
 \cmd{DSFLUX} writes into the same history.
 
 \begin{keywordparameters}
+\key{THERMAL_COLLECTOR} & optional & Named thermal collector (alias \key{NAME}). \\
 \key{OP} & optional & \val{MOD} (default) or \val{NEW}. \\
 \key{AMPLITUDE} & optional & Named amplitude multiplying the heat-input density. \\
 \end{keywordparameters}
@@ -525,6 +535,7 @@ surface target; \key{OP=NEW} starts a new convection history.
 The Abaqus form \cmd{SFILM} writes into the same history.
 
 \begin{keywordparameters}
+\key{THERMAL_COLLECTOR} & optional & Named thermal collector (alias \key{NAME}). \\
 \key{OP} & optional & \val{MOD} (default) or \val{NEW}. \\
 \key{AMPLITUDE} & optional & Named amplitude multiplying the film coefficient. \\
 \end{keywordparameters}
@@ -557,6 +568,7 @@ Radiation and convection may coexist; their histories are independent.
 Surface-to-surface exchange, shadowing and view-factor computation are not included.
 
 \begin{keywordparameters}
+\key{THERMAL_COLLECTOR} & optional & Named thermal collector (alias \key{NAME}). \\
 \key{OP} & optional & \val{MOD} (default) or \val{NEW}. \\
 \key{AMPLITUDE} & optional & Named nonnegative multiplier of the radiation coefficient. \\
 \key{SIGMA} & optional & Positive Stefan--Boltzmann constant in consistent units. \\
@@ -576,6 +588,7 @@ COOLED_FACE, 0.8, 293.15
 \cmd{CFLUX} prescribes concentrated heat flow at a node or at every node of a node set for heat-transfer analyses. Each row gives the target, the temperature DOF \val{11}, and the power per target node; positive values flow into the body. The value is not divided among the nodes of a set. CFLUX keeps its own history: \key{OP=MOD} replaces the matching node or node-set target, \key{OP=NEW} clears only the concentrated heat flow. \key{AMPLITUDE} scales the power. The keyword is accepted at model level and in heat-transfer steps or loadcases.
 
 \begin{keywordparameters}
+\key{THERMAL_COLLECTOR} & optional & Named thermal collector (alias \key{NAME}). \\
 \key{OP} & optional & \val{MOD} (default) or \val{NEW}. \\
 \key{AMPLITUDE} & optional & Named amplitude multiplying the power. \\
 \end{keywordparameters}
@@ -594,6 +607,7 @@ HEATER, 11, 5.
 \cmd{DSFLUX} is the Abaqus form of a uniform surface heat flux. Each row contains a surface, the label \val{S}, and the heat-flux density into the body. It is equivalent to \cmd{HEATFLUX} and uses the same history; \key{OP} and \key{AMPLITUDE} behave identically. Other flux labels are not supported.
 
 \begin{keywordparameters}
+\key{THERMAL_COLLECTOR} & optional & Named thermal collector (alias \key{NAME}). \\
 \key{OP} & optional & \val{MOD} (default) or \val{NEW}. \\
 \key{AMPLITUDE} & optional & Named amplitude multiplying the flux density. \\
 \end{keywordparameters}
@@ -618,6 +632,7 @@ HOT_FACE, 0.25
 \cmd{SFILM} is the Abaqus form of uniform surface convection. Each row contains a surface, the label \val{F}, the absolute sink temperature, and the nonnegative film coefficient. Note that the order of sink temperature and film coefficient is reversed with respect to \cmd{CONVECTION}. It writes into the convection history; \key{FILMAMPLITUDE} scales the film coefficient. Other film labels are not supported.
 
 \begin{keywordparameters}
+\key{THERMAL_COLLECTOR} & optional & Named thermal collector (alias \key{NAME}). \\
 \key{OP} & optional & \val{MOD} (default) or \val{NEW}. \\
 \key{FILMAMPLITUDE} & optional & Named amplitude multiplying the film coefficient. \\
 \end{keywordparameters}

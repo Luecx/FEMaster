@@ -111,6 +111,7 @@ void register_loadcase_request_stiffness(fem::io::dsl::Registry& registry, Parse
 void register_loadcase_sigma            (fem::io::dsl::Registry& registry, Parser& parser);
 void register_loadcase_solver           (fem::io::dsl::Registry& registry, Parser& parser);
 void register_loadcase_supports         (fem::io::dsl::Registry& registry, Parser& parser);
+void register_loadcase_thermals         (fem::io::dsl::Registry& registry, Parser& parser);
 void register_loadcase_time             (fem::io::dsl::Registry& registry, Parser& parser);
 void register_loadcase_topodensity      (fem::io::dsl::Registry& registry, Parser& parser);
 void register_loadcase_topoexponent     (fem::io::dsl::Registry& registry, Parser& parser);
