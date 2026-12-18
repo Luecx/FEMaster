@@ -1,9 +1,10 @@
 /**
  * @file register_thermal_conditions.cpp
- * @brief Registers persistent scalar thermal boundary-condition histories.
+ * @brief Registers direct and reusable named scalar thermal conditions.
  *
  * TEMPERATURE defines structural target-temperature fields. HEATFLUX and
- * CONVECTION, CFLUX, DSFLUX and SFILM form thermal histories for heat-transfer analyses.
+ * CONVECTION, RADIATION, CFLUX, DSFLUX and SFILM form thermal histories or named
+ * collector definitions for heat-transfer analyses.
  * OP=NEW on TEMPERATURE resets only the current step's target field.
  *
  * Thermal boundary conditions are distinct from structural predefined fields.
@@ -33,6 +34,31 @@
 
 namespace fem::io::reader::commands {
 
+namespace {
+
+// Named definitions append to reusable storage; only unnamed commands modify
+// direct history. Reset the command-local pointer on every occurrence.
+bc::ThermalCollector::Ptr thermal_collector(Parser& parser, const dsl::Keys& keys,
+                                            bc::ConditionFamily family) {
+    const auto name = keys.raw("THERMAL_COLLECTOR");
+    if (!name.empty()) {
+        auto collector = parser.model()._data->thermal_cols.activate(name);
+        logging::error(collector != nullptr, "Thermal collector ", name, " is not initialized");
+        return collector;
+    }
+    if (keys.raw("OP") == "NEW") parser.clear_conditions(family);
+    return nullptr;
+}
+
+void store_thermal_condition(Parser& parser, const bc::ThermalCollector::Ptr& collector,
+                             bc::ConditionFamily family, const std::string& identifier,
+                             bc::Condition::Ptr condition) {
+    if (collector) collector->add(std::move(condition));
+    else parser.modify_conditions(family, identifier, {std::move(condition)});
+}
+
+} // namespace
+
 /**
  * Registers structural temperatures and independent thermal input histories.
  *
@@ -51,11 +77,13 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
         command.allow_if(dsl::Condition::parent_is({"ROOT", "ASSEMBLY", "LOADCASE", "HEATTRANSFER"}));
         command.doc("Prescribe concentrated nodal heat flow: TARGET, 11, POWER; positive into the body.");
         auto amplitude = std::make_shared<bc::Amplitude::Ptr>(nullptr);
+        auto collector = std::make_shared<bc::ThermalCollector::Ptr>(nullptr);
         command.keyword(dsl::KeywordSpec::make()
             .key("OP").optional("MOD").allowed({"MOD", "NEW"})
+            .key("THERMAL_COLLECTOR").optional().alternative("THERMAL COLLECTOR").alternative("THERMALCOLLECTOR").alternative("NAME")
             .key("AMPLITUDE").optional()
         );
-        command.on_enter([&parser, amplitude](const dsl::Keys& keys) {
+        command.on_enter([&parser, amplitude, collector](const dsl::Keys& keys) {
             // Resolve shared history before updating the active CFLUX family
             const auto* active = parser.active_loadcase();
             const auto& data   = *parser.model()._data;
@@ -65,7 +93,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
             logging::error(name.empty() || data.amplitudes.has(name),
                 "CFLUX: amplitude ", name, " does not exist");
             *amplitude = name.empty() ? nullptr : data.amplitudes.get(name);
-            if (keys.raw("OP") == "NEW") parser.clear_conditions(bc::CFLUX);
+            *collector = thermal_collector(parser, keys, bc::CFLUX);
         });
         command.variant(dsl::Variant::make()
             .segment(dsl::Segment::make()
@@ -75,7 +103,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     .one<Index>().name("DOF").desc("Temperature degree of freedom 11")
                     .one<Precision>().name("POWER").desc("Power per target node")
                 )
-                .bind([&parser, amplitude](const std::string& target, Index dof, Precision power) {
+                .bind([&parser, amplitude, collector](const std::string& target, Index dof, Precision power) {
                     // Preserve target identity for replacement across steps
                     logging::error(dof == 11,
                         "CFLUX: only temperature DOF 11 is supported");
@@ -88,7 +116,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     flux->amplitude_ = *amplitude;
                     const std::string identifier =
                         (model._data->node_sets.has(target) ? "NSET:" : "NODE:") + target;
-                    parser.modify_conditions(bc::CFLUX, identifier, {std::move(flux)});
+                    store_thermal_condition(parser, *collector, bc::CFLUX, identifier, std::move(flux));
                 })
             )
         );
@@ -155,11 +183,13 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
         command.allow_if(dsl::Condition::parent_is({"ROOT", "ASSEMBLY", "LOADCASE", "STATIC", "FREQUENCY", "BUCKLE", "DYNAMIC", "STEADYSTATEDYNAMICS", "HEATTRANSFER"}));
         command.doc("Prescribe surface heat input per unit reference area.");
         auto amplitude = std::make_shared<bc::Amplitude::Ptr>(nullptr);
+        auto collector = std::make_shared<bc::ThermalCollector::Ptr>(nullptr);
         command.keyword(dsl::KeywordSpec::make()
             .key("OP").optional("MOD").allowed({"MOD", "NEW"})
+            .key("THERMAL_COLLECTOR").optional().alternative("THERMAL COLLECTOR").alternative("THERMALCOLLECTOR").alternative("NAME")
             .key("AMPLITUDE").optional()
         );
-        command.on_enter([&parser, amplitude](const dsl::Keys& keys) {
+        command.on_enter([&parser, amplitude, collector](const dsl::Keys& keys) {
             // Resolve the optional scalar history before modifying active definitions
             auto& data = *parser.model()._data;
             const std::string name = keys.raw("AMPLITUDE");
@@ -169,9 +199,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
             if (!name.empty()) {
                 *amplitude = data.amplitudes.get(name);
             }
-            if (keys.raw("OP") == "NEW") {
-                parser.clear_conditions(bc::HEAT_FLUX);
-            }
+            *collector = thermal_collector(parser, keys, bc::HEAT_FLUX);
         });
         command.variant(dsl::Variant::make()
             .segment(dsl::Segment::make()
@@ -180,13 +208,13 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     .one<std::string>().name("TARGET").desc("Compiled surface set or scalar surface reference")
                     .one<Precision>().name("HEAT_FLUX").desc("Heat density positive into the thermal balance")
                 )
-                .bind([&parser, amplitude](const std::string& target, Precision value) {
+                .bind([&parser, amplitude, collector](const std::string& target, Precision value) {
                     // Keep nominal heat input and shared amplitude for later assembly
                     auto heat_flux = std::make_shared<bc::HeatFlux>();
                     heat_flux->region_    = parser.model().resolve_surface_region(target);
                     heat_flux->heat_flux_ = value;
                     heat_flux->amplitude_ = *amplitude;
-                    parser.modify_conditions(bc::HEAT_FLUX, "SURFACE:" + target, {std::move(heat_flux)});
+                    store_thermal_condition(parser, *collector, bc::HEAT_FLUX, "SURFACE:" + target, std::move(heat_flux));
                 })
             )
         );
@@ -202,11 +230,13 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
         command.allow_if(dsl::Condition::parent_is({"ROOT", "ASSEMBLY", "LOADCASE", "STATIC", "FREQUENCY", "BUCKLE", "DYNAMIC", "STEADYSTATEDYNAMICS", "HEATTRANSFER"}));
         command.doc("Define surface convection by film coefficient and ambient temperature.");
         auto amplitude = std::make_shared<bc::Amplitude::Ptr>(nullptr);
+        auto collector = std::make_shared<bc::ThermalCollector::Ptr>(nullptr);
         command.keyword(dsl::KeywordSpec::make()
             .key("OP").optional("MOD").allowed({"MOD", "NEW"})
+            .key("THERMAL_COLLECTOR").optional().alternative("THERMAL COLLECTOR").alternative("THERMALCOLLECTOR").alternative("NAME")
             .key("AMPLITUDE").optional()
         );
-        command.on_enter([&parser, amplitude](const dsl::Keys& keys) {
+        command.on_enter([&parser, amplitude, collector](const dsl::Keys& keys) {
             // Amplitude scales h; the prescribed ambient temperature stays absolute
             auto& data = *parser.model()._data;
             const std::string name = keys.raw("AMPLITUDE");
@@ -216,9 +246,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
             if (!name.empty()) {
                 *amplitude = data.amplitudes.get(name);
             }
-            if (keys.raw("OP") == "NEW") {
-                parser.clear_conditions(bc::CONVECTION);
-            }
+            *collector = thermal_collector(parser, keys, bc::CONVECTION);
         });
         command.variant(dsl::Variant::make()
             .segment(dsl::Segment::make()
@@ -228,14 +256,14 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     .one<Precision>().name("FILM_COEFFICIENT").desc("Non-negative Newton cooling coefficient")
                     .one<Precision>().name("AMBIENT_TEMPERATURE").desc("Absolute ambient temperature")
                 )
-                .bind([&parser, amplitude](const std::string& target, Precision film, Precision ambient) {
+                .bind([&parser, amplitude, collector](const std::string& target, Precision film, Precision ambient) {
                     // Replace the surface cooling prescription within its own family
                     auto convection = std::make_shared<bc::Convection>();
                     convection->region_              = parser.model().resolve_surface_region(target);
                     convection->film_coefficient_    = film;
                     convection->ambient_temperature_ = ambient;
                     convection->amplitude_            = *amplitude;
-                    parser.modify_conditions(bc::CONVECTION, "SURFACE:" + target, {std::move(convection)});
+                    store_thermal_condition(parser, *collector, bc::CONVECTION, "SURFACE:" + target, std::move(convection));
                 })
             )
         );
@@ -251,13 +279,15 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
         command.allow_if(dsl::Condition::parent_is({"ROOT", "ASSEMBLY", "LOADCASE", "HEATTRANSFER"}));
         command.doc("Define surface radiation by emissivity and absolute ambient temperature.");
         auto amplitude = std::make_shared<bc::Amplitude::Ptr>(nullptr);
+        auto collector = std::make_shared<bc::ThermalCollector::Ptr>(nullptr);
         auto sigma     = std::make_shared<Precision>(bc::Radiation::sigma_si);
         command.keyword(dsl::KeywordSpec::make()
             .key("OP").optional("MOD").allowed({"MOD", "NEW"})
+            .key("THERMAL_COLLECTOR").optional().alternative("THERMAL COLLECTOR").alternative("THERMALCOLLECTOR").alternative("NAME")
             .key("AMPLITUDE").optional()
             .key("SIGMA").optional("5.670374419e-8")
         );
-        command.on_enter([&parser, amplitude, sigma](const dsl::Keys& keys) {
+        command.on_enter([&parser, amplitude, collector, sigma](const dsl::Keys& keys) {
             // Amplitude scales epsilon * sigma; the ambient temperature stays absolute
             const auto*       active = parser.active_loadcase();
             auto&             data   = *parser.model()._data;
@@ -277,9 +307,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
             if (!name.empty()) {
                 *amplitude = data.amplitudes.get(name);
             }
-            if (keys.raw("OP") == "NEW") {
-                parser.clear_conditions(bc::RADIATION);
-            }
+            *collector = thermal_collector(parser, keys, bc::RADIATION);
         });
         command.variant(dsl::Variant::make()
             .segment(dsl::Segment::make()
@@ -289,7 +317,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     .one<Precision>().name("EMISSIVITY").desc("Surface emissivity in [0,1]")
                     .one<Precision>().name("AMBIENT_TEMPERATURE").desc("Absolute ambient temperature in Kelvin")
                 )
-                .bind([&parser, amplitude, sigma](const std::string& target, Precision emissivity, Precision ambient) {
+                .bind([&parser, amplitude, collector, sigma](const std::string& target, Precision emissivity, Precision ambient) {
                     // Replace the surface radiation prescription within its own family
                     auto radiation = std::make_shared<bc::Radiation>();
                     radiation->region_              = parser.model().resolve_surface_region(target);
@@ -300,7 +328,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
 
                     // Validate the parameters while the input line is known
                     radiation->coefficient(Precision(1));
-                    parser.modify_conditions(bc::RADIATION, "SURFACE:" + target, {std::move(radiation)});
+                    store_thermal_condition(parser, *collector, bc::RADIATION, "SURFACE:" + target, std::move(radiation));
                 })
             )
         );
@@ -316,19 +344,19 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
         command.allow_if(dsl::Condition::parent_is({"ROOT", "ASSEMBLY", "LOADCASE", "HEATTRANSFER"}));
         command.doc("Abaqus uniform surface heat flux, mapped to the thermal HEAT_FLUX family.");
         auto amplitude = std::make_shared<bc::Amplitude::Ptr>(nullptr);
+        auto collector = std::make_shared<bc::ThermalCollector::Ptr>(nullptr);
         command.keyword(dsl::KeywordSpec::make()
             .key("OP").optional("MOD").allowed({"MOD", "NEW"})
+            .key("THERMAL_COLLECTOR").optional().alternative("THERMAL COLLECTOR").alternative("THERMALCOLLECTOR").alternative("NAME")
             .key("AMPLITUDE").optional()
         );
-        command.on_enter([&parser, amplitude](const dsl::Keys& keys) {
+        command.on_enter([&parser, amplitude, collector](const dsl::Keys& keys) {
             const std::string name = keys.raw("AMPLITUDE");
             auto& data = *parser.model()._data;
             logging::error(name.empty() || data.amplitudes.has(name),
                 "DSFLUX: amplitude ", name, " does not exist");
             *amplitude = name.empty() ? nullptr : data.amplitudes.get(name);
-            if (keys.raw("OP") == "NEW") {
-                parser.clear_conditions(bc::HEAT_FLUX);
-            }
+            *collector = thermal_collector(parser, keys, bc::HEAT_FLUX);
         });
         command.variant(dsl::Variant::make()
             .segment(dsl::Segment::make()
@@ -338,7 +366,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     .one<std::string>().name("TYPE").desc("Uniform surface flux label S")
                     .one<Precision>().name("FLUX").desc("Heat flux density into the body")
                 )
-                .bind([&parser, amplitude](const std::string& target,
+                .bind([&parser, amplitude, collector](const std::string& target,
                                            const std::string& type, Precision value) {
                     logging::error(type == "S",
                         "DSFLUX supports only uniform surface heat flux label S");
@@ -349,7 +377,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     flux->region_    = parser.model().resolve_surface_region(target);
                     flux->heat_flux_ = value;
                     flux->amplitude_ = *amplitude;
-                    parser.modify_conditions(bc::HEAT_FLUX, "SURFACE:" + target, {std::move(flux)});
+                    store_thermal_condition(parser, *collector, bc::HEAT_FLUX, "SURFACE:" + target, std::move(flux));
                 })
             )
         );
@@ -363,19 +391,19 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
         command.allow_if(dsl::Condition::parent_is({"ROOT", "ASSEMBLY", "LOADCASE", "HEATTRANSFER"}));
         command.doc("Abaqus uniform surface film, mapped to the thermal CONVECTION family.");
         auto amplitude = std::make_shared<bc::Amplitude::Ptr>(nullptr);
+        auto collector = std::make_shared<bc::ThermalCollector::Ptr>(nullptr);
         command.keyword(dsl::KeywordSpec::make()
             .key("OP").optional("MOD").allowed({"MOD", "NEW"})
+            .key("THERMAL_COLLECTOR").optional().alternative("THERMAL COLLECTOR").alternative("THERMALCOLLECTOR").alternative("NAME")
             .key("FILMAMPLITUDE").optional()
         );
-        command.on_enter([&parser, amplitude](const dsl::Keys& keys) {
+        command.on_enter([&parser, amplitude, collector](const dsl::Keys& keys) {
             const std::string name = keys.raw("FILMAMPLITUDE");
             auto& data = *parser.model()._data;
             logging::error(name.empty() || data.amplitudes.has(name),
                 "SFILM: film amplitude ", name, " does not exist");
             *amplitude = name.empty() ? nullptr : data.amplitudes.get(name);
-            if (keys.raw("OP") == "NEW") {
-                parser.clear_conditions(bc::CONVECTION);
-            }
+            *collector = thermal_collector(parser, keys, bc::CONVECTION);
         });
         command.variant(dsl::Variant::make()
             .segment(dsl::Segment::make()
@@ -386,7 +414,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     .one<Precision>().name("SINK").desc("Absolute ambient temperature")
                     .one<Precision>().name("FILM").desc("Film coefficient")
                 )
-                .bind([&parser, amplitude](const std::string& target,
+                .bind([&parser, amplitude, collector](const std::string& target,
                                            const std::string& type,
                                            Precision ambient, Precision film) {
                     logging::error(type == "F",
@@ -399,7 +427,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     convection->film_coefficient_    = film;
                     convection->ambient_temperature_ = ambient;
                     convection->amplitude_            = *amplitude;
-                    parser.modify_conditions(bc::CONVECTION, "SURFACE:" + target, {std::move(convection)});
+                    store_thermal_condition(parser, *collector, bc::CONVECTION, "SURFACE:" + target, std::move(convection));
                 })
             )
         );

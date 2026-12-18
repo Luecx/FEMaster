@@ -57,14 +57,16 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
         command.allow_if(fem::io::dsl::Condition::parent_is({"ROOT", "ASSEMBLY", "LOADCASE",
             "STATIC", "FREQUENCY", "BUCKLE", "DYNAMIC", "STEADYSTATEDYNAMICS", "HEATTRANSFER"}));
         auto amplitude = std::make_shared<std::string>();
+        auto collector = std::make_shared<bc::ThermalCollector::Ptr>(nullptr);
 
         command.keyword(
             fem::io::dsl::KeywordSpec::make()
                 .key("TYPE").optional("DISPLACEMENT").allowed({"DISPLACEMENT"})
                 .key("AMPLITUDE").optional()
                 .key("OP").optional("MOD").allowed({"MOD", "NEW"})
+                .key("THERMAL_COLLECTOR").optional().alternative("THERMAL COLLECTOR").alternative("THERMALCOLLECTOR").alternative("NAME")
         );
-        command.on_enter([&parser, amplitude](const fem::io::dsl::Keys& keys) {
+        command.on_enter([&parser, amplitude, collector](const fem::io::dsl::Keys& keys) {
             auto& state = parser.step_state();
             logging::error(!state.step_active || parser.active_loadcase(),
                 "BOUNDARY: inside STEP must appear after a supported procedure");
@@ -74,6 +76,23 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
                 "BOUNDARY: amplitude ", *amplitude, " does not exist");
             logging::error(state.step_active || amplitude->empty(),
                 "BOUNDARY: AMPLITUDE outside STEP is not supported");
+
+            // Named thermal boundaries are reusable absolute temperatures, not
+            // persistent direct history. Do not evaluate a step-specific amplitude
+            // at definition time for a condition that may be used in other steps.
+            collector->reset();
+            const auto name = keys.raw("THERMAL_COLLECTOR");
+            if (!name.empty()) {
+                const auto* active = parser.active_loadcase();
+                logging::error(active == nullptr || active->type_name() == "STEADYHEATTRANSFER",
+                    "BOUNDARY: THERMAL_COLLECTOR requires a heat-transfer analysis");
+                logging::error(amplitude->empty(),
+                    "BOUNDARY: AMPLITUDE is not supported with THERMAL_COLLECTOR");
+                *collector = parser.model()._data->thermal_cols.activate(name);
+                logging::error(*collector != nullptr,
+                    "BOUNDARY: thermal collector ", name, " is not initialized");
+                return;
+            }
 
             // Initial and step-local boundaries share one persistent history.
             // NEW resets that target history immediately when the keyword is
@@ -97,7 +116,7 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
                     .one<Index>().name("LAST_DOF").on_missing(Index{-1}).on_empty(Index{-1})
                     .one<Precision>().name("MAGNITUDE").on_missing(Precision{0}).on_empty(Precision{0})
                 )
-                .bind([&parser, amplitude](const std::string& target,
+                .bind([&parser, amplitude, collector](const std::string& target,
                                            Index first_dof,
                                            Index last_dof,
                                            Precision magnitude) {
@@ -106,6 +125,8 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
                                     && last_dof >= first_dof && last_dof <= 6)
                                 || (first_dof == 11 && last_dof == 11),
                         "BOUNDARY: valid components are structural DOFs 1-6 or temperature DOF 11");
+                    logging::error(!*collector || first_dof == 11,
+                        "BOUNDARY: THERMAL_COLLECTOR supports only temperature DOF 11");
                     logging::error(std::isfinite(magnitude),
                         "BOUNDARY: prescribed value must be finite");
 
@@ -139,7 +160,8 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
                     if (first_dof == 11) {
                         auto temperature = std::make_shared<bc::Temperature>(
                             model.resolve_node_region(target), magnitude);
-                        parser.modify_conditions(bc::TEMPERATURE, identifier, {std::move(temperature)});
+                        if (*collector) (*collector)->add(std::move(temperature));
+                        else parser.modify_conditions(bc::TEMPERATURE, identifier, {std::move(temperature)});
                         return;
                     }
 
