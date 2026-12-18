@@ -311,31 +311,6 @@ std::string Support::str() const {
     return os.str();
 }
 
-/**
- * @brief Checks whether another definition replaces this support on OP=MOD.
- *
- * A replacement must be a support with the same prescribed generalized
- * component mask. Identified native SUPPORT rows may split into several nodal
- * TRANSFORM fragments; the original identifier then already selected the
- * fragments. Otherwise the node, element or surface region must coincide.
- * Values and coordinate system are replacement values.
- *
- * @param other      Incoming definition of the same condition family.
- * @param identified True if an original input identifier selected this definition.
- * @return True if other occupies the same condition-history target.
- */
-bool Support::same_target(const Condition& other, bool identified) const {
-    // Only another support can replace this definition
-    const auto* support = dynamic_cast<const Support*>(&other);
-    if (!support) return false;
-
-    // Identified fragments only need the same component mask
-    const bool region = identified
-                     || same_region(node_region_,    support->node_region_)
-                     || same_region(element_region_, support->element_region_)
-                     || same_region(surface_region_, support->surface_region_);
-    return region && same_mask(values_, support->values_);
-}
 
 } // namespace bc
 } // namespace fem

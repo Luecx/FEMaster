@@ -204,7 +204,8 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
                     // individual nodes use different TRANSFORM bases.
                     for (Index dof = 0; dof < 6; ++dof) {
                         if (replacements[dof].empty()) continue;
-                        parser.conditions().modify(bc::SUPPORT, identifier, std::move(replacements[dof]));
+                        parser.conditions().modify(bc::SUPPORT, identifier + ":DOF:" + std::to_string(dof + 1),
+                                                   std::move(replacements[dof]));
                     }
                 })
             )

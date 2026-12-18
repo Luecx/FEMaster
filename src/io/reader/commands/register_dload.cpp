@@ -216,9 +216,8 @@ void register_dload(dsl::Registry& registry, Parser& parser) {
             }
 
             // Reuse matching compiled faces so repeated P<n> input
-            // resolves to stable surface identifiers. Without this geometric
-            // reuse MOD would append loads on fresh IDs instead of replacing
-            // the same physical face in condition history.
+            // resolves to stable surface identifiers without growing the
+            // compiled surface storage.
             auto region = std::make_shared<model::SurfaceRegion>("INTERNAL");
             for (auto& surface : surfaces) {
                 const auto existing = std::find_if(
@@ -307,7 +306,10 @@ void register_dload(dsl::Registry& registry, Parser& parser) {
                     // an explicit target, including EALL, selects only its region.
                     const bool        all_elements   = target.empty();
                     const std::string element_target = all_elements ? "EALL" : target;
-                    const std::string identifier = "ELEMENT:" + element_target + ":" + type;
+                    // The omitted GRAV target and explicit EALL have different
+                    // point-mass coverage and therefore remain independent sources.
+                    const std::string identifier = "ELEMENT:" + element_target + ":" + type
+                        + (type == "GRAV" && all_elements ? ":POINTMASSES" : "");
 
                     const bool direction_omitted  =  std::isnan(direction[0]) &&  std::isnan(direction[1]) &&  std::isnan(direction[2]);
                     const bool direction_complete = !std::isnan(direction[0]) && !std::isnan(direction[1]) && !std::isnan(direction[2]);

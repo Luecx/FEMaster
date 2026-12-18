@@ -166,27 +166,5 @@ std::string CLoad::str() const {
     return os.str();
 }
 
-/**
- * @brief Checks whether another definition replaces this concentrated load on OP=MOD.
- *
- * A replacement must be a concentrated load with the same generalized
- * component mask. For transformed input the original identifier already
- * selected the candidate fragments, whose node regions intentionally differ;
- * otherwise the target node region must coincide as well. Magnitudes,
- * orientation and amplitude are replacement values.
- *
- * @param other      Incoming definition of the same condition family.
- * @param identified True if an original input identifier selected this definition.
- * @return True if other occupies the same condition-history target.
- */
-bool CLoad::same_target(const Condition& other, bool identified) const {
-    // Only another concentrated load can replace this definition
-    const auto* load = dynamic_cast<const CLoad*>(&other);
-    if (!load) return false;
-
-    // Identified fragments only need the same component mask
-    const bool region = identified || same_region(region_, load->region_);
-    return region && same_mask(values_, load->values_);
-}
 
 } // namespace fem::bc

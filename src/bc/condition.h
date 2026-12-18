@@ -34,8 +34,8 @@
  * its residual would otherwise be linearized inconsistently.
  *
  * Condition history remains independent of assembly. ConditionHistory tracks
- * the initial and target states of each step and resolves original identifiers;
- * every concrete condition defines which later definition replaces it.
+ * the initial and target states of each step and groups physical definitions
+ * by their logical sources independently of the Condition interface.
  * Named collectors retain reusable definitions independently of the active set.
  *
  * @see ConditionState
@@ -69,7 +69,7 @@ namespace fem::bc {
 /**
  * @brief Physical boundary-condition or load definition.
  *
- * LoadCase owns the initial and target states; the parser handles replacement.
+ * LoadCase owns the initial and target states; ConditionHistory handles replacement.
  * Physical regions, magnitudes and optional amplitude references stay on the
  * definition. The analysis supplies the numerical scale for additive loads;
  * absolute Dirichlet conditions ignore it. Time and interpolation do not belong
@@ -108,29 +108,7 @@ struct Condition : Printable {
     // Diagnostics
     std::string str() const override = 0;
 
-    // Condition-history identity used by OP=MOD. Returns true if other replaces
-    // this definition. With identified, the original input identifier already
-    // selected the candidates, so split region fragments need not coincide.
-    virtual bool same_target(const Condition& other, bool identified) const = 0;
-
 protected:
-    // Two regions are the same target if they are the same compiled region or
-    // contain the same ordered entity IDs
-    template<class RegionPtr>
-    static bool same_region(const RegionPtr& left, const RegionPtr& right) {
-        return left && right && (left == right || left->data() == right->data());
-    }
-
-    // NaN marks an omitted generalized component rather than a prescribed zero,
-    // so different masks occupy different history targets
-    template<class Vector>
-    static bool same_mask(const Vector& left, const Vector& right) {
-        for (Eigen::Index i = 0; i < left.size(); ++i) {
-            if (std::isnan(left[i]) != std::isnan(right[i])) return false;
-        }
-        return true;
-    }
-
     // Adds the 3x3 load-tangent block df(row_node, row_dof + i) / dx(col_node, j)
     // to the triplets. Nodal positions only change through the translational
     // DOFs, so the columns always address components 0..2. Components without

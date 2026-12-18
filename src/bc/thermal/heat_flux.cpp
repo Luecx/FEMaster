@@ -189,20 +189,5 @@ std::string HeatFlux::str() const {
     return os.str();
 }
 
-/**
- * @brief Checks whether another definition replaces this surface heat flux on OP=MOD.
- *
- * A replacement must be a surface heat flux on the same surface region.
- * Magnitude and amplitude are replacement values.
- *
- * @param other      Incoming definition of the same condition family.
- * @param identified True if an original input identifier selected this definition (unused).
- * @return True if other occupies the same condition-history target.
- */
-bool HeatFlux::same_target(const Condition& other, bool) const {
-    // Only another heat flux on the same surface replaces this one
-    const auto* flux = dynamic_cast<const HeatFlux*>(&other);
-    return flux && same_region(region_, flux->region_);
-}
 
 } // namespace fem::bc

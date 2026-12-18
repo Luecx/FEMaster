@@ -160,7 +160,7 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
             auto region = model.resolve_node_region(target);
             const std::string identifier = (model._data->node_sets.has(target) ? "NSET:" : "NODE:") + target;
 
-            std::vector<bc::Condition::Ptr> replacements;
+            std::array<bc::ConditionHistory::Conditions, 6> replacements;
             for (auto& [load_region, load_orientation] :
                  group_by_orientation(parser, std::move(region), *orientation)) {
 
@@ -188,12 +188,16 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
                     load->amplitude_   = *amplitude;
                     load->follower_    = *follower;
                     load->values_[dof] = values[dof];
-                    replacements.push_back(std::move(load));
+                    replacements[dof].push_back(std::move(load));
                 }
             }
 
             if (persistent && !*collector) {
-                parser.conditions().modify(bc::CLOAD, identifier, std::move(replacements));
+                for (Index dof = 0; dof < 6; ++dof) {
+                    if (replacements[dof].empty()) continue;
+                    parser.conditions().modify(bc::CLOAD, identifier + ":DOF:" + std::to_string(dof + 1),
+                                               std::move(replacements[dof]));
+                }
             }
         };
 

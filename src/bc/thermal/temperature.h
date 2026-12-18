@@ -108,9 +108,6 @@ struct Temperature : Condition {
         Precision                scale
     ) override;
 
-    // Condition-history identity: true if other replaces this definition on OP=MOD
-    bool same_target(const Condition& other, bool identified) const override;
-
     // Diagnostics
     std::string str() const override;
 };

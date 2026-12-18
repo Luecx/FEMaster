@@ -271,22 +271,5 @@ std::string InertialLoad::str() const {
     return os.str();
 }
 
-/**
- * @brief Checks whether another definition replaces this inertial load on OP=MOD.
- *
- * A replacement must be an inertial load on the same element region that
- * treats point masses identically. Accelerations and amplitude are
- * replacement values.
- *
- * @param other      Incoming definition of the same condition family.
- * @param identified True if an original input identifier selected this definition (unused).
- * @return True if other occupies the same condition-history target.
- */
-bool InertialLoad::same_target(const Condition& other, bool) const {
-    // Only another inertial load with the same region and mass treatment replaces this one
-    const auto* load = dynamic_cast<const InertialLoad*>(&other);
-    return load && same_region(region_, load->region_)
-                && consider_point_masses_ == load->consider_point_masses_;
-}
 
 } // namespace fem::bc

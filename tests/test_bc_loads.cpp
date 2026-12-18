@@ -228,7 +228,7 @@ TEST(BC_Loads, ImplicitStepLoadsUseComplementaryProgress) {
     EXPECT_NEAR(end(0, 0), 200, 1e-12);
 }
 
-TEST(BC_Loads, ParserMatchesOnlySelectedIdentifierAndComponent) {
+TEST(BC_Loads, HistoryReplacesOnlySelectedSource) {
     io::reader::Parser parser;
 
     auto region = std::make_shared<model::NodeRegion>("TEST");
@@ -245,13 +245,13 @@ TEST(BC_Loads, ParserMatchesOnlySelectedIdentifierAndComponent) {
     other_dof->values_    = Vec6(NAN, NAN, NAN, NAN, NAN, NAN);
     other_dof->values_[1] = 300;
 
-    parser.conditions().add(bc::CLOAD, original,   "NSET:A");
-    parser.conditions().add(bc::CLOAD, unrelated,  "NSET:B");
-    parser.conditions().add(bc::CLOAD, other_dof,  "NSET:A");
+    parser.conditions().modify(bc::CLOAD, "NSET:A:DOF:1", {original});
+    parser.conditions().modify(bc::CLOAD, "NSET:B:DOF:1", {unrelated});
+    parser.conditions().modify(bc::CLOAD, "NSET:A:DOF:2", {other_dof});
 
     auto replacement = std::make_shared<bc::CLoad>(*original);
     replacement->values_[0] = 200;
-    parser.conditions().modify(bc::CLOAD, "NSET:A", {replacement});
+    parser.conditions().modify(bc::CLOAD, "NSET:A:DOF:1", {replacement});
 
     EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, original));
     EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, unrelated));
@@ -259,6 +259,88 @@ TEST(BC_Loads, ParserMatchesOnlySelectedIdentifierAndComponent) {
 
     parser.conditions().clear(bc::CLOAD);
     EXPECT_TRUE(parser.conditions().target().get(bc::CLOAD).empty());
+}
+
+TEST(ConditionHistory, SourceReplacementAndStepLifecycle) {
+    bc::ConditionHistory history;
+    const auto a = std::make_shared<bc::CLoad>();
+    const auto b = std::make_shared<bc::CLoad>();
+    const auto c = std::make_shared<bc::CLoad>();
+    const auto root = std::make_shared<bc::CLoad>();
+    const auto trial = std::make_shared<bc::CLoad>();
+    const auto collector = std::make_shared<bc::CLoad>();
+
+    history.modify(bc::CLOAD, "A:DOF:1", {a,b});
+    history.modify(bc::CLOAD, "A:DOF:2", {c});
+    history.begin();
+    EXPECT_TRUE(history.initial().get(bc::CLOAD).empty());
+    history.select(bc::CLOAD, collector);
+    history.select(bc::CLOAD, collector);
+    EXPECT_EQ(history.target().get(bc::CLOAD).size(), 3u);
+    history.finalize();
+    EXPECT_EQ(history.target().get(bc::CLOAD).size(), 4u);
+    history.commit();
+
+    // Root edits do not change the last accepted initial state.
+    history.modify(bc::CLOAD, "A:DOF:1", {root});
+    history.begin();
+    EXPECT_EQ(history.initial().get(bc::CLOAD).size(), 4u);
+    EXPECT_TRUE(history.initial().contains(bc::CLOAD, a));
+    EXPECT_TRUE(history.initial().contains(bc::CLOAD, b));
+    EXPECT_TRUE(history.initial().contains(bc::CLOAD, collector));
+    EXPECT_EQ(history.target().get(bc::CLOAD).size(), 2u);
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, root));
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, c));
+    EXPECT_FALSE(history.target().contains(bc::CLOAD, collector));
+
+    // OP=NEW removes only inherited sources, not a just-modified source.
+    history.modify(bc::CLOAD, "A:DOF:1", {trial});
+    history.clear(bc::CLOAD);
+    EXPECT_EQ(history.target().get(bc::CLOAD).size(), 1u);
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, trial));
+    history.discard();
+
+    // Perturbation edits are rolled back, including source membership and
+    // inherited flags, but previous root changes remain.
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, root));
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, c));
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, collector));
+    EXPECT_FALSE(history.target().contains(bc::CLOAD, trial));
+    history.begin();
+    history.clear(bc::CLOAD);
+    EXPECT_TRUE(history.target().get(bc::CLOAD).empty());
+    history.finalize();
+    history.commit();
+    history.begin();
+    EXPECT_TRUE(history.initial().get(bc::CLOAD).empty());
+    history.discard();
+    history.reset();
+    EXPECT_TRUE(history.target().get(bc::CLOAD).empty());
+    EXPECT_FALSE(history.in_step());
+}
+
+TEST(ConditionHistory, SharedPhysicalPointerSurvivesIndependentSourcesAndCollectors) {
+    bc::ConditionHistory history;
+    const auto shared = std::make_shared<bc::CLoad>();
+    const auto replacement = std::make_shared<bc::CLoad>();
+    history.modify(bc::CLOAD, "A", {shared});
+    history.modify(bc::CLOAD, "B", {shared});
+    history.begin();
+    history.select(bc::CLOAD, shared);
+    history.finalize();
+    ASSERT_EQ(history.target().get(bc::CLOAD).size(), 1u);
+    history.commit();
+
+    history.begin();
+    history.modify(bc::CLOAD, "A", {replacement});
+    EXPECT_EQ(history.target().get(bc::CLOAD).size(), 2u);
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, shared));
+    history.clear(bc::CLOAD);
+    EXPECT_EQ(history.target().get(bc::CLOAD).size(), 1u);
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, replacement));
+    history.finalize();
+    history.commit();
+    EXPECT_FALSE(history.target().contains(bc::CLOAD, shared));
 }
 
 TEST(BC_Loads, CLoadAdditiveOverlap) {
