@@ -88,7 +88,7 @@ void register_inertialload(fem::io::dsl::Registry& registry, Parser& parser) {
                 parser.activate_load_collector(collector_name);
                 *collector = model._data->load_cols.get();
             } else if (keys.raw("OP") == "NEW") {
-                parser.clear_conditions(bc::INERTIAL_LOAD);
+                parser.conditions().clear(bc::INERTIAL_LOAD);
             }
         });
 
@@ -126,7 +126,7 @@ void register_inertialload(fem::io::dsl::Registry& registry, Parser& parser) {
                     if (*collector) {
                         (*collector)->add(std::move(load));
                     } else {
-                        parser.select_collector_condition(bc::INERTIAL_LOAD, std::move(load));
+                        parser.conditions().select(bc::INERTIAL_LOAD, std::move(load));
                     }
                 })
             )

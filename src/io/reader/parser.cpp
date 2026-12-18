@@ -31,17 +31,6 @@
 
 #include "parser.h"
 
-#include "../../bc/structural/load_c.h"
-#include "../../bc/structural/load_d.h"
-#include "../../bc/structural/load_p.h"
-#include "../../bc/structural/load_v.h"
-#include "../../bc/structural/load_inertial.h"
-#include "../../bc/structural/support.h"
-#include "../../bc/thermal/temperature.h"
-#include "../../bc/thermal/heat_flux.h"
-#include "../../bc/thermal/convection.h"
-#include "../../bc/thermal/radiation.h"
-#include "../../bc/thermal/concentrated_heat_flux.h"
 #include "../../core/config.h"
 #include "../../core/logging.h"
 #include "../../loadcase/loadcase.h"
@@ -96,13 +85,7 @@ void Parser::run(const std::string& input_path,
     step_state_ = StepState{};
     node_transforms.clear();
     input_path_ = input_path;
-    committed_conditions_ = bc::ConditionState{};
-    pending_conditions_   = bc::ConditionState{};
-    for (auto& index : committed_identifiers_) index.clear();
-    for (auto& index : inherited_conditions_) index.clear();
-    for (auto& index : current_conditions_) index.clear();
-    selected_conditions_.clear();
-    committed_collector_conditions_.clear();
+    conditions_.reset();
     committed_structural_load_.reset();
     last_committed_static_nonlinear_ = false;
 
@@ -547,42 +530,23 @@ void Parser::begin_loadcase(loadcase::LoadCase::Ptr loadcase) {
     // the active load case to any child output command.
     loadcase->output.bind(model_.get());
 
-    // Freeze the last accepted prescriptions independently of any root-level
-    // edits made between analyses. The first step starts from zero loading.
-    loadcase->initial_conditions = loadcase->id == 1
-        ? bc::ConditionState{} : committed_conditions_;
-    loadcase->target_conditions = pending_conditions_;
-
-    // Collector selections are analysis-local: deselect their previous target
-    // contributions, but retain them in the frozen initial state for unloading.
-    for (const auto& [family, condition] : committed_collector_conditions_) {
-        loadcase->target_conditions.remove(family, condition);
-    }
-
-    inherited_conditions_ = committed_identifiers_;
-    for (auto& index : current_conditions_) index.clear();
-
-    // Named collector selection remains local to this analysis.
-    selected_conditions_.clear();
+    // Freeze the last accepted prescriptions; step keywords edit the target
+    conditions_.begin();
     active_loadcase_ = std::move(loadcase);
 }
 
 /**
- * @brief Runs one analysis with direct and temporarily selected conditions.
+ * @brief Runs one analysis with direct and selected collector conditions.
  *
- * Direct input definitions already reside in ModelData's ConditionState.
- * Reusable named collector definitions are inserted into the corresponding
- * family only for the duration of this run. The insertion Boolean identifies
- * pointers that were not already active, so cleanup never removes an existing
- * direct condition that happens to share a collector object.
+ * The condition history first inserts the selected collector definitions into
+ * the step target. The load case receives copies of the initial and target
+ * states, which share the physical definitions.
  *
- * On normal return, the reader removes just those newly inserted pointers.
- * The reusable collector keeps its shared definitions. Active loads whose
- * end magnitude has reached zero are then removed from the manager, and their
- * input identifier entries are pruned so subsequent steps cannot match them.
+ * After a successful run the history commits the target as the start of the
+ * next step. Perturbation steps are discarded and leave the history unchanged.
  *
  * The solver obtains start/target interpolation from the concrete condition
- * implementations; this method only updates history ownership after success.
+ * implementations; this method only drives the history lifecycle.
  */
 void Parser::end_loadcase() {
     logging::error(active_loadcase_ != nullptr,
@@ -590,15 +554,10 @@ void Parser::end_loadcase() {
 
     auto loadcase = std::move(active_loadcase_);
 
-    // Apply only explicitly selected collectors to the step target. Reusable
-    // definitions stay unmodified, and the next target omits these selections
-    // unless the following analysis selects them again.
-    std::vector<std::pair<bc::ConditionFamily, bc::Condition::Ptr>> selected;
-    for (const auto& [family, condition] : selected_conditions_) {
-        if (loadcase->target_conditions.add(family, condition)) {
-            selected.emplace_back(family, condition);
-        }
-    }
+    // Insert the selected collectors and hand both states to the analysis
+    conditions_.finalize();
+    loadcase->initial_conditions = conditions_.initial();
+    loadcase->target_conditions  = conditions_.target();
 
     // Static amplitudes describe the path of newly activated loads only.
     // The two-state intersection keeps unchanged loads constant; removed loads
@@ -670,28 +629,13 @@ void Parser::end_loadcase() {
     // Perturbations are trial evaluations only. The committed input identities,
     // state and load baseline remain untouched without any restore operations.
     if (loadcase->perturbation) {
-        selected_conditions_.clear();
+        conditions_.discard();
         model_->_data->temperature_target.reset();
         return;
     }
 
-    // Commit only the successful target. A shallow pending copy permits further
-    // root-level edits without modifying the just-converged initial state.
-    committed_conditions_ = std::move(loadcase->target_conditions);
-    pending_conditions_   = committed_conditions_;
-    committed_collector_conditions_ = std::move(selected);
-
-    for (Index i = 0; i < bc::N_CONDITION_FAMILIES; ++i) {
-        auto& inherited = inherited_conditions_[i];
-        auto& current   = current_conditions_[i];
-        for (auto& [identifier, entries] : current) {
-            auto& target = inherited[identifier];
-            target.insert(target.end(), entries.begin(), entries.end());
-        }
-        current.clear();
-    }
-    committed_identifiers_ = std::move(inherited_conditions_);
-    selected_conditions_.clear();
+    // Commit only the successful target as the start of the next step
+    conditions_.commit();
 
     // Commit the mechanical force baseline only for converged static states.
     if (loadcase->committed_structural_load) {
@@ -720,236 +664,6 @@ StepState& Parser::step_state() {
 
 const StepState& Parser::step_state() const {
     return step_state_;
-}
-
-/**
- * Forwards access to model-owned active condition storage. Identifier lookup
- * and replacement semantics are maintained independently by the input reader.
- */
-bc::ConditionState& Parser::conditions() {
-    return active_loadcase_ ? active_loadcase_->target_conditions : pending_conditions_;
-}
-
-/**
- * Forwards read-only access to the current ModelData condition history.
- */
-const bc::ConditionState& Parser::conditions() const {
-    return active_loadcase_ ? active_loadcase_->target_conditions : pending_conditions_;
-}
-
-/**
- * @brief Inserts one physical condition and indexes its original input target.
- *
- * The ConditionState contains the pointer in one independent family. A
- * newly inserted pointer with a non-empty input identifier is additionally
- * stored in the reader index. Several physical pointers may have the same
- * identifier because one input definition can be split across TRANSFORM bases.
- *
- * Repeated insertion of an identical pointer has no effect on either the
- * active set or the identifier index.
- *
- * @param family Input-history scope receiving the physical definition.
- * @param condition Non-null shared physical definition.
- * @param identifier Original input target, retained only by the parser.
- */
-void Parser::add_condition(bc::ConditionFamily family, bc::Condition::Ptr condition,
-                           const std::string& identifier) {
-    logging::error(condition != nullptr,
-        "Cannot register a null condition");
-
-    // The initial state is immutable. Only the target state and the current
-    // input-generation index receive new physical definitions.
-    if (conditions().add(family, condition)) {
-        auto& index = active_loadcase_ ? current_conditions_ : committed_identifiers_;
-        index[family][identifier].push_back(std::move(condition));
-    }
-}
-
-/**
- * The input reader compares semantic source and DOF identity independently
- * of physical region splitting. Compatible conditions retain their pointers
- * and step-start values; incompatible conditions preserve the old contribution
- * for a step-long ramp-down.
- */
-// Logical target comparison remains in the input layer.
-static bool same_condition_target(const bc::Condition& current, const bc::Condition& replacement,
-                                  const std::string& identifier) {
-    // Input-history identity belongs to the reader, not to the physical
-    // Condition interface. Regions are equal if they reference the same
-    // compiled region or contain the same ordered entity IDs.
-    const auto same_region = [](const auto& left, const auto& right) {
-        return left && right && (left == right || left->data() == right->data());
-    };
-
-    // NaN denotes an omitted generalized component rather than a prescribed
-    // zero. Different masks therefore occupy different history targets.
-    const auto same_mask = [](const auto& left, const auto& right) {
-        for (Eigen::Index i = 0; i < left.size(); ++i) {
-            if (std::isnan(left[i]) != std::isnan(right[i])) return false;
-        }
-        return true;
-    };
-
-    // Compare only target identity and active component masks. Numerical
-    // magnitudes, orientations and amplitudes are replacement values.
-    // The concrete type is deliberately resolved here in the input layer;
-    // assembly never needs to know these keyword replacement rules.
-    const auto same_target = [&](const bc::Condition& current, const bc::Condition& replacement) {
-        if (const auto* a = dynamic_cast<const bc::CLoad*>(&current)) {
-            const auto* b = dynamic_cast<const bc::CLoad*>(&replacement);
-            if (!b) return false;
-
-            // For transformed Abaqus CLOADs the original identifier already
-            // selected the candidate fragments. Their individual node regions
-            // intentionally differ; only the generalized DOF mask must match.
-            return (identifier.empty() ? same_region(a->region_, b->region_) : true)
-                && same_mask(a->values_, b->values_);
-        }
-
-        if (const auto* a = dynamic_cast<const bc::DLoad*>(&current)) {
-            const auto* b = dynamic_cast<const bc::DLoad*>(&replacement);
-            return b && same_region(a->region_, b->region_)
-                     && same_mask(a->values_, b->values_);
-        }
-        if (const auto* a = dynamic_cast<const bc::PLoad*>(&current)) {
-            const auto* b = dynamic_cast<const bc::PLoad*>(&replacement);
-            return b && same_region(a->region_, b->region_);
-        }
-        if (const auto* a = dynamic_cast<const bc::VLoad*>(&current)) {
-            const auto* b = dynamic_cast<const bc::VLoad*>(&replacement);
-            return b && same_region(a->region_, b->region_)
-                     && same_mask(a->values_, b->values_);
-        }
-        if (const auto* a = dynamic_cast<const bc::InertialLoad*>(&current)) {
-            const auto* b = dynamic_cast<const bc::InertialLoad*>(&replacement);
-            return b && same_region(a->region_, b->region_)
-                     && a->consider_point_masses_ == b->consider_point_masses_;
-        }
-        if (const auto* a = dynamic_cast<const bc::Support*>(&current)) {
-            const auto* b = dynamic_cast<const bc::Support*>(&replacement);
-            if (!b) return false;
-
-            // Identified native SUPPORT rows may split into multiple nodal
-            // TRANSFORM fragments. The original source selects the fragments;
-            // only the prescribed generalized DOF mask must still match.
-            const bool same_target_region = !identifier.empty()
-                || same_region(a->node_region(),    b->node_region())
-                || same_region(a->element_region(), b->element_region())
-                || same_region(a->surface_region(), b->surface_region());
-            return same_target_region && same_mask(a->values(), b->values());
-        }
-        if (const auto* a = dynamic_cast<const bc::Temperature*>(&current)) {
-            const auto* b = dynamic_cast<const bc::Temperature*>(&replacement);
-            return b
-                && (same_region(a->node_region_,    b->node_region_)
-                 || same_region(a->element_region_, b->element_region_)
-                 || same_region(a->surface_region_, b->surface_region_));
-        }
-        if (const auto* a = dynamic_cast<const bc::ConcentratedHeatFlux*>(&current)) {
-            const auto* b = dynamic_cast<const bc::ConcentratedHeatFlux*>(&replacement);
-            return b && same_region(a->region_, b->region_);
-        }
-        if (const auto* a = dynamic_cast<const bc::HeatFlux*>(&current)) {
-            const auto* b = dynamic_cast<const bc::HeatFlux*>(&replacement);
-            return b && same_region(a->region_, b->region_);
-        }
-        if (const auto* a = dynamic_cast<const bc::Convection*>(&current)) {
-            const auto* b = dynamic_cast<const bc::Convection*>(&replacement);
-            return b && same_region(a->region_, b->region_);
-        }
-        if (const auto* a = dynamic_cast<const bc::Radiation*>(&current)) {
-            const auto* b = dynamic_cast<const bc::Radiation*>(&replacement);
-            return b && same_region(a->region_, b->region_);
-        }
-        return false;
-    };
-
-    return same_target(current, replacement);
-}
-
-/**
- * Handles one input row's complete set of physical fragments atomically.
- * An earlier fragment cannot accidentally replace a later fragment of the
- * same NSET after nodal TRANSFORM splitting.
- */
-void Parser::modify_conditions(bc::ConditionFamily family, const std::string& identifier,
-                               std::vector<bc::Condition::Ptr> replacements) {
-    for (const auto& condition : replacements) {
-        logging::error(condition != nullptr,
-            "Cannot modify a null condition");
-    }
-    if (replacements.empty()) return;
-
-    // Resolve logical identity in the target generation only. Removing an old
-    // definition cannot affect the frozen initial state and its ramp-down.
-    const auto remove_matches = [&](IdentifierMap& index) {
-        const auto found = index.find(identifier);
-        if (found == index.end()) return;
-
-        auto& entries = found->second;
-        entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const auto& old) {
-            const bool matched = std::any_of(replacements.begin(), replacements.end(), [&](const auto& incoming) {
-                return same_condition_target(*old, *incoming, identifier);
-            });
-            if (matched) conditions().remove(family, old);
-            return matched;
-        }), entries.end());
-        if (entries.empty()) index.erase(found);
-    };
-
-    if (active_loadcase_) {
-        remove_matches(inherited_conditions_[family]);
-        remove_matches(current_conditions_[family]);
-    } else {
-        remove_matches(committed_identifiers_[family]);
-    }
-
-    for (auto& incoming : replacements) {
-        add_condition(family, std::move(incoming), identifier);
-    }
-}
-
-/**
- * Clears only the inherited target prescriptions from the specified family.
- *
- * Entries introduced later in this step remain active. Old physical loads
- * persist independently in the frozen initial state and decay automatically.
- */
-void Parser::clear_conditions(bc::ConditionFamily family) {
-    auto& inherited = active_loadcase_
-        ? inherited_conditions_[family] : committed_identifiers_[family];
-    for (const auto& [identifier, entries] : inherited) {
-        for (const auto& condition : entries) {
-            conditions().remove(family, condition);
-        }
-    }
-    inherited.clear();
-}
-
-/**
- * @brief Schedules a named collector definition for the current analysis.
- *
- * A collector may be selected repeatedly or share a physical pointer with
- * another collector. The reader therefore deduplicates the (family, pointer)
- * pair without merging different objects at the same physical target.
- *
- * Selection does not yet change the manager's active sets. end_loadcase()
- * inserts these references immediately before analysis and removes only its
- * new insertions after normal completion.
- *
- * @param family Family in which the selected condition will participate.
- * @param condition Non-null reusable physical definition.
- */
-void Parser::select_collector_condition(bc::ConditionFamily family, bc::Condition::Ptr condition) {
-    // Reject invalid collector definitions before recording active selection.
-    logging::error(condition != nullptr,
-        "Cannot select a null condition");
-
-    const auto selected = std::make_pair(family, condition);
-    if (std::find(selected_conditions_.begin(), selected_conditions_.end(), selected)
-        == selected_conditions_.end()) {
-        selected_conditions_.push_back(std::move(selected));
-    }
 }
 
 /**

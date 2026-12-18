@@ -33,11 +33,13 @@
  * tangent and reports an error when the caller does not request one, because
  * its residual would otherwise be linearized inconsistently.
  *
- * Condition history remains independent of assembly. The load case owns independent initial and target condition states, while
- * the reader resolves original identifiers and semantic replacement rules.
+ * Condition history remains independent of assembly. ConditionHistory tracks
+ * the initial and target states of each step and groups physical definitions
+ * by their logical sources independently of the Condition interface.
  * Named collectors retain reusable definitions independently of the active set.
  *
  * @see ConditionState
+ * @see ConditionHistory
  *
  * @author Finn Eggers
  * @date 07.10.2026
@@ -67,7 +69,7 @@ namespace fem::bc {
 /**
  * @brief Physical boundary-condition or load definition.
  *
- * LoadCase owns the initial and target states; the parser handles replacement.
+ * LoadCase owns the initial and target states; ConditionHistory handles replacement.
  * Physical regions, magnitudes and optional amplitude references stay on the
  * definition. The analysis supplies the numerical scale for additive loads;
  * absolute Dirichlet conditions ignore it. Time and interpolation do not belong

@@ -104,9 +104,7 @@ public:
             cos::CoordinateSystem::Ptr coordinate_system = nullptr);
     ~Support() override = default;
 
-    // Read-only access to the semantic target and prescribed DOF mask. The
-    // input reader uses these properties to resolve replacement definitions,
-    // without storing matching logic inside the physical support class.
+    // Read-only access to the semantic target and prescribed DOF mask
     const NodeRegionPtr&    node_region()    const { return node_region_; }
     const ElementRegionPtr& element_region() const { return element_region_; }
     const SurfaceRegionPtr& surface_region() const { return surface_region_; }

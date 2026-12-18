@@ -166,4 +166,5 @@ std::string CLoad::str() const {
     return os.str();
 }
 
+
 } // namespace fem::bc

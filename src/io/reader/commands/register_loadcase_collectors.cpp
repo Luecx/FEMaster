@@ -88,7 +88,7 @@ void register_collector_selection(dsl::Registry& registry, Parser& parser,
                             command_name, ": collector ", name, " is not initialized");
 
                         for (const auto& condition : *collector) {
-                            parser.select_collector_condition(thermals ? thermal_family(condition) : family, condition);
+                            parser.conditions().select(thermals ? thermal_family(condition) : family, condition);
                         }
                     }
                 })

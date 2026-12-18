@@ -102,8 +102,8 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
                 // Outside a step, the keyword may have initialized either family.
                 const auto* active = parser.active_loadcase();
                 const bool thermal = active != nullptr && active->type_name() == "STEADYHEATTRANSFER";
-                if (!thermal) parser.clear_conditions(bc::SUPPORT);
-                if (thermal || active == nullptr) parser.clear_conditions(bc::TEMPERATURE);
+                if (!thermal) parser.conditions().clear(bc::SUPPORT);
+                if (thermal || active == nullptr) parser.conditions().clear(bc::TEMPERATURE);
             }
         });
 
@@ -161,7 +161,7 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
                         auto temperature = std::make_shared<bc::Temperature>(
                             model.resolve_node_region(target), magnitude);
                         if (*collector) (*collector)->add(std::move(temperature));
-                        else parser.modify_conditions(bc::TEMPERATURE, identifier, {std::move(temperature)});
+                        else parser.conditions().modify(bc::TEMPERATURE, identifier, {std::move(temperature)});
                         return;
                     }
 
@@ -204,7 +204,8 @@ void register_boundary(fem::io::dsl::Registry& registry, Parser& parser) {
                     // individual nodes use different TRANSFORM bases.
                     for (Index dof = 0; dof < 6; ++dof) {
                         if (replacements[dof].empty()) continue;
-                        parser.modify_conditions(bc::SUPPORT, identifier, std::move(replacements[dof]));
+                        parser.conditions().modify(bc::SUPPORT, identifier + ":DOF:" + std::to_string(dof + 1),
+                                                   std::move(replacements[dof]));
                     }
                 })
             )

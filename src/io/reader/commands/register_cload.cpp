@@ -144,7 +144,7 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
                 *collector = model._data->load_cols.get();
             }
             if (collector_name.empty() && keys.raw("OP") == "NEW")
-                parser.clear_conditions(bc::CLOAD);
+                parser.conditions().clear(bc::CLOAD);
         });
 
         // ---------------------------------------------------------------------
@@ -160,7 +160,7 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
             auto region = model.resolve_node_region(target);
             const std::string identifier = (model._data->node_sets.has(target) ? "NSET:" : "NODE:") + target;
 
-            std::vector<bc::Condition::Ptr> replacements;
+            std::array<bc::ConditionHistory::Conditions, 6> replacements;
             for (auto& [load_region, load_orientation] :
                  group_by_orientation(parser, std::move(region), *orientation)) {
 
@@ -174,7 +174,7 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
                     if (*collector) {
                         (*collector)->add(std::move(load));
                     } else {
-                        parser.select_collector_condition(bc::CLOAD, std::move(load));
+                        parser.conditions().select(bc::CLOAD, std::move(load));
                     }
                     continue;
                 }
@@ -188,12 +188,16 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
                     load->amplitude_   = *amplitude;
                     load->follower_    = *follower;
                     load->values_[dof] = values[dof];
-                    replacements.push_back(std::move(load));
+                    replacements[dof].push_back(std::move(load));
                 }
             }
 
             if (persistent && !*collector) {
-                parser.modify_conditions(bc::CLOAD, identifier, std::move(replacements));
+                for (Index dof = 0; dof < 6; ++dof) {
+                    if (replacements[dof].empty()) continue;
+                    parser.conditions().modify(bc::CLOAD, identifier + ":DOF:" + std::to_string(dof + 1),
+                                               std::move(replacements[dof]));
+                }
             }
         };
 

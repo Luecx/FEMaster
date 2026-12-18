@@ -46,7 +46,7 @@ bc::ThermalCollector::Ptr thermal_collector(Parser& parser, const dsl::Keys& key
         logging::error(collector != nullptr, "Thermal collector ", name, " is not initialized");
         return collector;
     }
-    if (keys.raw("OP") == "NEW") parser.clear_conditions(family);
+    if (keys.raw("OP") == "NEW") parser.conditions().clear(family);
     return nullptr;
 }
 
@@ -54,7 +54,7 @@ void store_thermal_condition(Parser& parser, const bc::ThermalCollector::Ptr& co
                              bc::ConditionFamily family, const std::string& identifier,
                              bc::Condition::Ptr condition) {
     if (collector) collector->add(std::move(condition));
-    else parser.modify_conditions(family, identifier, {std::move(condition)});
+    else parser.conditions().modify(family, identifier, {std::move(condition)});
 }
 
 } // namespace

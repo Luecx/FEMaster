@@ -37,6 +37,7 @@
 #include "../src/section/section_truss.h"
 #include "../src/section/section_shell_integrated.h"
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <cmath>
@@ -160,16 +161,16 @@ TEST(Reader_Parser, LinearStaticUsesNamedAmplitudeAtStepTime) {
         load->region_     = parser.model().resolve_node_region("1");
         load->values_[2]  = Precision(-1000);
         load->amplitude_  = parser.model()._data->amplitudes.get("CURVE");
-        parser.add_condition(bc::CLOAD, load, "NODE:1");
+        parser.conditions().modify(bc::CLOAD, "NODE:1:DOF:3", {load});
 
         const auto at_start = parser.model().build_load_matrix(
-            active->initial_conditions, active->target_conditions,
+            parser.conditions().initial(), parser.conditions().target(),
             Precision(0), Precision(0), model::SystemDofs{}, nullptr);
         const auto at_middle = parser.model().build_load_matrix(
-            active->initial_conditions, active->target_conditions,
+            parser.conditions().initial(), parser.conditions().target(),
             linear->step_period / Precision(2), Precision(0.5), model::SystemDofs{}, nullptr);
         const auto at_end = parser.model().build_load_matrix(
-            active->initial_conditions, active->target_conditions,
+            parser.conditions().initial(), parser.conditions().target(),
             linear->step_period, Precision(1), model::SystemDofs{}, nullptr);
         const Index   node_id  = parser.model().compiled_node_id(1);
 
@@ -308,11 +309,23 @@ TEST(Reader_Parser, BoundaryCreatesDirectStructuralSupportsAndRejectsThermalDofs
         ASSERT_TRUE(out.is_open());
         out << "*NODE\n1, 0, 0, 0\n";
         out << "*BOUNDARY\n1, 1, 3\n";
+        out << "*BOUNDARY, OP=MOD\n1, 1, 1, 2.\n";
     }
 
     io::reader::Parser parser;
     ASSERT_NO_THROW(parser.run(input_path, output_path));
-    EXPECT_EQ(parser.conditions().get(bc::SUPPORT).size(), 3u);
+    EXPECT_EQ(parser.conditions().target().get(bc::SUPPORT).size(), 3u);
+    Vec6 values = Vec6::Zero();
+    for (const auto& condition : parser.conditions().target().get(bc::SUPPORT)) {
+        const auto support = std::dynamic_pointer_cast<bc::Support>(condition);
+        ASSERT_NE(support, nullptr);
+        for (Index dof = 0; dof < 6; ++dof) {
+            if (std::isfinite(support->values()[dof])) values[dof] += support->values()[dof];
+        }
+    }
+    EXPECT_DOUBLE_EQ(values[0], 2.);
+    EXPECT_DOUBLE_EQ(values[1], 0.);
+    EXPECT_DOUBLE_EQ(values[2], 0.);
 
     {
         std::ofstream out(input_path);
@@ -498,12 +511,12 @@ TEST(Reader_Conditions, AcceptsCollectorPressureInNonlinearStep) {
     // nonlinear analyses, both as dead and as follower load.
     auto pressure = std::make_shared<bc::PLoad>();
     pressure->follower_ = true;
-    EXPECT_NO_THROW(parser.select_collector_condition(bc::CLOAD, pressure));
+    EXPECT_NO_THROW(parser.conditions().select(bc::CLOAD, pressure));
 
     // Fixed-direction loads remain selectable (the normal collector lifecycle
     // is unchanged).
     auto traction = std::make_shared<bc::CLoad>();
-    EXPECT_NO_THROW(parser.select_collector_condition(bc::CLOAD, traction));
+    EXPECT_NO_THROW(parser.conditions().select(bc::CLOAD, traction));
 }
 
 TEST(Reader_Conditions, NativeSupportSplitsNodalTransformsAndReplacesAllFragments) {
@@ -538,6 +551,7 @@ TEST(Reader_Conditions, NativeSupportSplitsNodalTransformsAndReplacesAllFragment
     // fragment. No support may constrain both nodes in a single basis.
     Index global_count = 0;
     Index local_count  = 0;
+    std::array<bc::ConditionHistory::Conditions, 2> sources;
     const auto region = parser.model()._data->node_sets.get("BOTH");
     auto& model_data = *parser.model()._data;
     auto rhs = *model_data.positions;
@@ -574,24 +588,26 @@ TEST(Reader_Conditions, NativeSupportSplitsNodalTransformsAndReplacesAllFragment
 
         // Exercise the same original-source index used by direct SUPPORT
         // conditions. Both transformed fragments must be replaced together.
-        parser.add_condition(bc::SUPPORT, condition, "NSET:BOTH");
+        sources[local_x ? 0 : 1].push_back(condition);
     }
 
     EXPECT_EQ(global_count, 2);
     EXPECT_EQ(local_count, 2);
+    parser.conditions().modify(bc::SUPPORT, "NSET:BOTH:DOF:1", std::move(sources[0]));
+    parser.conditions().modify(bc::SUPPORT, "NSET:BOTH:DOF:2", std::move(sources[1]));
 
     Vec6 replacement_values = Vec6::Constant(NAN);
     replacement_values[0] = Precision(1);
-    parser.modify_conditions(bc::SUPPORT, "NSET:BOTH", {
+    parser.conditions().modify(bc::SUPPORT, "NSET:BOTH:DOF:1", {
         std::make_shared<bc::Support>(region, replacement_values)
     });
 
     // Both old x fragments are replaced by one new x definition; y remains
     // independently active on its original two transformed fragments.
-    ASSERT_EQ(parser.conditions().get(bc::SUPPORT).size(), 3u);
+    ASSERT_EQ(parser.conditions().target().get(bc::SUPPORT).size(), 3u);
     Index x_count = 0;
     Index y_count = 0;
-    for (const auto& condition : parser.conditions().get(bc::SUPPORT)) {
+    for (const auto& condition : parser.conditions().target().get(bc::SUPPORT)) {
         const auto support = std::dynamic_pointer_cast<bc::Support>(condition);
         ASSERT_NE(support, nullptr);
         x_count += std::isfinite(support->values()[0]) ? 1 : 0;
@@ -633,29 +649,69 @@ TEST(Reader_Conditions, PerturbationRequiresCommittedStaticState) {
     EXPECT_THROW(parser.begin_loadcase(std::move(linear)), std::exception);
 }
 
+
+TEST(Reader_Conditions, AbaqusCLoadUpdatesOnlyItsSourceComponent) {
+    const std::string path = "tests/TMP_CLOAD_SOURCE.INP";
+    {
+        std::ofstream out(path);
+        ASSERT_TRUE(out.is_open());
+        out << "*STEP\n*STATIC\n1., 1.\n";
+        out << "*CLOAD\n1, 1, 100.\n1, 2, 200.\n1, 1, 300.\n";
+        out << "*END STEP\n";
+    }
+
+    io::reader::Parser parser;
+    io::dsl::File file(path);
+    io::dsl::DeckParser deck_parser(parser.registry());
+    const auto deck = deck_parser.parse(file);
+    parser.model().set_node(1, Precision(0), Precision(0), Precision(0));
+    parser.model().compile();
+    const auto steps = deck.root().children("STEP");
+    ASSERT_EQ(steps.size(), 1u);
+    const auto procedures = steps.front()->children("STATIC");
+    ASSERT_EQ(procedures.size(), 1u);
+    steps.front()->enter();
+    procedures.front()->enter();
+    procedures.front()->execute_children("CLOAD");
+
+    const auto& loads = parser.conditions().target().get(bc::CLOAD);
+    ASSERT_EQ(loads.size(), 2u);
+    Vec6 sum = Vec6::Zero();
+    for (const auto& condition : loads) {
+        const auto load = std::dynamic_pointer_cast<bc::CLoad>(condition);
+        ASSERT_NE(load, nullptr);
+        for (Index dof = 0; dof < 6; ++dof) {
+            if (std::isfinite(load->values_[dof])) sum[dof] += load->values_[dof];
+        }
+    }
+    EXPECT_DOUBLE_EQ(sum[0], 300.);
+    EXPECT_DOUBLE_EQ(sum[1], 200.);
+    std::filesystem::remove(path);
+}
+
 TEST(Reader_Conditions, NewPreservesLoadsDefinedInCurrentStep) {
     io::reader::Parser parser;
     auto inherited = std::make_shared<bc::CLoad>();
     inherited->values_[0] = Precision(100);
-    parser.add_condition(bc::CLOAD, inherited, "NODE:1");
+    parser.conditions().modify(bc::CLOAD, "NODE:1:DOF:1", {inherited});
 
     parser.begin_loadcase(std::make_unique<loadcase::LinearStatic>());
     auto current = std::make_shared<bc::CLoad>();
     current->values_[0] = Precision(200);
-    parser.add_condition(bc::CLOAD, current, "NODE:2");
+    parser.conditions().modify(bc::CLOAD, "NODE:2:DOF:1", {current});
 
-    parser.clear_conditions(bc::CLOAD);
+    parser.conditions().clear(bc::CLOAD);
 
     // OP=NEW removes inherited target prescriptions without mutating objects.
-    EXPECT_FALSE(parser.conditions().contains(bc::CLOAD, inherited));
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, current));
+    EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, inherited));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, current));
     EXPECT_DOUBLE_EQ(inherited->values_[0], Precision(100));
 
     auto replacement = std::make_shared<bc::CLoad>();
     replacement->values_[0] = Precision(300);
-    parser.modify_conditions(bc::CLOAD, "NODE:2", {replacement});
-    EXPECT_FALSE(parser.conditions().contains(bc::CLOAD, current));
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, replacement));
+    parser.conditions().modify(bc::CLOAD, "NODE:2:DOF:1", {replacement});
+    EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, current));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, replacement));
     EXPECT_DOUBLE_EQ(current->values_[0], Precision(200));
 }
 
@@ -667,24 +723,24 @@ TEST(Reader_Conditions, ModReplacesTargetWithoutMutatingOldDefinition) {
     auto original = std::make_shared<bc::CLoad>();
     original->region_ = region;
     original->values_[0] = Precision(100);
-    parser.add_condition(bc::CLOAD, original, "NSET:SOURCE");
+    parser.conditions().modify(bc::CLOAD, "NSET:SOURCE:DOF:1", {original});
     parser.begin_loadcase(std::make_unique<loadcase::LinearStatic>());
 
     for (const Precision magnitude : {Precision(200), Precision(300)}) {
         auto incoming = std::make_shared<bc::CLoad>();
         incoming->region_ = region;
         incoming->values_[0] = magnitude;
-        parser.modify_conditions(bc::CLOAD, "NSET:SOURCE", {incoming});
+        parser.conditions().modify(bc::CLOAD, "NSET:SOURCE:DOF:1", {incoming});
 
-        EXPECT_EQ(parser.conditions().get(bc::CLOAD).size(), 1u);
-        EXPECT_FALSE(parser.conditions().contains(bc::CLOAD, original));
-        EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, incoming));
+        EXPECT_EQ(parser.conditions().target().get(bc::CLOAD).size(), 1u);
+        EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, original));
+        EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, incoming));
         EXPECT_DOUBLE_EQ(original->values_[0], Precision(100));
     }
 
     // OP=NEW preserves definitions introduced in the current step.
-    parser.clear_conditions(bc::CLOAD);
-    EXPECT_EQ(parser.conditions().get(bc::CLOAD).size(), 1u);
+    parser.conditions().clear(bc::CLOAD);
+    EXPECT_EQ(parser.conditions().target().get(bc::CLOAD).size(), 1u);
 }
 
 TEST(Reader_Conditions, ModReplacesOldSourceWhenOrientationChanges) {
@@ -697,21 +753,21 @@ TEST(Reader_Conditions, ModReplacesOldSourceWhenOrientationChanges) {
     auto original = std::make_shared<bc::CLoad>();
     original->region_ = old_region;
     original->values_[0] = Precision(100);
-    parser.add_condition(bc::CLOAD, original, "NSET:SOURCE");
+    parser.conditions().modify(bc::CLOAD, "NSET:SOURCE:DOF:1", {original});
     parser.begin_loadcase(std::make_unique<loadcase::LinearStatic>());
 
     auto incoming = std::make_shared<bc::CLoad>();
     incoming->region_ = new_region;
     incoming->values_[0] = Precision(200);
-    parser.modify_conditions(bc::CLOAD, "NSET:SOURCE", {incoming});
+    parser.conditions().modify(bc::CLOAD, "NSET:SOURCE:DOF:1", {incoming});
 
-    EXPECT_FALSE(parser.conditions().contains(bc::CLOAD, original));
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, incoming));
+    EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, original));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, incoming));
     EXPECT_DOUBLE_EQ(original->values_[0], Precision(100));
     EXPECT_DOUBLE_EQ(incoming->values_[0], Precision(200));
 
-    parser.clear_conditions(bc::CLOAD);
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, incoming));
+    parser.conditions().clear(bc::CLOAD);
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, incoming));
 }
 
 TEST(Reader_Conditions, ModMatchesOriginalSourceNotOverlappingRegion) {
@@ -722,28 +778,28 @@ TEST(Reader_Conditions, ModMatchesOriginalSourceNotOverlappingRegion) {
     auto first = std::make_shared<bc::CLoad>();
     first->region_ = region;
     first->values_[0] = Precision(100);
-    parser.add_condition(bc::CLOAD, first, "NSET:LEFT");
+    parser.conditions().modify(bc::CLOAD, "NSET:LEFT:DOF:1", {first});
 
     auto second = std::make_shared<bc::CLoad>();
     second->region_ = region;
     second->values_[0] = Precision(200);
-    parser.add_condition(bc::CLOAD, second, "NSET:RIGHT");
+    parser.conditions().modify(bc::CLOAD, "NSET:RIGHT:DOF:1", {second});
 
     parser.begin_loadcase(std::make_unique<loadcase::LinearStatic>());
     auto update = std::make_shared<bc::CLoad>();
     update->region_ = region;
     update->values_[0] = Precision(300);
-    parser.modify_conditions(bc::CLOAD, "NSET:LEFT", {update});
+    parser.conditions().modify(bc::CLOAD, "NSET:LEFT:DOF:1", {update});
 
-    EXPECT_EQ(parser.conditions().get(bc::CLOAD).size(), 2u);
-    EXPECT_FALSE(parser.conditions().contains(bc::CLOAD, first));
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, update));
+    EXPECT_EQ(parser.conditions().target().get(bc::CLOAD).size(), 2u);
+    EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, first));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, update));
     EXPECT_DOUBLE_EQ(first->values_[0], Precision(100));
     EXPECT_DOUBLE_EQ(second->values_[0], Precision(200));
 
-    parser.clear_conditions(bc::CLOAD);
-    EXPECT_FALSE(parser.conditions().contains(bc::CLOAD, second));
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, update));
+    parser.conditions().clear(bc::CLOAD);
+    EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, second));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, update));
 }
 
 TEST(Reader_Conditions, ModPreservesAmplitudeDefinitionWhenReplacing) {
@@ -759,16 +815,16 @@ TEST(Reader_Conditions, ModPreservesAmplitudeDefinitionWhenReplacing) {
     old_load->region_ = region;
     old_load->values_[0] = Precision(100);
     old_load->amplitude_ = amp;
-    parser.add_condition(bc::CLOAD, old_load, "NSET:SOURCE");
+    parser.conditions().modify(bc::CLOAD, "NSET:SOURCE:DOF:1", {old_load});
     parser.begin_loadcase(std::make_unique<loadcase::LinearStatic>());
 
     auto new_load = std::make_shared<bc::CLoad>();
     new_load->region_ = region;
     new_load->values_[0] = Precision(200);
-    parser.modify_conditions(bc::CLOAD, "NSET:SOURCE", {new_load});
+    parser.conditions().modify(bc::CLOAD, "NSET:SOURCE:DOF:1", {new_load});
 
-    EXPECT_FALSE(parser.conditions().contains(bc::CLOAD, old_load));
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, new_load));
+    EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, old_load));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, new_load));
     EXPECT_EQ(old_load->amplitude_, amp);
     EXPECT_DOUBLE_EQ(old_load->values_[0], Precision(100));
     EXPECT_DOUBLE_EQ(new_load->values_[0], Precision(200));
@@ -782,15 +838,15 @@ TEST(Reader_Conditions, NewPreservesTemperatureDefinedInCurrentStep) {
     auto inherited = std::make_shared<bc::Temperature>(previous_region, Precision(300));
     auto current   = std::make_shared<bc::Temperature>(current_region, Precision(350));
 
-    parser.add_condition(bc::TEMPERATURE, inherited);
+    parser.conditions().modify(bc::TEMPERATURE, "NODE:1", {inherited});
     parser.begin_loadcase(std::make_unique<loadcase::LinearStatic>());
-    parser.add_condition(bc::TEMPERATURE, current);
+    parser.conditions().modify(bc::TEMPERATURE, "NODE:2", {current});
 
-    parser.clear_conditions(bc::TEMPERATURE);
+    parser.conditions().clear(bc::TEMPERATURE);
 
     // Prescribed-temperature constraints are removed rather than ramped down.
-    EXPECT_FALSE(parser.conditions().contains(bc::TEMPERATURE, inherited));
-    EXPECT_TRUE(parser.conditions().contains(bc::TEMPERATURE, current));
+    EXPECT_FALSE(parser.conditions().target().contains(bc::TEMPERATURE, inherited));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::TEMPERATURE, current));
 }
 
 TEST(Reader_Parser, ParsesRbmCommand) {
