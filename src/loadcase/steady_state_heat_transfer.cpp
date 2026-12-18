@@ -23,11 +23,14 @@
 #include "../core/timer.h"
 #include "../mattools/all_finite.h"
 #include "../model/model.h"
+#include "../solve/get_solver_name.h"
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -120,26 +123,32 @@ void SteadyStateHeatTransfer::run() {
 
     // The augmented Jacobian must stay consistent with the nonlinear residual,
     // so no temperature-dependent penalty enters C T = d under radiation
-    ConstraintTransformer::Options options;
-    options.method = constraint_method;
-    if (!radiation.empty()) options.lagrange_regularization = 0;
-    ConstraintTransformer transformer(equations, dofs, n_dofs, options);
+    auto transformer = Timer::measure(
+        [&]() {
+            ConstraintTransformer::Options options;
+            options.method = constraint_method;
+            if (!radiation.empty()) options.lagrange_regularization = 0;
+            return std::make_unique<ConstraintTransformer>(equations, dofs, n_dofs, options);
+        },
+        "building constraint transformer");
+
+    logging::info(true, "");
+    logging::info(true, "Constraint summary");
+    logging::up();
+    logging::info(true, "m (rows of C)        : ", transformer->report().equations);
+    logging::info(true, "n (cols of C)        : ", transformer->report().dofs);
+    logging::info(true, "rank(C)              : ", transformer->rank_known () ? std::to_string(transformer->rank()) : "not computed");
+    logging::info(true, "method               : ", transformer->method_name());
+    logging::info(true, "solver unknowns      : ", transformer->unknowns   ());
+    logging::info(true, "homogeneous          : ", transformer->homogeneous() ? "true" : "false");
+    logging::info(true, "feasible             : ", transformer->feasible   () ? "true" : "false");
+    logging::info(true, "residual ||C u - d|| : ", transformer->feasible   () ? "within tolerance" : std::to_string(transformer->report().residual_norm));
+    logging::down();
 
     // Lagrange multipliers make the system indefinite
     const auto matrix_type = constraint_method == Method::Lagrange
         ? solver::DirectSolverMatrixType::General
         : solver::DirectSolverMatrixType::SPD;
-
-    // Validate and solve one transformed linear system
-    auto solve_system = [&](SparseMatrix& A, const DynamicVector& b) -> DynamicVector {
-        logging::error(mattools::all_finite(A),
-            "Thermal system matrix contains NaN/Inf entries");
-        logging::error(b.allFinite(),
-            "Thermal right-hand side contains NaN/Inf entries");
-
-        if (A.rows() == 0) return DynamicVector::Zero(0);
-        return solve(device, method, A, b, matrix_type);
-    };
 
     // Transformed and recovered solution
     DynamicVector q;
@@ -150,14 +159,28 @@ void SteadyStateHeatTransfer::run() {
     DynamicVector check_rhs;
 
     if (radiation.empty()) {
-        // Solve the linear constrained equilibrium directly
-        SparseMatrix        A = transformer.assemble_system_matrix(K);
-        const DynamicVector b = transformer.assemble_system_rhs(K, f);
+        // Assemble and solve the linear constrained equilibrium
+        auto A = Timer::measure(
+            [&]() { return transformer->assemble_system_matrix(K); },
+            "assembling constraint system matrix");
+
+        auto b = Timer::measure(
+            [&]() { return transformer->assemble_system_rhs(K, f); },
+            "assembling constraint system RHS");
+
+        // Reject nonfinite system coefficients before passing them to the solver
+        logging::error(mattools::all_finite(A),
+            "Matrix A contains NaN/Inf entries");
+        logging::error(b.allFinite(),
+            "b contains NaN/Inf entries");
 
         q = Timer::measure(
-            [&]() { return solve_system(A, b); },
-            "solving steady-state heat transfer");
-        T = transformer.recover_displacement(q);
+            [&]() { return A.rows() == 0 ? DynamicVector(DynamicVector::Zero(0)) : solve(device, method, A, b, matrix_type); },
+            "solving constraint system");
+
+        T = Timer::measure(
+            [&]() { return transformer->recover_displacement(q); },
+            "recovering full temperature vector T");
 
         check_matrix = std::move(K);
         check_rhs    = f;
@@ -204,8 +227,8 @@ void SteadyStateHeatTransfer::run() {
             result.rhs      = f - heat + J * temperature;
 
             // Constrained counterpart
-            result.A = transformer.assemble_system_matrix(result.jacobian);
-            result.b = transformer.assemble_system_rhs(result.jacobian, result.rhs);
+            result.A = transformer->assemble_system_matrix(result.jacobian);
+            result.b = transformer->assemble_system_rhs(result.jacobian, result.rhs);
 
             logging::error(mattools::all_finite(result.A),
                 "RADIATION: Newton system matrix contains NaN/Inf entries");
@@ -213,6 +236,33 @@ void SteadyStateHeatTransfer::run() {
                 "RADIATION: Newton right-hand side contains NaN/Inf entries");
             return result;
         };
+
+        // Solve one transformed system without the solver's per-call report;
+        // the iteration table below summarizes every solve
+        const auto solve_quiet = [&](const SparseMatrix& A, const DynamicVector& b) -> DynamicVector {
+            if (A.rows() == 0) return DynamicVector::Zero(0);
+
+            SparseMatrix  matrix              = A;
+            DynamicVector solution;
+            const bool    logging_was_enabled = logging::is_enabled();
+            logging::disable();
+            try {
+                solution = solve(device, method, matrix, b, matrix_type);
+            } catch (...) {
+                if (logging_was_enabled) logging::enable();
+                throw;
+            }
+            if (logging_was_enabled) logging::enable();
+            return solution;
+        };
+
+        // Iteration table in the layout of the nonlinear static analysis
+        logging::info(true, "");
+        logging::info(true, "Solver: ", solver::get_solver_name(device, method, matrix_type));
+        logging::info(true, "Control: NEWTON (RADIATION)");
+        logging::info(true, "");
+        logging::info(true, " iter      rel_res         rel_dT   ls   asm_ms solve_ms");
+        logging::info(true, "--------------------------------------------------------");
 
         // A positive initial linearization also anchors radiation-only models,
         // whose conductivity matrix would otherwise have a constant null mode
@@ -222,10 +272,10 @@ void SteadyStateHeatTransfer::run() {
         }
 
         auto current = linearize(DynamicVector::Constant(n_dofs, seed));
-        q = solve_system(current.A, current.b);
+        q = solve_quiet(current.A, current.b);
         logging::error(q.allFinite(),
             "RADIATION: initial temperature iterate contains NaN/Inf entries");
-        current = linearize(transformer.recover_displacement(q));
+        current = linearize(transformer->recover_displacement(q));
 
         // The linearized total-temperature system A q_next = b yields the
         // correction equation A dq = b - A q, including the Lagrange blocks.
@@ -246,14 +296,13 @@ void SteadyStateHeatTransfer::run() {
             q,
             // Residual and tangent of the transformed affine problem
             [&](const DynamicVector& state, DynamicVector& residual, SparseMatrix& tangent) {
-                auto trial = linearize(transformer.recover_displacement(state));
+                auto trial = linearize(transformer->recover_displacement(state));
                 residual = trial.b - trial.A * state;
                 tangent  = std::move(trial.A);
             },
             // Linear solve of one correction
             [&](const SparseMatrix& tangent, const DynamicVector& residual) {
-                SparseMatrix matrix = tangent;
-                return solve_system(matrix, residual);
+                return solve_quiet(tangent, residual);
             },
             // Residual norm relative to the initial linearization
             [&](const DynamicVector& residual) {
@@ -262,24 +311,38 @@ void SteadyStateHeatTransfer::run() {
             // Relative temperature correction; Lagrange multipliers have other
             // physical units and must not enter this norm.
             [&](const DynamicVector& state, const DynamicVector& correction) {
-                const DynamicVector dT          = transformer.recover_increment(correction);
-                const DynamicVector temperature = transformer.recover_displacement(state);
+                const DynamicVector dT          = transformer->recover_increment(correction);
+                const DynamicVector temperature = transformer->recover_displacement(state);
                 return dT.norm() / std::max(Precision(1), temperature.norm());
             },
-            // Iteration report
-            [&](Index iteration, Precision residual, Precision correction,
-                Index line_search_iterations, Time, Time) {
-                logging::info(true, "Radiation Newton iteration ", iteration,
-                    ": residual = ", residual,
-                    ", correction = ", correction,
-                    ", line-search trials = ", line_search_iterations);
+            // One table row per iteration
+            [&](Index     iteration,
+                Precision residual,
+                Precision correction,
+                Index     line_search_iterations,
+                Time      assembly_ms,
+                Time      solve_ms) {
+                logging::info(
+                    true,
+                    std::setw(5), iteration,
+                    std::scientific, std::setprecision(3),
+                    std::setw(13), residual,
+                    std::setw(15), correction,
+                    std::setw(5), line_search_iterations,
+                    std::fixed, std::setprecision(1),
+                    std::setw(9), assembly_ms,
+                    std::setw(9), solve_ms
+                );
             }
         );
+        logging::info(true, "");
         logging::error(converged,
             "RADIATION: stationary Newton solve failed: ", newton.failure_reason());
 
         // Recover and validate the converged absolute temperatures
-        T       = transformer.recover_displacement(q);
+        T = Timer::measure(
+            [&]() { return transformer->recover_displacement(q); },
+            "recovering full temperature vector T");
         current = linearize(T);
 
         logging::error(T.allFinite(),
@@ -320,7 +383,7 @@ void SteadyStateHeatTransfer::run() {
     output.provide(OutputField::TEMPERATURE, *model->_data->temperature_target);
     output.write_frame(*writer, model->_data.get());
 
-    transformer.post_check_static(check_matrix, check_rhs, q);
+    transformer->post_check_static(check_matrix, check_rhs, q);
     model->step_end();
 }
 
