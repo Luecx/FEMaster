@@ -690,7 +690,9 @@ def gauss_legendre_1d(order: str) -> List[float]:
 def integration_points(defn: ElementDefinition) -> np.ndarray:
     """Return integration points in reference coordinates.
 
-    The point order follows the FEMaster quadrature registrations:
+    The point order follows the FEMaster quadrature registrations. Tensor-product
+    rules (line, quad, hex, wedge) are ordered with r varying fastest, then s,
+    then t, each in ascending coordinate order:
 
     - DOMAIN_ISO_QUAD:
       ORDER_CONSTANT/LINEAR  -> 1 point
@@ -720,10 +722,10 @@ def integration_points(defn: ElementDefinition) -> np.ndarray:
         if order in {"ORDER_QUADRATIC", "ORDER_CUBIC"}:
             a = math.sqrt(3.0) / 3.0
             return np.array([
-                [ a,  a, 0.0],
-                [-a,  a, 0.0],
                 [-a, -a, 0.0],
                 [ a, -a, 0.0],
+                [-a,  a, 0.0],
+                [ a,  a, 0.0],
             ], dtype=float)
         if order in {"ORDER_QUARTIC", "ORDER_QUINTIC"}:
             a = math.sqrt(0.6)
@@ -754,7 +756,7 @@ def integration_points(defn: ElementDefinition) -> np.ndarray:
 
     if domain == "DOMAIN_ISO_HEX":
         pts = gauss_legendre_1d(order)
-        return np.array([(r, s, t) for r in pts for s in pts for t in pts], dtype=float)
+        return np.array([(r, s, t) for t in pts for s in pts for r in pts], dtype=float)
 
     if domain == "DOMAIN_ISO_TET":
         if order in {"ORDER_CONSTANT", "ORDER_LINEAR"}:
@@ -776,11 +778,35 @@ def integration_points(defn: ElementDefinition) -> np.ndarray:
         return np.array([(r, s, t) for r, s in tri for t in z], dtype=float)
 
     if domain == "DOMAIN_ISO_PYRAMID":
-        a = 0.45
+        # ORDER_QUARTIC rule of quadrature_iso_pyramid.cpp
         return np.array([
-            [-a, -a, 0.25], [a, -a, 0.25], [a, a, 0.25], [-a, a, 0.25],
-            [-a / 2.0, -a / 2.0, 0.65], [a / 2.0, -a / 2.0, 0.65],
-            [a / 2.0, a / 2.0, 0.65], [-a / 2.0, a / 2.0, 0.65],
+            [-0.228504305653967, -0.228504305653967, 0.705002209888498],
+            [-0.505808707853924, -0.505808707853924, 0.347003766038352],
+            [-0.718055741319888, -0.718055741319888, 0.072994024073150],
+            [-0.228504305653967, 0.0, 0.705002209888498],
+            [-0.505808707853924, 0.0, 0.347003766038352],
+            [-0.718055741319888, 0.0, 0.072994024073150],
+            [-0.228504305653967, 0.228504305653967, 0.705002209888498],
+            [-0.505808707853924, 0.505808707853924, 0.347003766038352],
+            [-0.718055741319888, 0.718055741319888, 0.072994024073150],
+            [0.0, -0.228504305653967, 0.705002209888498],
+            [0.0, -0.505808707853924, 0.347003766038352],
+            [0.0, -0.718055741319888, 0.072994024073150],
+            [0.0, 0.0, 0.705002209888498],
+            [0.0, 0.0, 0.347003766038352],
+            [0.0, 0.0, 0.072994024073150],
+            [0.0, 0.228504305653967, 0.705002209888498],
+            [0.0, 0.505808707853924, 0.347003766038352],
+            [0.0, 0.718055741319888, 0.072994024073150],
+            [0.228504305653967, -0.228504305653967, 0.705002209888498],
+            [0.505808707853924, -0.505808707853924, 0.347003766038352],
+            [0.718055741319888, -0.718055741319888, 0.072994024073150],
+            [0.228504305653967, 0.0, 0.705002209888498],
+            [0.505808707853924, 0.0, 0.347003766038352],
+            [0.718055741319888, 0.0, 0.072994024073150],
+            [0.228504305653967, 0.228504305653967, 0.705002209888498],
+            [0.505808707853924, 0.505808707853924, 0.347003766038352],
+            [0.718055741319888, 0.718055741319888, 0.072994024073150],
         ], dtype=float)
 
     return np.zeros((0, 3), dtype=float)
