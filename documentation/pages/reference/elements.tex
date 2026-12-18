@@ -93,7 +93,7 @@ Compared with \val{C3D4}, \val{C3D10} provides higher-order tetrahedral stress r
 \begin{figure}[H]
     \centering
     \includegraphics[width=0.78\linewidth]{pages/figures/element_schematics/c3d5_schematic.png}
-    \caption{\val{C3D5} pyramid input topology.}
+    \caption{\val{C3D5} pyramid input topology with the C3D8 integration points mapped onto the collapsed hexahedron.}
 \end{figure}
 
 \begin{syntax}
@@ -584,6 +584,12 @@ Line elements idealize slender three-dimensional members by describing the cross
 \clearpage
 \paragraph{\val{B31}: 2-node geometrically exact 3D beam}
 
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.70\linewidth]{pages/figures/element_schematics/b31_schematic.png}
+    \caption{\val{B31} beam element. The two integration points coincide with the nodes.}
+\end{figure}
+
 \begin{syntax}
 *ELEMENT, TYPE=B31, ELSET=<set>
 <id>, <n1>, <n2>
@@ -613,7 +619,7 @@ The relative rotation between the two B31 nodes must remain below 180 degrees so
 \begin{figure}[H]
     \centering
     \includegraphics[width=0.70\linewidth]{pages/figures/element_schematics/b33_schematic.png}
-    \caption{\val{B33} beam element.}
+    \caption{\val{B33} beam element. The two integration points coincide with the nodes.}
 \end{figure}
 
 \begin{syntax}
@@ -630,6 +636,14 @@ Beam elements represent slender frames, stiffeners, spars, ribs, idealized suppo
 The beam idealization does not resolve local connection stresses, bolt or weld geometry, detailed cross-section deformation, or three-dimensional load introduction. Those effects require a corresponding shell or solid representation. The beam local axes determine the interpretation of bending moments, section forces, and profile properties.
 
 The Abaqus-compatible \val{B33} name uses the same two-node connectivity.
+
+The two integration points of \val{B33} lie at the element ends. For the
+linear Euler--Bernoulli formulation the section forces and moments at both
+ends follow exactly from the nodal displacements and rotations, so they are
+evaluated there directly. FEMaster always requests results at integration
+points and extrapolates them to the element nodes; with integration points at
+the nodes this extrapolation reduces to the identity matrix, and the recovered
+nodal section forces are the exact end values.
 
 \clearpage
 \paragraph{\val{T3}: 2-node truss element}

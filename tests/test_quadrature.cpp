@@ -4,6 +4,8 @@
 #include "../src/math/quadrature.h"
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 using namespace fem;
 using namespace fem::math;
 using namespace fem::math::quadrature;
@@ -205,3 +207,54 @@ TEST_DOMAIN(DOMAIN_ISO_HEX)
 TEST_DOMAIN(DOMAIN_ISO_TET)
 TEST_DOMAIN(DOMAIN_ISO_WEDGE)
 TEST_DOMAIN(DOMAIN_ISO_PYRAMID)
+/**
+ * @brief Checks every registered triangle and quadrilateral order on monomials.
+ *
+ * Triangle rules of order k must integrate r^a s^b exactly for a + b <= k,
+ *
+ *     integral_T r^a s^b dA = a! b! / (a + b + 2)!.
+ *
+ * Quadrilateral rules of order k are tensor products and must integrate
+ * r^a s^b exactly for a, b <= k,
+ *
+ *     integral_Q r^a s^b dA = m(a) m(b),   m(n) = 2 / (n + 1) for even n, else 0.
+ */
+TEST(QuadratureMonomials, TriangleAndQuadrilateralUpToDecic) {
+    // Factorial and 1D monomial integral on [-1, 1]
+    const auto factorial = [](Index n) {
+        Precision result = 1;
+        for (Index i = 2; i <= n; ++i) {
+            result *= static_cast<Precision>(i);
+        }
+        return result;
+    };
+    const auto line_moment = [](Index n) {
+        return n % 2 == 0 ? Precision(2) / static_cast<Precision>(n + 1) : Precision(0);
+    };
+
+    for (Index order = ORDER_CONSTANT; order <= ORDER_DECIC; ++order) {
+        SCOPED_TRACE(order);
+        const auto       rule = static_cast<Order>(order);
+        const Quadrature tri  = Quadrature(DOMAIN_ISO_TRI, rule);
+        const Quadrature quad = Quadrature(DOMAIN_ISO_QUAD, rule);
+
+        for (Index a = 0; a <= order; ++a) {
+            for (Index b = 0; b <= order; ++b) {
+                // Monomial r^a s^b
+                const Function monomial = [a, b](Precision r, Precision s, Precision) {
+                    return std::pow(r, static_cast<Precision>(a)) * std::pow(s, static_cast<Precision>(b));
+                };
+
+                // Triangle rules only cover the total degree
+                if (a + b <= order) {
+                    const Precision exact = factorial(a) * factorial(b) / factorial(a + b + 2);
+                    EXPECT_NEAR(tri.integrate(monomial), exact, 1e-12);
+                }
+
+                // Quadrilateral rules cover each direction separately
+                const Precision exact = line_moment(a) * line_moment(b);
+                EXPECT_NEAR(quad.integrate(monomial), exact, 1e-12);
+            }
+        }
+    }
+}

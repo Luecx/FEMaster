@@ -40,6 +40,7 @@
 #include "../../bc/thermal/temperature.h"
 #include "../../bc/thermal/heat_flux.h"
 #include "../../bc/thermal/convection.h"
+#include "../../bc/thermal/radiation.h"
 #include "../../bc/thermal/concentrated_heat_flux.h"
 #include "../../core/config.h"
 #include "../../core/logging.h"
@@ -369,7 +370,7 @@ void Parser::process_deck(const io::dsl::Deck&                  deck,
             || name == "DSLOAD" || name == "PLOAD" || name == "VLOAD"
             || name == "INERTIALOAD" || name == "TEMPERATURE"
             || name == "HEATFLUX" || name == "CONVECTION" || name == "CFLUX"
-            || name == "DSFLUX" || name == "SFILM";
+            || name == "DSFLUX" || name == "SFILM" || name == "RADIATION";
     };
 
     for (const auto* command : root.children()) {
@@ -854,6 +855,10 @@ static bool same_condition_target(const bc::Condition& current, const bc::Condit
         }
         if (const auto* a = dynamic_cast<const bc::Convection*>(&current)) {
             const auto* b = dynamic_cast<const bc::Convection*>(&replacement);
+            return b && same_region(a->region_, b->region_);
+        }
+        if (const auto* a = dynamic_cast<const bc::Radiation*>(&current)) {
+            const auto* b = dynamic_cast<const bc::Radiation*>(&replacement);
             return b && same_region(a->region_, b->region_);
         }
         return false;

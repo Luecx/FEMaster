@@ -19,6 +19,7 @@
 
 #include <array>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <ostream>
 #include <tuple>
@@ -35,13 +36,18 @@ namespace quadrature {
  * @brief Enumerates polynomial orders supported by the quadrature collection.
  */
 enum Order {
-    ORDER_CONSTANT = 0,
-    ORDER_LINEAR = 1,
-    ORDER_QUADRATIC = 2,
-    ORDER_CUBIC = 3,
-    ORDER_QUARTIC = 4,
-    ORDER_QUINTIC = 5,
-    ORDER_SUPER_LINEAR = 1,
+    ORDER_CONSTANT        = 0,
+    ORDER_LINEAR          = 1,
+    ORDER_QUADRATIC       = 2,
+    ORDER_CUBIC           = 3,
+    ORDER_QUARTIC         = 4,
+    ORDER_QUINTIC         = 5,
+    ORDER_SEXTIC          = 6,
+    ORDER_SEPTIC          = 7,
+    ORDER_OCTIC           = 8,
+    ORDER_NONIC           = 9,
+    ORDER_DECIC           = 10,
+    ORDER_SUPER_LINEAR    = 1,
     ORDER_SUPER_QUADRATIC = 2,
 };
 
@@ -110,26 +116,76 @@ struct Scheme {
     Scheme() = default;
     Scheme(Domain domain_in, Order order_in, std::vector<Point> points_in)
         : domain(domain_in), order(order_in), points(std::move(points_in)) {}
+
+    // Tensor product of a base rule with a line rule placed on the given axis
+    // (1 = s, 2 = t). Base points vary fastest.
+    template<typename Base, typename Line>
+    static std::vector<Point> extrude(const Base& base, const Line& line, Index axis);
+
+    // Line rule on [-1, 1] mapped onto [0, 1]
+    template<typename Line>
+    static std::vector<Point> to_unit_interval(const Line& line);
 };
+
+/**
+ * @brief Builds the tensor product of a base rule and a line rule.
+ *
+ * Every base point is combined with every line point. The line coordinate is
+ * written into the given axis of the base point and the weights multiply,
+ *
+ *     x_(i + n_b j) = (x_i^base, xi_j),   w_(i + n_b j) = w_i^base w_j.
+ *
+ * Base points vary fastest, so extruding a line rule twice yields r fastest,
+ * then s, then t. Quadrilateral, hexahedron and wedge schemes are built this
+ * way from the Gauss-Legendre and triangle rules.
+ *
+ * @param base Base rule, a line rule along r or a rule in the (r, s) plane.
+ * @param line Line rule on [-1, 1] supplying the new coordinate.
+ * @param axis Axis receiving the line coordinate, 1 for s and 2 for t.
+ * @return Points of the product rule.
+ */
+template<typename Base, typename Line>
+std::vector<Point> Scheme::extrude(const Base& base, const Line& line, Index axis) {
+    std::vector<Point> result;
+    result.reserve(std::size(base) * std::size(line));
+
+    // Outer loop over the new axis keeps the base points fastest
+    for (const Point& outer : line) {
+        for (const Point& inner : base) {
+            Point point = inner;
+            if (axis == 1) point.s = outer.r;
+            else           point.t = outer.r;
+            point.w = inner.w * outer.w;
+            result.push_back(point);
+        }
+    }
+    return result;
+}
+
+/**
+ * @brief Maps a line rule from [-1, 1] onto [0, 1].
+ *
+ * The affine map r' = (1 + r) / 2 has the Jacobian 1/2, so
+ *
+ *     r'_i = (1 + r_i) / 2,   w'_i = w_i / 2.
+ *
+ * @param line Line rule on [-1, 1].
+ * @return Points of the mapped rule.
+ */
+template<typename Line>
+std::vector<Point> Scheme::to_unit_interval(const Line& line) {
+    std::vector<Point> result;
+    result.reserve(std::size(line));
+
+    // Shift and scale every node, scale every weight by the Jacobian
+    for (const Point& point : line) {
+        result.emplace_back((1.0 + point.r) / 2.0, point.w / 2.0);
+    }
+    return result;
+}
 
 /// Alias for the key type that indexes all schemes.
 using SchemeKey = std::tuple<Domain, Order>;
-
-/**
- * @brief Converts an `std::array` of points into a `std::vector`.
- */
-template<std::size_t N>
-std::vector<Point> create_vector_from_array(const std::array<Point, N>& arr) {
-    return std::vector<Point>(arr.begin(), arr.end());
-}
-
-/**
- * @brief Converts a C-style array of points into a `std::vector`.
- */
-template<std::size_t N>
-std::vector<Point> create_vector_from_array(const Point (&arr)[N]) {
-    return std::vector<Point>(arr, arr + N);
-}
 
 /// Registry type used to store all known quadrature schemes.
 using SchemeRegistry = std::map<SchemeKey, Scheme>;
@@ -158,13 +214,14 @@ struct Executor {
             std::vector<::fem::math::quadrature::Point>{__VA_ARGS__}); \
     })
 
-/// Registers a scheme by forwarding an existing array through `create_vector_from_array`.
+/// Registers a scheme from any range of points, e.g. an array or a built vector.
 #define REGISTER_SCHEME(domain_, order_, points_) \
     static ::fem::math::quadrature::Executor executor_##domain_##order_([]() { \
+        const auto& points = points_; \
         ::fem::math::quadrature::register_scheme( \
             domain_, \
             order_, \
-            ::fem::math::quadrature::create_vector_from_array(points_)); \
+            std::vector<::fem::math::quadrature::Point>(std::begin(points), std::end(points))); \
     })
 
 /**

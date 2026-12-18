@@ -622,11 +622,17 @@ HARMONIC_FORCE
 
 \keywordnestedpage{HEAT TRANSFER}
 
-Abaqus \cmd{HEAT TRANSFER, STEADY STATE} selects linear, uncoupled stationary heat conduction. The native equivalent is \cmd{LOADCASE, TYPE=STEADYHEATTRANSFER}. FEMaster solves
+Abaqus \cmd{HEAT TRANSFER, STEADY STATE} selects uncoupled stationary heat conduction. The native equivalent is \cmd{LOADCASE, TYPE=STEADYHEATTRANSFER}. FEMaster solves
 \[
 \left(K_\mathrm{cond}+K_\mathrm{film}\right)T=q_\mathrm{flux}+q_\mathrm{conc}+q_\mathrm{film},
 \]
 where \(K_\mathrm{cond}=\int_\Omega \nabla N^T k\,\nabla N\,\mathrm d\Omega\) uses the constant \cmd{CONDUCTIVITY} \(k\) of the element material and \(K_\mathrm{film}\) contains the film coefficients of \cmd{CONVECTION}/\cmd{SFILM}. The right-hand side collects surface heat flux (\cmd{HEATFLUX}/\cmd{DSFLUX}), concentrated nodal heat flow (\cmd{CFLUX}), and the ambient-temperature contribution of convection. Prescribed temperatures are defined with \cmd{BOUNDARY} on DOF 11 and enforced as constraint equations. All operators use the reference geometry; there is no heat capacity and no time integration.
+
+With active \cmd{RADIATION}, the balance includes the additional outward radiative flux
+\(g(T)=\int_\Gamma N\varepsilon\sigma((N^T T)^4-T_\infty^4)\,\mathrm d\Gamma\).
+The solver uses damped Newton iterations with the consistent tangent
+\(\partial g/\partial T=\int_\Gamma 4\varepsilon\sigma(N^T T)^3 NN^T\,\mathrm d\Gamma\).
+Without active radiation the original linear solve is retained.
 
 One temperature unknown is created for each node of a solid thermal element. The solution is an absolute temperature field. Nodes outside the thermal mesh keep their step-start temperature. The converged field is committed as the current target temperature, so a following structural step with \key{RESUME=YES} uses it for thermal expansion.
 

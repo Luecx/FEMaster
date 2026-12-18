@@ -20,6 +20,7 @@
 #include "../parser.h"
 #include "../../dsl/registry.h"
 #include "../../../bc/thermal/convection.h"
+#include "../../../bc/thermal/radiation.h"
 #include "../../../bc/thermal/concentrated_heat_flux.h"
 #include "../../../bc/thermal/heat_flux.h"
 #include "../../../core/logging.h"
@@ -235,6 +236,71 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
                     convection->ambient_temperature_ = ambient;
                     convection->amplitude_            = *amplitude;
                     parser.modify_conditions(bc::CONVECTION, "SURFACE:" + target, {std::move(convection)});
+                })
+            )
+        );
+
+        // Empty OP=NEW blocks are valid resets; on_enter handles the history update.
+        command.variant(fem::io::dsl::Variant::make()
+            .when(fem::io::dsl::Condition::key_equals("OP", "NEW"))
+        );
+    });
+
+    // Stefan-Boltzmann radiation against an ambient environment in Kelvin
+    registry.command("RADIATION", [&](dsl::Command& command) {
+        command.allow_if(dsl::Condition::parent_is({"ROOT", "ASSEMBLY", "LOADCASE", "HEATTRANSFER"}));
+        command.doc("Define surface radiation by emissivity and absolute ambient temperature.");
+        auto amplitude = std::make_shared<bc::Amplitude::Ptr>(nullptr);
+        auto sigma     = std::make_shared<Precision>(bc::Radiation::sigma_si);
+        command.keyword(dsl::KeywordSpec::make()
+            .key("OP").optional("MOD").allowed({"MOD", "NEW"})
+            .key("AMPLITUDE").optional()
+            .key("SIGMA").optional("5.670374419e-8")
+        );
+        command.on_enter([&parser, amplitude, sigma](const dsl::Keys& keys) {
+            // Amplitude scales epsilon * sigma; the ambient temperature stays absolute
+            const auto*       active = parser.active_loadcase();
+            auto&             data   = *parser.model()._data;
+            const std::string name   = keys.raw("AMPLITUDE");
+            *sigma = keys.get<Precision>("SIGMA");
+
+            logging::error(active == nullptr || active->type_name() == "STEADYHEATTRANSFER",
+                "RADIATION: requires a heat-transfer analysis");
+            logging::error(name.empty() || data.amplitudes.has(name),
+                "RADIATION: amplitude ", name, " does not exist");
+            logging::error(std::isfinite(*sigma),
+                "RADIATION: SIGMA must be finite");
+            logging::error(*sigma > Precision(0),
+                "RADIATION: SIGMA must be positive");
+
+            amplitude->reset();
+            if (!name.empty()) {
+                *amplitude = data.amplitudes.get(name);
+            }
+            if (keys.raw("OP") == "NEW") {
+                parser.clear_conditions(bc::RADIATION);
+            }
+        });
+        command.variant(dsl::Variant::make()
+            .segment(dsl::Segment::make()
+                .range(dsl::LineRange{}.min(1))
+                .pattern(dsl::Pattern::make()
+                    .one<std::string>().name("TARGET").desc("Compiled surface set or scalar surface reference")
+                    .one<Precision>().name("EMISSIVITY").desc("Surface emissivity in [0,1]")
+                    .one<Precision>().name("AMBIENT_TEMPERATURE").desc("Absolute ambient temperature in Kelvin")
+                )
+                .bind([&parser, amplitude, sigma](const std::string& target, Precision emissivity, Precision ambient) {
+                    // Replace the surface radiation prescription within its own family
+                    auto radiation = std::make_shared<bc::Radiation>();
+                    radiation->region_              = parser.model().resolve_surface_region(target);
+                    radiation->emissivity_          = emissivity;
+                    radiation->ambient_temperature_ = ambient;
+                    radiation->stefan_boltzmann_    = *sigma;
+                    radiation->amplitude_           = *amplitude;
+
+                    // Validate the parameters while the input line is known
+                    radiation->coefficient(Precision(1));
+                    parser.modify_conditions(bc::RADIATION, "SURFACE:" + target, {std::move(radiation)});
                 })
             )
         );

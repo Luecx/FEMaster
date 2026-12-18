@@ -15,7 +15,7 @@ Supported element families:
 
 - 3D solid elements: C3D4, C3D5, C3D6, C3D8, C3D10, C3D13, C3D15, C3D20, C3D20R
 - shell elements: S3, S4, MITC4, MITC3FRT, MITC4FRT, S6, MITC6FRT, S8, MITC8, MITC8FRT, QSPT
-- line elements: T3, B33
+- line elements: T3, B31, B33
 
 Dependencies:
     pip install numpy matplotlib pillow
@@ -143,6 +143,8 @@ ELEMENTS: Dict[str, ElementDefinition] = {
         shape_functions="linear tetrahedral Lagrange",
         dof_per_node=3,
     ),
+    # S1-S5 match C3D5::surface(); the C3D8 rule is mapped onto the degenerate
+    # hexahedron whose upper face collapses into the apex.
     "C3D5": ElementDefinition(
         name="C3D5",
         title="5-node pyramid input element",
@@ -155,17 +157,16 @@ ELEMENTS: Dict[str, ElementDefinition] = {
             5: (0.0, 0.0, 1.15),
         },
         faces={
-            1: (1, 2, 3, 4),
-            2: (1, 5, 2),
-            3: (2, 5, 3),
-            4: (3, 5, 4),
-            5: (4, 5, 1),
+            1: (1, 4, 3, 2),
+            2: (1, 2, 5),
+            3: (2, 3, 5),
+            4: (3, 4, 5),
+            5: (4, 1, 5),
         },
-        integration_domain="degenerated DOMAIN_ISO_HEX",
-        integration_order="mapped C3D8 rule",
+        integration_domain="DOMAIN_ISO_HEX",
+        integration_order="ORDER_QUADRATIC",
         shape_functions="pyramid input mapped to C3D8",
         dof_per_node=3,
-        has_faces_in_solver=False,
     ),
     "C3D6": ElementDefinition(
         name="C3D6",
@@ -507,7 +508,7 @@ ELEMENTS: Dict[str, ElementDefinition] = {
         },
         faces={1: (1, 2, 3, 4, 5, 6)},
         integration_domain="DOMAIN_ISO_TRI",
-        integration_order="ORDER_CUBIC",
+        integration_order="ORDER_QUARTIC",
         shape_functions="quadratic triangular shell",
         dof_per_node=6,
     ),
@@ -525,7 +526,7 @@ ELEMENTS: Dict[str, ElementDefinition] = {
         },
         faces={1: (1, 2, 3, 4, 5, 6)},
         integration_domain="DOMAIN_ISO_TRI",
-        integration_order="ORDER_CUBIC",
+        integration_order="ORDER_QUARTIC",
         shape_functions="finite-rotation MITC6-b shell",
         dof_per_node=6,
     ),
@@ -631,8 +632,23 @@ ELEMENTS: Dict[str, ElementDefinition] = {
         faces={},
         line_edges=((1, 2),),
         integration_domain="DOMAIN_ISO_LINE",
-        integration_order="ORDER_QUADRATIC",
-        shape_functions="linear 2-node beam",
+        integration_order="ORDER_ENDPOINTS",
+        shape_functions="cubic Hermite bending, linear axial",
+        dof_per_node=6,
+    ),
+    "B31": ElementDefinition(
+        name="B31",
+        title="2-node geometrically exact beam element",
+        family="line",
+        nodes={
+            1: (-1.0, 0.0, 0.0),
+            2: (1.0, 0.0, 0.0),
+        },
+        faces={},
+        line_edges=((1, 2),),
+        integration_domain="DOMAIN_ISO_LINE",
+        integration_order="ORDER_ENDPOINTS",
+        shape_functions="linear, SO(3) rotation interpolation",
         dof_per_node=6,
     ),
 }
@@ -678,6 +694,8 @@ def edges_from_faces(faces: Iterable[Face]) -> List[Edge]:
 # -----------------------------------------------------------------------------
 
 def gauss_legendre_1d(order: str) -> List[float]:
+    if order == "ORDER_ENDPOINTS":
+        return [-1.0, 1.0]
     if order in {"ORDER_CONSTANT", "ORDER_LINEAR"}:
         return [0.0]
     if order in {"ORDER_QUADRATIC", "ORDER_CUBIC", "ORDER_SUPER_LINEAR"}:
@@ -690,7 +708,9 @@ def gauss_legendre_1d(order: str) -> List[float]:
 def integration_points(defn: ElementDefinition) -> np.ndarray:
     """Return integration points in reference coordinates.
 
-    The point order follows the FEMaster quadrature registrations:
+    The point order follows the FEMaster quadrature registrations. Tensor-product
+    rules (line, quad, hex, wedge) are ordered with r varying fastest, then s,
+    then t, each in ascending coordinate order:
 
     - DOMAIN_ISO_QUAD:
       ORDER_CONSTANT/LINEAR  -> 1 point
@@ -700,6 +720,9 @@ def integration_points(defn: ElementDefinition) -> np.ndarray:
       ORDER_CONSTANT/LINEAR  -> 1 point
       ORDER_QUADRATIC        -> 3 points
       ORDER_CUBIC            -> 4 points
+      ORDER_QUARTIC          -> 6 points
+    - DOMAIN_ISO_LINE with ORDER_ENDPOINTS: the two element ends, used by the
+      beams whose section forces are evaluated exactly at the nodes
 
     The third coordinate is used as z/t for 3D domains and remains zero for
     shell/line reference domains.
@@ -720,10 +743,10 @@ def integration_points(defn: ElementDefinition) -> np.ndarray:
         if order in {"ORDER_QUADRATIC", "ORDER_CUBIC"}:
             a = math.sqrt(3.0) / 3.0
             return np.array([
-                [ a,  a, 0.0],
-                [-a,  a, 0.0],
                 [-a, -a, 0.0],
                 [ a, -a, 0.0],
+                [-a,  a, 0.0],
+                [ a,  a, 0.0],
             ], dtype=float)
         if order in {"ORDER_QUARTIC", "ORDER_QUINTIC"}:
             a = math.sqrt(0.6)
@@ -750,11 +773,19 @@ def integration_points(defn: ElementDefinition) -> np.ndarray:
                 [1.0 / 5.0, 1.0 / 5.0, 0.0],
                 [3.0 / 5.0, 1.0 / 5.0, 0.0],
             ], dtype=float)
+        if order == "ORDER_QUARTIC":
+            q = math.sqrt(38.0 - 44.0 * math.sqrt(2.0 / 5.0))
+            a = (8.0 - math.sqrt(10.0) + q) / 18.0
+            b = (8.0 - math.sqrt(10.0) - q) / 18.0
+            return np.array([
+                [a, a, 0.0], [a, 1.0 - 2.0 * a, 0.0], [1.0 - 2.0 * a, a, 0.0],
+                [b, b, 0.0], [b, 1.0 - 2.0 * b, 0.0], [1.0 - 2.0 * b, b, 0.0],
+            ], dtype=float)
         return np.zeros((0, 3), dtype=float)
 
     if domain == "DOMAIN_ISO_HEX":
         pts = gauss_legendre_1d(order)
-        return np.array([(r, s, t) for r in pts for s in pts for t in pts], dtype=float)
+        return np.array([(r, s, t) for t in pts for s in pts for r in pts], dtype=float)
 
     if domain == "DOMAIN_ISO_TET":
         if order in {"ORDER_CONSTANT", "ORDER_LINEAR"}:
@@ -776,11 +807,35 @@ def integration_points(defn: ElementDefinition) -> np.ndarray:
         return np.array([(r, s, t) for r, s in tri for t in z], dtype=float)
 
     if domain == "DOMAIN_ISO_PYRAMID":
-        a = 0.45
+        # ORDER_QUARTIC rule of quadrature_iso_pyramid.cpp
         return np.array([
-            [-a, -a, 0.25], [a, -a, 0.25], [a, a, 0.25], [-a, a, 0.25],
-            [-a / 2.0, -a / 2.0, 0.65], [a / 2.0, -a / 2.0, 0.65],
-            [a / 2.0, a / 2.0, 0.65], [-a / 2.0, a / 2.0, 0.65],
+            [-0.228504305653967, -0.228504305653967, 0.705002209888498],
+            [-0.505808707853924, -0.505808707853924, 0.347003766038352],
+            [-0.718055741319888, -0.718055741319888, 0.072994024073150],
+            [-0.228504305653967, 0.0, 0.705002209888498],
+            [-0.505808707853924, 0.0, 0.347003766038352],
+            [-0.718055741319888, 0.0, 0.072994024073150],
+            [-0.228504305653967, 0.228504305653967, 0.705002209888498],
+            [-0.505808707853924, 0.505808707853924, 0.347003766038352],
+            [-0.718055741319888, 0.718055741319888, 0.072994024073150],
+            [0.0, -0.228504305653967, 0.705002209888498],
+            [0.0, -0.505808707853924, 0.347003766038352],
+            [0.0, -0.718055741319888, 0.072994024073150],
+            [0.0, 0.0, 0.705002209888498],
+            [0.0, 0.0, 0.347003766038352],
+            [0.0, 0.0, 0.072994024073150],
+            [0.0, 0.228504305653967, 0.705002209888498],
+            [0.0, 0.505808707853924, 0.347003766038352],
+            [0.0, 0.718055741319888, 0.072994024073150],
+            [0.228504305653967, -0.228504305653967, 0.705002209888498],
+            [0.505808707853924, -0.505808707853924, 0.347003766038352],
+            [0.718055741319888, -0.718055741319888, 0.072994024073150],
+            [0.228504305653967, 0.0, 0.705002209888498],
+            [0.505808707853924, 0.0, 0.347003766038352],
+            [0.718055741319888, 0.0, 0.072994024073150],
+            [0.228504305653967, 0.228504305653967, 0.705002209888498],
+            [0.505808707853924, 0.505808707853924, 0.347003766038352],
+            [0.718055741319888, 0.718055741319888, 0.072994024073150],
         ], dtype=float)
 
     return np.zeros((0, 3), dtype=float)
@@ -906,6 +961,15 @@ def transformed_integration_points(defn: ElementDefinition) -> np.ndarray:
     if defn.family == "shell":
         return np.array([shell_shape_position(defn, ip) for ip in ips], dtype=float)
 
+    # C3D5 integrates the C3D8 rule on a hexahedron whose upper face is
+    # collapsed into the apex: x = (1 - t) / 2 (r, s) on the base square
+    if defn.name == "C3D5":
+        apex = defn.nodes[5][2]
+        return np.array([
+            ((1.0 - t) / 2.0 * r, (1.0 - t) / 2.0 * s, (1.0 + t) / 2.0 * apex)
+            for r, s, t in ips
+        ], dtype=float)
+
     z_scale = 1.45 if defn.name == "C3D13" else 1.0
     ips[:, 2] *= z_scale
     return ips
@@ -1001,7 +1065,19 @@ def draw_element(
 
     if show_integration_points:
         ips = transformed_integration_points(defn)
-        if len(ips) > 0:
+        if len(ips) > 0 and defn.integration_order == "ORDER_ENDPOINTS":
+            # Integration points coincide with the nodes; draw them as rings
+            ax.scatter(
+                ips[:, 0], ips[:, 1], ips[:, 2],
+                s=190,
+                facecolors="none",
+                edgecolors=COLOR_IP,
+                marker="o",
+                linewidths=1.2,
+                depthshade=False,
+                zorder=10,
+            )
+        elif len(ips) > 0:
             ax.scatter(
                 ips[:, 0], ips[:, 1], ips[:, 2],
                 s=28 if defn.family != "line" else 36,

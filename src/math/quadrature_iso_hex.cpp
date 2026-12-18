@@ -2,72 +2,35 @@
  * @file quadrature_iso_hex.cpp
  * @brief Registers quadrature schemes for the isoparametric hexahedron.
  *
+ * Order k uses the n-point Gauss-Legendre rule with n = floor(k / 2) + 1,
+ * the smallest rule integrating degree k exactly (2n - 1 >= k).
+ * Tensor products of the line rules integrate degree k in each direction;
+ * r varies fastest, t slowest.
+ *
  * @see src/math/quadrature.h
+ * @see src/math/quadrature_rules.h
  */
 
 #include "quadrature.h"
+#include "quadrature_rules.h"
 
 namespace fem {
 namespace math {
 namespace quadrature {
 
-namespace {
-constexpr std::array<Point, 1> hex_linear{{Point(0.0, 0.0, 0.0, 8.0)}};
+// Tensor products of Gauss-Legendre rules in r, s and t
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_CONSTANT,  Scheme::extrude(Scheme::extrude(gauss_legendre_1, gauss_legendre_1, 1), gauss_legendre_1, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_LINEAR,    Scheme::extrude(Scheme::extrude(gauss_legendre_1, gauss_legendre_1, 1), gauss_legendre_1, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_QUADRATIC, Scheme::extrude(Scheme::extrude(gauss_legendre_2, gauss_legendre_2, 1), gauss_legendre_2, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_CUBIC,     Scheme::extrude(Scheme::extrude(gauss_legendre_2, gauss_legendre_2, 1), gauss_legendre_2, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_QUARTIC,   Scheme::extrude(Scheme::extrude(gauss_legendre_3, gauss_legendre_3, 1), gauss_legendre_3, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_QUINTIC,   Scheme::extrude(Scheme::extrude(gauss_legendre_3, gauss_legendre_3, 1), gauss_legendre_3, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_SEXTIC,    Scheme::extrude(Scheme::extrude(gauss_legendre_4, gauss_legendre_4, 1), gauss_legendre_4, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_SEPTIC,    Scheme::extrude(Scheme::extrude(gauss_legendre_4, gauss_legendre_4, 1), gauss_legendre_4, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_OCTIC,     Scheme::extrude(Scheme::extrude(gauss_legendre_5, gauss_legendre_5, 1), gauss_legendre_5, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_NONIC,     Scheme::extrude(Scheme::extrude(gauss_legendre_5, gauss_legendre_5, 1), gauss_legendre_5, 2));
+REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_DECIC,     Scheme::extrude(Scheme::extrude(gauss_legendre_6, gauss_legendre_6, 1), gauss_legendre_6, 2));
 
-constexpr Precision one_over_sqrt_3 = fem::math::csqrt(1.0 / 3.0);
-
-constexpr std::array<Point, 8> hex_quadratic{{
-    Point( one_over_sqrt_3,  one_over_sqrt_3,  one_over_sqrt_3, 1.0),
-    Point( one_over_sqrt_3,  one_over_sqrt_3, -one_over_sqrt_3, 1.0),
-    Point( one_over_sqrt_3, -one_over_sqrt_3,  one_over_sqrt_3, 1.0),
-    Point( one_over_sqrt_3, -one_over_sqrt_3, -one_over_sqrt_3, 1.0),
-    Point(-one_over_sqrt_3,  one_over_sqrt_3,  one_over_sqrt_3, 1.0),
-    Point(-one_over_sqrt_3,  one_over_sqrt_3, -one_over_sqrt_3, 1.0),
-    Point(-one_over_sqrt_3, -one_over_sqrt_3,  one_over_sqrt_3, 1.0),
-    Point(-one_over_sqrt_3, -one_over_sqrt_3, -one_over_sqrt_3, 1.0),
-}};
-
-constexpr std::array<Precision, 3> hex_coords{ -fem::math::csqrt(3.0 / 5.0), 0.0, fem::math::csqrt(3.0 / 5.0) };
-constexpr std::array<Precision, 3> hex_weights{ 5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0 };
-
-constexpr std::array<Point, 27> hex_quartic{{
-    Point(hex_coords[0], hex_coords[0], hex_coords[0], hex_weights[0] * hex_weights[0] * hex_weights[0]),
-    Point(hex_coords[0], hex_coords[0], hex_coords[1], hex_weights[0] * hex_weights[0] * hex_weights[1]),
-    Point(hex_coords[0], hex_coords[0], hex_coords[2], hex_weights[0] * hex_weights[0] * hex_weights[2]),
-    Point(hex_coords[0], hex_coords[1], hex_coords[0], hex_weights[0] * hex_weights[1] * hex_weights[0]),
-    Point(hex_coords[0], hex_coords[1], hex_coords[1], hex_weights[0] * hex_weights[1] * hex_weights[1]),
-    Point(hex_coords[0], hex_coords[1], hex_coords[2], hex_weights[0] * hex_weights[1] * hex_weights[2]),
-    Point(hex_coords[0], hex_coords[2], hex_coords[0], hex_weights[0] * hex_weights[2] * hex_weights[0]),
-    Point(hex_coords[0], hex_coords[2], hex_coords[1], hex_weights[0] * hex_weights[2] * hex_weights[1]),
-    Point(hex_coords[0], hex_coords[2], hex_coords[2], hex_weights[0] * hex_weights[2] * hex_weights[2]),
-    Point(hex_coords[1], hex_coords[0], hex_coords[0], hex_weights[1] * hex_weights[0] * hex_weights[0]),
-    Point(hex_coords[1], hex_coords[0], hex_coords[1], hex_weights[1] * hex_weights[0] * hex_weights[1]),
-    Point(hex_coords[1], hex_coords[0], hex_coords[2], hex_weights[1] * hex_weights[0] * hex_weights[2]),
-    Point(hex_coords[1], hex_coords[1], hex_coords[0], hex_weights[1] * hex_weights[1] * hex_weights[0]),
-    Point(hex_coords[1], hex_coords[1], hex_coords[1], hex_weights[1] * hex_weights[1] * hex_weights[1]),
-    Point(hex_coords[1], hex_coords[1], hex_coords[2], hex_weights[1] * hex_weights[1] * hex_weights[2]),
-    Point(hex_coords[1], hex_coords[2], hex_coords[0], hex_weights[1] * hex_weights[2] * hex_weights[0]),
-    Point(hex_coords[1], hex_coords[2], hex_coords[1], hex_weights[1] * hex_weights[2] * hex_weights[1]),
-    Point(hex_coords[1], hex_coords[2], hex_coords[2], hex_weights[1] * hex_weights[2] * hex_weights[2]),
-    Point(hex_coords[2], hex_coords[0], hex_coords[0], hex_weights[2] * hex_weights[0] * hex_weights[0]),
-    Point(hex_coords[2], hex_coords[0], hex_coords[1], hex_weights[2] * hex_weights[0] * hex_weights[1]),
-    Point(hex_coords[2], hex_coords[0], hex_coords[2], hex_weights[2] * hex_weights[0] * hex_weights[2]),
-    Point(hex_coords[2], hex_coords[1], hex_coords[0], hex_weights[2] * hex_weights[1] * hex_weights[0]),
-    Point(hex_coords[2], hex_coords[1], hex_coords[1], hex_weights[2] * hex_weights[1] * hex_weights[1]),
-    Point(hex_coords[2], hex_coords[1], hex_coords[2], hex_weights[2] * hex_weights[1] * hex_weights[2]),
-    Point(hex_coords[2], hex_coords[2], hex_coords[0], hex_weights[2] * hex_weights[2] * hex_weights[0]),
-    Point(hex_coords[2], hex_coords[2], hex_coords[1], hex_weights[2] * hex_weights[2] * hex_weights[1]),
-    Point(hex_coords[2], hex_coords[2], hex_coords[2], hex_weights[2] * hex_weights[2] * hex_weights[2]),
-}};
-} // namespace
-
-REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_CONSTANT, hex_linear);
-REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_LINEAR, hex_linear);
-REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_QUADRATIC, hex_quadratic);
-REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_CUBIC, hex_quadratic);
-REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_QUARTIC, hex_quartic);
-REGISTER_SCHEME(DOMAIN_ISO_HEX, ORDER_QUINTIC, hex_quartic);
 } // namespace quadrature
 } // namespace math
 } // namespace fem
-

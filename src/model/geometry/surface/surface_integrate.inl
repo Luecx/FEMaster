@@ -80,19 +80,13 @@ Precision Surface<N>::integrate_scalar_field(
 }
 
 /**
- * Integrates a scalar field into one local consistent surface load vector.
+ * @brief Integrates a position-dependent scalar field into a consistent nodal vector.
  *
- * The returned entries are ordered exactly like the surface connectivity and
- * represent
- *
- *     q_i = integral_Gamma N_i q(x) dGamma.
- *
- * Keeping this operation local allows callers to parallelize independent
- * surfaces and choose an appropriate global scatter strategy without exposing
- * shared nodal storage to the integration kernel itself.
+ * Forwards to the local-field overload with a field of degree zero, which
+ * reproduces the ordinary surface-load quadrature of order p.
  *
  * @param node_coords Global nodal coordinate field.
- * @param field Scalar field evaluated at global positions.
+ * @param field       Scalar field evaluated at global positions.
  * @return Local consistent scalar nodal vector in surface-connectivity order.
  */
 template<Index N>
@@ -100,21 +94,58 @@ DynamicVector Surface<N>::integrate_scalar_shape_vector(
     const Field&       node_coords,
     const ScalarField& field
 ) const {
+    return integrate_scalar_shape_vector(node_coords, [&](const Vec2&, const Vec3& x) { return field(x); }, 0);
+}
+
+/**
+ * @brief Integrates a local scalar field into a consistent nodal vector.
+ *
+ * The returned entries are ordered exactly like the surface connectivity and
+ * represent
+ *
+ *     q_i = integral_Gamma N_i f(r, s, x) dGamma
+ *         = sum_q N_i(r_q, s_q) f(r_q, s_q, x_q) ||x_,r cross x_,s|| w_q.
+ *
+ * The field receives the natural coordinates and the global position of every
+ * quadrature point, so it may interpolate nodal values there. If f has degree
+ * d in natural coordinates, the integrand has degree d + p, and the registered
+ * scheme of that degree integrates it exactly on flat faces.
+ *
+ * Keeping this operation local allows callers to parallelize independent
+ * surfaces and choose an appropriate global scatter strategy without exposing
+ * shared nodal storage to the integration kernel itself.
+ *
+ * @param node_coords  Global nodal coordinate field.
+ * @param field        Scalar field evaluated at natural coordinates and global positions.
+ * @param field_degree Polynomial degree d of the field in natural coordinates.
+ * @return Local consistent scalar nodal vector in surface-connectivity order.
+ */
+template<Index N>
+DynamicVector Surface<N>::integrate_scalar_shape_vector(
+    const Field&            node_coords,
+    const LocalScalarField& field,
+    Index                   field_degree
+) const {
+    // Gather physical geometry once for all quadrature points
     const auto coordinates = node_coords_global(node_coords);
-    const auto& scheme      = integration_scheme();
+
+    // N_i f has degree d + p
+    const auto& scheme = exact_integration_scheme(field_degree + interpolation_order());
 
     StaticVector<N> result = StaticVector<N>::Zero();
 
+    // Integrate N f over the complete physical surface
     for (Index local_ip = 0; local_ip < scheme.count(); ++local_ip) {
         const auto point = scheme.get_point(local_ip);
+        const Vec2 local(point.r, point.s);
 
-        const StaticMatrix<N, 1> shape = shape_function(point.r, point.s);
-        const auto jac      = jacobian(coordinates, point.r, point.s);
-        const auto position = interpolate(coordinates, point.r, point.s);
+        const StaticMatrix<N, 1> shape    = shape_function(point.r, point.s);
+        const auto               jac      = jacobian(coordinates, point.r, point.s);
+        const auto               position = interpolate(coordinates, point.r, point.s);
 
         const Precision weighted_area =
             jac.col(0).cross(jac.col(1)).norm() * point.w;
-        const Precision value = field(position);
+        const Precision value = field(local, position);
 
         result.noalias() += shape * (value * weighted_area);
     }

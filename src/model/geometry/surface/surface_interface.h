@@ -15,6 +15,7 @@
 #include "surface_polygon.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -23,10 +24,14 @@ namespace fem::model {
 struct SurfaceInterface {
     using Ptr = std::shared_ptr<SurfaceInterface>;
 
-    using ScalarField = ::fem::ScalarField;
-    using VecField    = ::fem::VecField;
-    using TenField    = ::fem::TenField;
-    using Polygon     = SurfacePolygon<4>;
+    using ScalarField      = ::fem::ScalarField;
+    using VecField         = ::fem::VecField;
+    using TenField         = ::fem::TenField;
+    using Polygon          = SurfacePolygon<4>;
+
+    // Scalar field evaluated with the natural coordinates (r, s) and the global
+    // position of a quadrature point, e.g. to interpolate nodal values there
+    using LocalScalarField = std::function<Precision(const Vec2&, const Vec3&)>;
 
     const Index n_edges;
     const Index n_nodes;
@@ -61,20 +66,38 @@ struct SurfaceInterface {
     virtual DynamicVector shape_function(const Vec2& local) const = 0;
     virtual DynamicMatrix node_coords_natural() const = 0;
 
+    // Polynomial order of the interpolation in natural coordinates
+    virtual Index interpolation_order() const = 0;
+
     virtual Precision integrate_scalar_field(const Field& node_coords, const ScalarField& field) const = 0;
-    virtual DynamicVector integrate_scalar_shape_vector(
-        const Field& node_coords,
-        const ScalarField& field) const = 0;
     virtual void integrate_scalar_field(const Field& node_coords, Field& target, const ScalarField& field) const = 0;
     virtual Vec3 integrate_vector_field(const Field& node_coords, const VecField& field) const = 0;
     virtual void integrate_vector_field(const Field& node_coords, Field& target, const VecField& field) const = 0;
     virtual Mat3 integrate_tensor_field(const Field& node_coords, const TenField& field) const = 0;
 
-    // Scalar boundary operators such as convection require the consistent local
-    // matrix integral a(x) N N^T dGamma in surface-connectivity ordering.
+    // Consistent scalar surface integrals in surface-connectivity ordering,
+    //
+    //     q_i  = integral_Gamma N_i f dGamma,
+    //     M_ij = integral_Gamma f N_i N_j dGamma,
+    //
+    // used by heat flux, convection and radiation. With a local field the
+    // integrand also receives (r, s), and field_degree is the polynomial degree
+    // of f in natural coordinates, which selects a quadrature exact for the
+    // complete integrand on flat surfaces. Plain fields assume f constant.
+    virtual DynamicVector integrate_scalar_shape_vector(
+        const Field&            node_coords,
+        const ScalarField&      field) const = 0;
+    virtual DynamicVector integrate_scalar_shape_vector(
+        const Field&            node_coords,
+        const LocalScalarField& field,
+        Index                   field_degree) const = 0;
     virtual DynamicMatrix integrate_scalar_shape_matrix(
-        const Field& node_coords,
-        const ScalarField& field) const = 0;
+        const Field&            node_coords,
+        const ScalarField&      field) const = 0;
+    virtual DynamicMatrix integrate_scalar_shape_matrix(
+        const Field&            node_coords,
+        const LocalScalarField& field,
+        Index                   field_degree) const = 0;
 
     // Consistent nodal forces of surface loads in the configuration given by
     // node_coords. Results use surface-connectivity ordering with the three

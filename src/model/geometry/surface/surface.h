@@ -72,6 +72,9 @@ struct Surface : public SurfaceInterface {
     DynamicVector shape_function(const Vec2& local) const override;
     DynamicMatrix node_coords_natural() const override;
 
+    // Linear three- and four-node, quadratic six- and eight-node surfaces
+    Index interpolation_order() const override { return (N == 6 || N == 8) ? 2 : 1; }
+
     // Natural coordinates of the surface nodes
     virtual StaticMatrix<N, 2> node_coords_local() const = 0;
 
@@ -87,8 +90,11 @@ struct Surface : public SurfaceInterface {
         const Vec3&               global,
         const StaticMatrix<N, 3>& node_coords) const = 0;
 
-    // Numerical integration scheme
+    // Numerical integration scheme of ordinary surface loads
     virtual const math::quadrature::Quadrature& integration_scheme() const = 0;
+
+    // Registered scheme integrating natural-coordinate polynomials of the given degree
+    const math::quadrature::Quadrature& exact_integration_scheme(Index degree) const;
 
     // Interpolation and differential geometry
     template<int M>
@@ -110,9 +116,6 @@ struct Surface : public SurfaceInterface {
     Precision integrate_scalar_field(
         const Field&       node_coords,
         const ScalarField& field) const override;
-    DynamicVector integrate_scalar_shape_vector(
-        const Field&       node_coords,
-        const ScalarField& field) const override;
     void integrate_scalar_field(
         const Field&       node_coords,
         Field&             target,
@@ -128,10 +131,21 @@ struct Surface : public SurfaceInterface {
         const Field&    node_coords,
         const TenField& field) const override;
 
-    // Scalar-weighted shape-product integration used by mixed boundary operators
+    // Consistent scalar shape-vector and shape-matrix integration
+    DynamicVector integrate_scalar_shape_vector(
+        const Field&            node_coords,
+        const ScalarField&      field) const override;
+    DynamicVector integrate_scalar_shape_vector(
+        const Field&            node_coords,
+        const LocalScalarField& field,
+        Index                   field_degree) const override;
     DynamicMatrix integrate_scalar_shape_matrix(
-        const Field&       node_coords,
-        const ScalarField& field) const override;
+        const Field&            node_coords,
+        const ScalarField&      field) const override;
+    DynamicMatrix integrate_scalar_shape_matrix(
+        const Field&            node_coords,
+        const LocalScalarField& field,
+        Index                   field_degree) const override;
 
     // Surface loads with their analytic derivative with respect to the nodal
     // positions. The tangent is the exact derivative of the quadrature-based

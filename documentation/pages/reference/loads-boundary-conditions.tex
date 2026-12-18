@@ -542,6 +542,35 @@ expressed in the model's consistent thermal units.
 COOLED_FACE, 0.015, 20.
 \end{inputdeck}
 
+\keywordpage{RADIATION}
+
+\cmd{RADIATION} exchanges heat with a large isothermal environment with unit view factor:
+\[
+q=\varepsilon\sigma(T_\infty^4-T^4).
+\]
+Positive heat flux enters the solid. Temperatures throughout a radiation step must be absolute (Kelvin).
+The emissivity is between zero and one; \key{SIGMA} sets the Stefan--Boltzmann constant in consistent model units.
+The default is \(5.670374419\times10^{-8}\,\mathrm{W/(m^2 K^4)}\).
+For example, in a consistent N--mm--s system with power in mW use \(5.670374419\times10^{-11}\,\mathrm{mW/(mm^2 K^4)}\).
+A named amplitude multiplies the radiation coefficient, not the ambient temperature.
+Radiation and convection may coexist; their histories are independent.
+Surface-to-surface exchange, shadowing and view-factor computation are not included.
+
+\begin{keywordparameters}
+\key{OP} & optional & \val{MOD} (default) or \val{NEW}. \\
+\key{AMPLITUDE} & optional & Named nonnegative multiplier of the radiation coefficient. \\
+\key{SIGMA} & optional & Positive Stefan--Boltzmann constant in consistent units. \\
+\end{keywordparameters}
+\begin{keyworddata}
+\val{surface, emissivity, ambient} & Surface target, emissivity, ambient temperature in Kelvin. \\
+\end{keyworddata}
+
+\exampleheading
+\begin{inputdeck}
+*RADIATION
+COOLED_FACE, 0.8, 293.15
+\end{inputdeck}
+
 \keywordpage{CFLUX}
 
 \cmd{CFLUX} prescribes concentrated heat flow at a node or at every node of a node set for heat-transfer analyses. Each row gives the target, the temperature DOF \val{11}, and the power per target node; positive values flow into the body. The value is not divided among the nodes of a set. CFLUX keeps its own history: \key{OP=MOD} replaces the matching node or node-set target, \key{OP=NEW} clears only the concentrated heat flow. \key{AMPLITUDE} scales the power. The keyword is accepted at model level and in heat-transfer steps or loadcases.
