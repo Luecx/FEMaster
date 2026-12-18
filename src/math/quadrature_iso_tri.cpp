@@ -29,13 +29,16 @@ constexpr std::array<Point, 4> tri_cubic{{
     Point(3.0 / 5.0, 1.0 / 5.0, 25.0 / 96.0),
 }};
 
-constexpr Precision tri_quartic_a = 0.445948490915965;
-constexpr Precision tri_quartic_b = 0.091576213509771;
-constexpr Precision tri_quartic_c = 1.0 - 2.0 * tri_quartic_a;
-constexpr Precision tri_quartic_d = 1.0 - 2.0 * tri_quartic_b;
+// Six-point rule, exact for polynomials of total degree four
+constexpr Precision tri_quartic_r  = fem::math::csqrt(38.0 - 44.0 * fem::math::csqrt(2.0 / 5.0));
+constexpr Precision tri_quartic_q  = fem::math::csqrt(213125.0 - 53320.0 * fem::math::csqrt(10.0));
+constexpr Precision tri_quartic_a  = (8.0 - fem::math::csqrt(10.0) + tri_quartic_r) / 18.0;
+constexpr Precision tri_quartic_b  = (8.0 - fem::math::csqrt(10.0) - tri_quartic_r) / 18.0;
+constexpr Precision tri_quartic_c  = 1.0 - 2.0 * tri_quartic_a;
+constexpr Precision tri_quartic_d  = 1.0 - 2.0 * tri_quartic_b;
 
-constexpr Precision tri_quartic_wa = 0.111690794839005;
-constexpr Precision tri_quartic_wb = 0.054975871827661;
+constexpr Precision tri_quartic_wa = (620.0 + tri_quartic_q) / 7440.0;
+constexpr Precision tri_quartic_wb = (620.0 - tri_quartic_q) / 7440.0;
 
 constexpr std::array<Point, 6> tri_quartic{{
     Point(tri_quartic_a, tri_quartic_a, tri_quartic_wa),
@@ -66,94 +69,127 @@ constexpr std::array<Point, 7> tri_quintic{{
     Point(tri_quintic_b, tri_quintic_d, tri_quintic_wb),
 }};
 
-// Collapsed n x n Gauss-Legendre rules. The square [-1,1]^2 is mapped onto
-// the unit triangle by r = (1 + xi) / 2 and s = (1 + eta) / 2 (1 - r), whose
-// Jacobian (1 - r) / 4 is part of the weights. An n x n rule integrates every
-// polynomial of total degree 2n - 2 exactly.
-constexpr std::array<Point, 16> tri_collapsed_4x4{{
-    Point( 0.06943184420297371,  0.06461106321354769,  0.02815038307692561),
-    Point( 0.06943184420297371,  0.30709631153115907,  0.05277527735422948),
-    Point( 0.06943184420297371,  0.62347184426586710,  0.05277527735422948),
-    Point( 0.06943184420297371,  0.86595709258347853,  0.02815038307692561),
-    Point( 0.33000947820757187,  0.04651867752656094,  0.03799714764795020),
-    Point( 0.33000947820757187,  0.22110322250073802,  0.07123562049974014),
-    Point( 0.33000947820757187,  0.44888729929169013,  0.07123562049974014),
-    Point( 0.33000947820757187,  0.62347184426586710,  0.03799714764795020),
-    Point( 0.66999052179242813,  0.02291316667641278,  0.01871581531501275),
-    Point( 0.66999052179242813,  0.10890625570683385,  0.03508770525293353),
-    Point( 0.66999052179242813,  0.22110322250073802,  0.03508770525293353),
-    Point( 0.66999052179242813,  0.30709631153115907,  0.01871581531501275),
-    Point( 0.93056815579702623,  0.00482078098942602,  0.00210036524447485),
-    Point( 0.93056815579702623,  0.02291316667641280,  0.00393768560873346),
-    Point( 0.93056815579702623,  0.04651867752656097,  0.00393768560873346),
-    Point( 0.93056815579702623,  0.06461106321354775,  0.00210036524447485),
+// Collapsed tensor-product rules in closed form. The square [-1,1]^2 is
+// mapped onto the unit triangle by
+//
+//     r = (1 + xi) / 2,   s = (1 + eta) / 2 (1 - r),
+//
+// whose Jacobian (1 - r) / 4 is part of the weights. The factor (1 - r) raises
+// the degree in xi by one, so a 1D rule exact for degree d + 1 integrates every
+// polynomial of total degree d exactly: 4-point Gauss-Legendre up to degree 6,
+// 5-point Gauss-Legendre up to degree 8 and 7-point Gauss-Lobatto up to degree
+// 10. Lobatto nodes at xi = 1 carry zero weight and are omitted.
+// 4-point Gauss-Legendre rule on [-1, 1], exact for degree 7
+constexpr Precision gauss4_a  = fem::math::csqrt(3.0 / 7.0 - 2.0 / 7.0 * fem::math::csqrt(6.0 / 5.0));
+constexpr Precision gauss4_b  = fem::math::csqrt(3.0 / 7.0 + 2.0 / 7.0 * fem::math::csqrt(6.0 / 5.0));
+constexpr Precision gauss4_wa = (18.0 + fem::math::csqrt(30.0)) / 36.0;
+constexpr Precision gauss4_wb = (18.0 - fem::math::csqrt(30.0)) / 36.0;
+
+constexpr std::array<Point, 16> tri_collapsed_gauss4{{
+    Point((1.0 - gauss4_b) / 2.0, (1.0 - gauss4_b) / 2.0 * (1.0 + gauss4_b) / 2.0, gauss4_wb * gauss4_wb * (1.0 + gauss4_b) / 8.0),
+    Point((1.0 - gauss4_b) / 2.0, (1.0 - gauss4_a) / 2.0 * (1.0 + gauss4_b) / 2.0, gauss4_wb * gauss4_wa * (1.0 + gauss4_b) / 8.0),
+    Point((1.0 - gauss4_b) / 2.0, (1.0 + gauss4_a) / 2.0 * (1.0 + gauss4_b) / 2.0, gauss4_wb * gauss4_wa * (1.0 + gauss4_b) / 8.0),
+    Point((1.0 - gauss4_b) / 2.0, (1.0 + gauss4_b) / 2.0 * (1.0 + gauss4_b) / 2.0, gauss4_wb * gauss4_wb * (1.0 + gauss4_b) / 8.0),
+    Point((1.0 - gauss4_a) / 2.0, (1.0 - gauss4_b) / 2.0 * (1.0 + gauss4_a) / 2.0, gauss4_wa * gauss4_wb * (1.0 + gauss4_a) / 8.0),
+    Point((1.0 - gauss4_a) / 2.0, (1.0 - gauss4_a) / 2.0 * (1.0 + gauss4_a) / 2.0, gauss4_wa * gauss4_wa * (1.0 + gauss4_a) / 8.0),
+    Point((1.0 - gauss4_a) / 2.0, (1.0 + gauss4_a) / 2.0 * (1.0 + gauss4_a) / 2.0, gauss4_wa * gauss4_wa * (1.0 + gauss4_a) / 8.0),
+    Point((1.0 - gauss4_a) / 2.0, (1.0 + gauss4_b) / 2.0 * (1.0 + gauss4_a) / 2.0, gauss4_wa * gauss4_wb * (1.0 + gauss4_a) / 8.0),
+    Point((1.0 + gauss4_a) / 2.0, (1.0 - gauss4_b) / 2.0 * (1.0 - gauss4_a) / 2.0, gauss4_wa * gauss4_wb * (1.0 - gauss4_a) / 8.0),
+    Point((1.0 + gauss4_a) / 2.0, (1.0 - gauss4_a) / 2.0 * (1.0 - gauss4_a) / 2.0, gauss4_wa * gauss4_wa * (1.0 - gauss4_a) / 8.0),
+    Point((1.0 + gauss4_a) / 2.0, (1.0 + gauss4_a) / 2.0 * (1.0 - gauss4_a) / 2.0, gauss4_wa * gauss4_wa * (1.0 - gauss4_a) / 8.0),
+    Point((1.0 + gauss4_a) / 2.0, (1.0 + gauss4_b) / 2.0 * (1.0 - gauss4_a) / 2.0, gauss4_wa * gauss4_wb * (1.0 - gauss4_a) / 8.0),
+    Point((1.0 + gauss4_b) / 2.0, (1.0 - gauss4_b) / 2.0 * (1.0 - gauss4_b) / 2.0, gauss4_wb * gauss4_wb * (1.0 - gauss4_b) / 8.0),
+    Point((1.0 + gauss4_b) / 2.0, (1.0 - gauss4_a) / 2.0 * (1.0 - gauss4_b) / 2.0, gauss4_wb * gauss4_wa * (1.0 - gauss4_b) / 8.0),
+    Point((1.0 + gauss4_b) / 2.0, (1.0 + gauss4_a) / 2.0 * (1.0 - gauss4_b) / 2.0, gauss4_wb * gauss4_wa * (1.0 - gauss4_b) / 8.0),
+    Point((1.0 + gauss4_b) / 2.0, (1.0 + gauss4_b) / 2.0 * (1.0 - gauss4_b) / 2.0, gauss4_wb * gauss4_wb * (1.0 - gauss4_b) / 8.0),
 }};
 
-constexpr std::array<Point, 25> tri_collapsed_5x5{{
-    Point( 0.04691007703066802,  0.04470952170364481,  0.01337527055830645),
-    Point( 0.04691007703066802,  0.21994012483967856,  0.02702009931618057),
-    Point( 0.04691007703066802,  0.47654496148466596,  0.03211557356480955),
-    Point( 0.04691007703066802,  0.73314979812965331,  0.02702009931618057),
-    Point( 0.04691007703066802,  0.90838040126568709,  0.01337527055830645),
-    Point( 0.23076534494715845,  0.03608485692318814,  0.02180780247074807),
-    Point( 0.23076534494715845,  0.17751270051857740,  0.04405510797397061),
-    Point( 0.23076534494715845,  0.38461732752642075,  0.05236305923555272),
-    Point( 0.23076534494715845,  0.59172195453426402,  0.04405510797397061),
-    Point( 0.23076534494715845,  0.73314979812965331,  0.02180780247074807),
-    Point( 0.50000000000000000,  0.02345503851533401,  0.01684813404844012),
-    Point( 0.50000000000000000,  0.11538267247357922,  0.03403581656884382),
-    Point( 0.50000000000000000,  0.25000000000000000,  0.04045432098765429),
-    Point( 0.50000000000000000,  0.38461732752642075,  0.03403581656884382),
-    Point( 0.50000000000000000,  0.47654496148466596,  0.01684813404844012),
-    Point( 0.76923465505284150,  0.01082522010747988,  0.00654219752925195),
-    Point( 0.76923465505284150,  0.05325264442858104,  0.01321624308202713),
-    Point( 0.76923465505284150,  0.11538267247357925,  0.01570857390213491),
-    Point( 0.76923465505284150,  0.17751270051857745,  0.01321624308202713),
-    Point( 0.76923465505284150,  0.21994012483967862,  0.00654219752925195),
-    Point( 0.95308992296933193,  0.00220055532702321,  0.00065831665730073),
-    Point( 0.95308992296933193,  0.01082522010747989,  0.00132990068381944),
-    Point( 0.95308992296933193,  0.02345503851533404,  0.00158069453207070),
-    Point( 0.95308992296933193,  0.03608485692318818,  0.00132990068381944),
-    Point( 0.95308992296933193,  0.04470952170364486,  0.00065831665730073),
+// 5-point Gauss-Legendre rule on [-1, 1], exact for degree 9
+constexpr Precision gauss5_a  = fem::math::csqrt(5.0 - 2.0 * fem::math::csqrt(10.0 / 7.0)) / 3.0;
+constexpr Precision gauss5_b  = fem::math::csqrt(5.0 + 2.0 * fem::math::csqrt(10.0 / 7.0)) / 3.0;
+constexpr Precision gauss5_w0 = 128.0 / 225.0;
+constexpr Precision gauss5_wa = (322.0 + 13.0 * fem::math::csqrt(70.0)) / 900.0;
+constexpr Precision gauss5_wb = (322.0 - 13.0 * fem::math::csqrt(70.0)) / 900.0;
+
+constexpr std::array<Point, 25> tri_collapsed_gauss5{{
+    Point((1.0 - gauss5_b) / 2.0, (1.0 - gauss5_b) / 2.0 * (1.0 + gauss5_b) / 2.0, gauss5_wb * gauss5_wb * (1.0 + gauss5_b) / 8.0),
+    Point((1.0 - gauss5_b) / 2.0, (1.0 - gauss5_a) / 2.0 * (1.0 + gauss5_b) / 2.0, gauss5_wb * gauss5_wa * (1.0 + gauss5_b) / 8.0),
+    Point((1.0 - gauss5_b) / 2.0,  1.0 / 2.0 * (1.0 + gauss5_b) / 2.0,             gauss5_wb * gauss5_w0 * (1.0 + gauss5_b) / 8.0),
+    Point((1.0 - gauss5_b) / 2.0, (1.0 + gauss5_a) / 2.0 * (1.0 + gauss5_b) / 2.0, gauss5_wb * gauss5_wa * (1.0 + gauss5_b) / 8.0),
+    Point((1.0 - gauss5_b) / 2.0, (1.0 + gauss5_b) / 2.0 * (1.0 + gauss5_b) / 2.0, gauss5_wb * gauss5_wb * (1.0 + gauss5_b) / 8.0),
+    Point((1.0 - gauss5_a) / 2.0, (1.0 - gauss5_b) / 2.0 * (1.0 + gauss5_a) / 2.0, gauss5_wa * gauss5_wb * (1.0 + gauss5_a) / 8.0),
+    Point((1.0 - gauss5_a) / 2.0, (1.0 - gauss5_a) / 2.0 * (1.0 + gauss5_a) / 2.0, gauss5_wa * gauss5_wa * (1.0 + gauss5_a) / 8.0),
+    Point((1.0 - gauss5_a) / 2.0,  1.0 / 2.0 * (1.0 + gauss5_a) / 2.0,             gauss5_wa * gauss5_w0 * (1.0 + gauss5_a) / 8.0),
+    Point((1.0 - gauss5_a) / 2.0, (1.0 + gauss5_a) / 2.0 * (1.0 + gauss5_a) / 2.0, gauss5_wa * gauss5_wa * (1.0 + gauss5_a) / 8.0),
+    Point((1.0 - gauss5_a) / 2.0, (1.0 + gauss5_b) / 2.0 * (1.0 + gauss5_a) / 2.0, gauss5_wa * gauss5_wb * (1.0 + gauss5_a) / 8.0),
+    Point( 1.0 / 2.0,             (1.0 - gauss5_b) / 2.0 * 1.0 / 2.0,              gauss5_w0 * gauss5_wb / 8.0),
+    Point( 1.0 / 2.0,             (1.0 - gauss5_a) / 2.0 * 1.0 / 2.0,              gauss5_w0 * gauss5_wa / 8.0),
+    Point( 1.0 / 2.0,              1.0 / 4.0,                                      gauss5_w0 * gauss5_w0 / 8.0),
+    Point( 1.0 / 2.0,             (1.0 + gauss5_a) / 2.0 * 1.0 / 2.0,              gauss5_w0 * gauss5_wa / 8.0),
+    Point( 1.0 / 2.0,             (1.0 + gauss5_b) / 2.0 * 1.0 / 2.0,              gauss5_w0 * gauss5_wb / 8.0),
+    Point((1.0 + gauss5_a) / 2.0, (1.0 - gauss5_b) / 2.0 * (1.0 - gauss5_a) / 2.0, gauss5_wa * gauss5_wb * (1.0 - gauss5_a) / 8.0),
+    Point((1.0 + gauss5_a) / 2.0, (1.0 - gauss5_a) / 2.0 * (1.0 - gauss5_a) / 2.0, gauss5_wa * gauss5_wa * (1.0 - gauss5_a) / 8.0),
+    Point((1.0 + gauss5_a) / 2.0,  1.0 / 2.0 * (1.0 - gauss5_a) / 2.0,             gauss5_wa * gauss5_w0 * (1.0 - gauss5_a) / 8.0),
+    Point((1.0 + gauss5_a) / 2.0, (1.0 + gauss5_a) / 2.0 * (1.0 - gauss5_a) / 2.0, gauss5_wa * gauss5_wa * (1.0 - gauss5_a) / 8.0),
+    Point((1.0 + gauss5_a) / 2.0, (1.0 + gauss5_b) / 2.0 * (1.0 - gauss5_a) / 2.0, gauss5_wa * gauss5_wb * (1.0 - gauss5_a) / 8.0),
+    Point((1.0 + gauss5_b) / 2.0, (1.0 - gauss5_b) / 2.0 * (1.0 - gauss5_b) / 2.0, gauss5_wb * gauss5_wb * (1.0 - gauss5_b) / 8.0),
+    Point((1.0 + gauss5_b) / 2.0, (1.0 - gauss5_a) / 2.0 * (1.0 - gauss5_b) / 2.0, gauss5_wb * gauss5_wa * (1.0 - gauss5_b) / 8.0),
+    Point((1.0 + gauss5_b) / 2.0,  1.0 / 2.0 * (1.0 - gauss5_b) / 2.0,             gauss5_wb * gauss5_w0 * (1.0 - gauss5_b) / 8.0),
+    Point((1.0 + gauss5_b) / 2.0, (1.0 + gauss5_a) / 2.0 * (1.0 - gauss5_b) / 2.0, gauss5_wb * gauss5_wa * (1.0 - gauss5_b) / 8.0),
+    Point((1.0 + gauss5_b) / 2.0, (1.0 + gauss5_b) / 2.0 * (1.0 - gauss5_b) / 2.0, gauss5_wb * gauss5_wb * (1.0 - gauss5_b) / 8.0),
 }};
 
-constexpr std::array<Point, 36> tri_collapsed_6x6{{
-    Point( 0.03376524289842403,  0.03262515127043446,  0.00709025038029439),
-    Point( 0.03376524289842403,  0.16367563308803140,  0.01493008877469266),
-    Point( 0.03376524289842403,  0.36783630289835123,  0.01936458066489755),
-    Point( 0.03376524289842403,  0.59839845420322479,  0.01936458066489755),
-    Point( 0.03376524289842403,  0.80255912401354446,  0.01493008877469266),
-    Point( 0.03376524289842403,  0.93360960583114139,  0.00709025038029439),
-    Point( 0.16939530676686776,  0.02804556921958769,  0.01283435698778466),
-    Point( 0.16939530676686776,  0.14070053681222652,  0.02702557440373016),
-    Point( 0.16939530676686776,  0.31620323868847938,  0.03505263253647305),
-    Point( 0.16939530676686776,  0.51440145454465291,  0.03505263253647305),
-    Point( 0.16939530676686776,  0.68990415642090575,  0.02702557440373016),
-    Point( 0.16939530676686776,  0.80255912401354446,  0.01283435698778466),
-    Point( 0.38069040695840156,  0.02091113883837371,  0.01241175654555570),
-    Point( 0.38069040695840156,  0.10490813849694559,  0.02613569579856292),
-    Point( 0.38069040695840156,  0.23576522100824815,  0.03389844475555798),
-    Point( 0.38069040695840156,  0.38354437203335029,  0.03389844475555798),
-    Point( 0.38069040695840156,  0.51440145454465280,  0.02613569579856292),
-    Point( 0.38069040695840156,  0.59839845420322468,  0.01241175654555570),
-    Point( 0.61930959304159849,  0.01285410406005032,  0.00762952278389595),
-    Point( 0.61930959304159849,  0.06448716826992215,  0.01606564597333405),
-    Point( 0.61930959304159849,  0.14492518595015338,  0.02083741778626616),
-    Point( 0.61930959304159849,  0.23576522100824815,  0.02083741778626616),
-    Point( 0.61930959304159849,  0.31620323868847933,  0.01606564597333405),
-    Point( 0.61930959304159849,  0.36783630289835118,  0.00762952278389595),
-    Point( 0.83060469323313224,  0.00571967367883634,  0.00261746635531117),
-    Point( 0.83060469323313224,  0.02869476995464123,  0.00551165374331172),
-    Point( 0.83060469323313224,  0.06448716826992217,  0.00714870923542392),
-    Point( 0.83060469323313224,  0.10490813849694561,  0.00714870923542392),
-    Point( 0.83060469323313224,  0.14070053681222652,  0.00551165374331172),
-    Point( 0.83060469323313224,  0.16367563308803140,  0.00261746635531117),
-    Point( 0.96623475710157591,  0.00114009162798958,  0.00024777004195070),
-    Point( 0.96623475710157591,  0.00571967367883635,  0.00052173456840317),
-    Point( 0.96623475710157591,  0.01285410406005034,  0.00067669866455410),
-    Point( 0.96623475710157591,  0.02091113883837374,  0.00067669866455410),
-    Point( 0.96623475710157591,  0.02804556921958774,  0.00052173456840317),
-    Point( 0.96623475710157591,  0.03262515127043451,  0.00024777004195070),
+// 7-point Gauss-Lobatto rule on [-1, 1], exact for degree 11
+constexpr Precision lobatto7_a  = fem::math::csqrt(5.0 / 11.0 - 2.0 / 11.0 * fem::math::csqrt(5.0 / 3.0));
+constexpr Precision lobatto7_b  = fem::math::csqrt(5.0 / 11.0 + 2.0 / 11.0 * fem::math::csqrt(5.0 / 3.0));
+constexpr Precision lobatto7_w0 = 256.0 / 525.0;
+constexpr Precision lobatto7_wa = (124.0 + 7.0 * fem::math::csqrt(15.0)) / 350.0;
+constexpr Precision lobatto7_wb = (124.0 - 7.0 * fem::math::csqrt(15.0)) / 350.0;
+constexpr Precision lobatto7_we = 1.0 / 21.0;
+
+constexpr std::array<Point, 42> tri_collapsed_lobatto7{{
+    Point( 0.0,                      0.0,                                                lobatto7_we * lobatto7_we / 4.0),
+    Point( 0.0,                     (1.0 - lobatto7_b) / 2.0,                            lobatto7_we * lobatto7_wb / 4.0),
+    Point( 0.0,                     (1.0 - lobatto7_a) / 2.0,                            lobatto7_we * lobatto7_wa / 4.0),
+    Point( 0.0,                      1.0 / 2.0,                                          lobatto7_we * lobatto7_w0 / 4.0),
+    Point( 0.0,                     (1.0 + lobatto7_a) / 2.0,                            lobatto7_we * lobatto7_wa / 4.0),
+    Point( 0.0,                     (1.0 + lobatto7_b) / 2.0,                            lobatto7_we * lobatto7_wb / 4.0),
+    Point( 0.0,                      1.0,                                                lobatto7_we * lobatto7_we / 4.0),
+    Point((1.0 - lobatto7_b) / 2.0,  0.0,                                                lobatto7_wb * lobatto7_we * (1.0 + lobatto7_b) / 8.0),
+    Point((1.0 - lobatto7_b) / 2.0, (1.0 - lobatto7_b) / 2.0 * (1.0 + lobatto7_b) / 2.0, lobatto7_wb * lobatto7_wb * (1.0 + lobatto7_b) / 8.0),
+    Point((1.0 - lobatto7_b) / 2.0, (1.0 - lobatto7_a) / 2.0 * (1.0 + lobatto7_b) / 2.0, lobatto7_wb * lobatto7_wa * (1.0 + lobatto7_b) / 8.0),
+    Point((1.0 - lobatto7_b) / 2.0,  1.0 / 2.0 * (1.0 + lobatto7_b) / 2.0,               lobatto7_wb * lobatto7_w0 * (1.0 + lobatto7_b) / 8.0),
+    Point((1.0 - lobatto7_b) / 2.0, (1.0 + lobatto7_a) / 2.0 * (1.0 + lobatto7_b) / 2.0, lobatto7_wb * lobatto7_wa * (1.0 + lobatto7_b) / 8.0),
+    Point((1.0 - lobatto7_b) / 2.0, (1.0 + lobatto7_b) / 2.0 * (1.0 + lobatto7_b) / 2.0, lobatto7_wb * lobatto7_wb * (1.0 + lobatto7_b) / 8.0),
+    Point((1.0 - lobatto7_b) / 2.0, (1.0 + lobatto7_b) / 2.0,                            lobatto7_wb * lobatto7_we * (1.0 + lobatto7_b) / 8.0),
+    Point((1.0 - lobatto7_a) / 2.0,  0.0,                                                lobatto7_wa * lobatto7_we * (1.0 + lobatto7_a) / 8.0),
+    Point((1.0 - lobatto7_a) / 2.0, (1.0 - lobatto7_b) / 2.0 * (1.0 + lobatto7_a) / 2.0, lobatto7_wa * lobatto7_wb * (1.0 + lobatto7_a) / 8.0),
+    Point((1.0 - lobatto7_a) / 2.0, (1.0 - lobatto7_a) / 2.0 * (1.0 + lobatto7_a) / 2.0, lobatto7_wa * lobatto7_wa * (1.0 + lobatto7_a) / 8.0),
+    Point((1.0 - lobatto7_a) / 2.0,  1.0 / 2.0 * (1.0 + lobatto7_a) / 2.0,               lobatto7_wa * lobatto7_w0 * (1.0 + lobatto7_a) / 8.0),
+    Point((1.0 - lobatto7_a) / 2.0, (1.0 + lobatto7_a) / 2.0 * (1.0 + lobatto7_a) / 2.0, lobatto7_wa * lobatto7_wa * (1.0 + lobatto7_a) / 8.0),
+    Point((1.0 - lobatto7_a) / 2.0, (1.0 + lobatto7_b) / 2.0 * (1.0 + lobatto7_a) / 2.0, lobatto7_wa * lobatto7_wb * (1.0 + lobatto7_a) / 8.0),
+    Point((1.0 - lobatto7_a) / 2.0, (1.0 + lobatto7_a) / 2.0,                            lobatto7_wa * lobatto7_we * (1.0 + lobatto7_a) / 8.0),
+    Point( 1.0 / 2.0,                0.0,                                                lobatto7_w0 * lobatto7_we / 8.0),
+    Point( 1.0 / 2.0,               (1.0 - lobatto7_b) / 2.0 * 1.0 / 2.0,                lobatto7_w0 * lobatto7_wb / 8.0),
+    Point( 1.0 / 2.0,               (1.0 - lobatto7_a) / 2.0 * 1.0 / 2.0,                lobatto7_w0 * lobatto7_wa / 8.0),
+    Point( 1.0 / 2.0,                1.0 / 4.0,                                          lobatto7_w0 * lobatto7_w0 / 8.0),
+    Point( 1.0 / 2.0,               (1.0 + lobatto7_a) / 2.0 * 1.0 / 2.0,                lobatto7_w0 * lobatto7_wa / 8.0),
+    Point( 1.0 / 2.0,               (1.0 + lobatto7_b) / 2.0 * 1.0 / 2.0,                lobatto7_w0 * lobatto7_wb / 8.0),
+    Point( 1.0 / 2.0,                1.0 / 2.0,                                          lobatto7_w0 * lobatto7_we / 8.0),
+    Point((1.0 + lobatto7_a) / 2.0,  0.0,                                                lobatto7_wa * lobatto7_we * (1.0 - lobatto7_a) / 8.0),
+    Point((1.0 + lobatto7_a) / 2.0, (1.0 - lobatto7_b) / 2.0 * (1.0 - lobatto7_a) / 2.0, lobatto7_wa * lobatto7_wb * (1.0 - lobatto7_a) / 8.0),
+    Point((1.0 + lobatto7_a) / 2.0, (1.0 - lobatto7_a) / 2.0 * (1.0 - lobatto7_a) / 2.0, lobatto7_wa * lobatto7_wa * (1.0 - lobatto7_a) / 8.0),
+    Point((1.0 + lobatto7_a) / 2.0,  1.0 / 2.0 * (1.0 - lobatto7_a) / 2.0,               lobatto7_wa * lobatto7_w0 * (1.0 - lobatto7_a) / 8.0),
+    Point((1.0 + lobatto7_a) / 2.0, (1.0 + lobatto7_a) / 2.0 * (1.0 - lobatto7_a) / 2.0, lobatto7_wa * lobatto7_wa * (1.0 - lobatto7_a) / 8.0),
+    Point((1.0 + lobatto7_a) / 2.0, (1.0 + lobatto7_b) / 2.0 * (1.0 - lobatto7_a) / 2.0, lobatto7_wa * lobatto7_wb * (1.0 - lobatto7_a) / 8.0),
+    Point((1.0 + lobatto7_a) / 2.0, (1.0 - lobatto7_a) / 2.0,                            lobatto7_wa * lobatto7_we * (1.0 - lobatto7_a) / 8.0),
+    Point((1.0 + lobatto7_b) / 2.0,  0.0,                                                lobatto7_wb * lobatto7_we * (1.0 - lobatto7_b) / 8.0),
+    Point((1.0 + lobatto7_b) / 2.0, (1.0 - lobatto7_b) / 2.0 * (1.0 - lobatto7_b) / 2.0, lobatto7_wb * lobatto7_wb * (1.0 - lobatto7_b) / 8.0),
+    Point((1.0 + lobatto7_b) / 2.0, (1.0 - lobatto7_a) / 2.0 * (1.0 - lobatto7_b) / 2.0, lobatto7_wb * lobatto7_wa * (1.0 - lobatto7_b) / 8.0),
+    Point((1.0 + lobatto7_b) / 2.0,  1.0 / 2.0 * (1.0 - lobatto7_b) / 2.0,               lobatto7_wb * lobatto7_w0 * (1.0 - lobatto7_b) / 8.0),
+    Point((1.0 + lobatto7_b) / 2.0, (1.0 + lobatto7_a) / 2.0 * (1.0 - lobatto7_b) / 2.0, lobatto7_wb * lobatto7_wa * (1.0 - lobatto7_b) / 8.0),
+    Point((1.0 + lobatto7_b) / 2.0, (1.0 + lobatto7_b) / 2.0 * (1.0 - lobatto7_b) / 2.0, lobatto7_wb * lobatto7_wb * (1.0 - lobatto7_b) / 8.0),
+    Point((1.0 + lobatto7_b) / 2.0, (1.0 - lobatto7_b) / 2.0,                            lobatto7_wb * lobatto7_we * (1.0 - lobatto7_b) / 8.0),
 }};
 } // namespace
 
@@ -163,11 +199,11 @@ REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_QUADRATIC, tri_quadratic);
 REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_CUBIC,     tri_cubic);
 REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_QUARTIC,   tri_quartic);
 REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_QUINTIC,   tri_quintic);
-REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_SEXTIC,    tri_collapsed_4x4);
-REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_SEPTIC,    tri_collapsed_5x5);
-REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_OCTIC,     tri_collapsed_5x5);
-REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_NONIC,     tri_collapsed_6x6);
-REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_DECIC,     tri_collapsed_6x6);
+REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_SEXTIC,    tri_collapsed_gauss4);
+REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_SEPTIC,    tri_collapsed_gauss5);
+REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_OCTIC,     tri_collapsed_gauss5);
+REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_NONIC,     tri_collapsed_lobatto7);
+REGISTER_SCHEME(DOMAIN_ISO_TRI, ORDER_DECIC,     tri_collapsed_lobatto7);
 } // namespace quadrature
 } // namespace math
 } // namespace fem
