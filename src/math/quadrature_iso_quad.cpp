@@ -38,6 +38,7 @@ constexpr std::array<Point, 9> quad_quartic{{
 // for degree 2n - 1, the 7-point Gauss-Lobatto rule for degree 11. Lobatto is
 // used for the highest orders because the 6-point Gauss-Legendre nodes have
 // no closed form in real radicals.
+
 // 4-point Gauss-Legendre rule on [-1, 1], exact for degree 7
 constexpr Precision gauss4_a  = fem::math::csqrt(3.0 / 7.0 - 2.0 / 7.0 * fem::math::csqrt(6.0 / 5.0));
 constexpr Precision gauss4_b  = fem::math::csqrt(3.0 / 7.0 + 2.0 / 7.0 * fem::math::csqrt(6.0 / 5.0));

@@ -79,6 +79,7 @@ constexpr std::array<Point, 7> tri_quintic{{
 // polynomial of total degree d exactly: 4-point Gauss-Legendre up to degree 6,
 // 5-point Gauss-Legendre up to degree 8 and 7-point Gauss-Lobatto up to degree
 // 10. Lobatto nodes at xi = 1 carry zero weight and are omitted.
+
 // 4-point Gauss-Legendre rule on [-1, 1], exact for degree 7
 constexpr Precision gauss4_a  = fem::math::csqrt(3.0 / 7.0 - 2.0 / 7.0 * fem::math::csqrt(6.0 / 5.0));
 constexpr Precision gauss4_b  = fem::math::csqrt(3.0 / 7.0 + 2.0 / 7.0 * fem::math::csqrt(6.0 / 5.0));
