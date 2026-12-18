@@ -2,42 +2,26 @@
  * @file quadrature_iso_wedge.cpp
  * @brief Registers quadrature schemes for the isoparametric wedge.
  *
+ * Wedge schemes are products of a triangle rule in (r, s) and a
+ * Gauss-Legendre rule along t; the triangle points vary fastest.
+ *
  * @see src/math/quadrature.h
+ * @see src/math/quadrature_rules.h
  */
 
 #include "quadrature.h"
+#include "quadrature_rules.h"
 
 namespace fem {
 namespace math {
 namespace quadrature {
 
-namespace {
-constexpr std::array<Point, 2> wedge_linear{{
-    Point(1.0 / 3.0, 1.0 / 3.0, -fem::math::csqrt(3.0) / 3.0, 1.0 / 2.0),
-    Point(1.0 / 3.0, 1.0 / 3.0,  fem::math::csqrt(3.0) / 3.0, 1.0 / 2.0),
-}};
+// Triangle rules in (r, s) extruded with Gauss-Legendre rules along t. The
+// super orders use one more line point than the in-plane degree requires.
+REGISTER_SCHEME(DOMAIN_ISO_WEDGE, ORDER_CONSTANT,        Scheme::extrude(triangle_1, gauss_legendre_2, 2));
+REGISTER_SCHEME(DOMAIN_ISO_WEDGE, ORDER_SUPER_LINEAR,    Scheme::extrude(triangle_1, gauss_legendre_2, 2));
+REGISTER_SCHEME(DOMAIN_ISO_WEDGE, ORDER_SUPER_QUADRATIC, Scheme::extrude(triangle_2, gauss_legendre_3, 2));
 
-constexpr Precision wedge_coord = fem::math::csqrt(0.6);
-constexpr Precision wedge_weight_lower = 5.0 / 9.0;
-constexpr Precision wedge_weight_middle = 8.0 / 9.0;
-
-constexpr std::array<Point, 9> wedge_quadratic{{
-    Point(1.0 / 6.0, 1.0 / 6.0, -wedge_coord, (1.0 / 6.0) * wedge_weight_lower),
-    Point(2.0 / 3.0, 1.0 / 6.0, -wedge_coord, (1.0 / 6.0) * wedge_weight_lower),
-    Point(1.0 / 6.0, 2.0 / 3.0, -wedge_coord, (1.0 / 6.0) * wedge_weight_lower),
-    Point(1.0 / 6.0, 1.0 / 6.0, 0.0, (1.0 / 6.0) * wedge_weight_middle),
-    Point(2.0 / 3.0, 1.0 / 6.0, 0.0, (1.0 / 6.0) * wedge_weight_middle),
-    Point(1.0 / 6.0, 2.0 / 3.0, 0.0, (1.0 / 6.0) * wedge_weight_middle),
-    Point(1.0 / 6.0, 1.0 / 6.0, wedge_coord, (1.0 / 6.0) * wedge_weight_lower),
-    Point(2.0 / 3.0, 1.0 / 6.0, wedge_coord, (1.0 / 6.0) * wedge_weight_lower),
-    Point(1.0 / 6.0, 2.0 / 3.0, wedge_coord, (1.0 / 6.0) * wedge_weight_lower),
-}};
-} // namespace
-
-REGISTER_SCHEME(DOMAIN_ISO_WEDGE, ORDER_CONSTANT, wedge_linear);
-REGISTER_SCHEME(DOMAIN_ISO_WEDGE, ORDER_SUPER_LINEAR, wedge_linear);
-REGISTER_SCHEME(DOMAIN_ISO_WEDGE, ORDER_SUPER_QUADRATIC, wedge_quadratic);
 } // namespace quadrature
 } // namespace math
 } // namespace fem
-
