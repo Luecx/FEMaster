@@ -1,3 +1,26 @@
+/**
+ * @file radiation.cpp
+ * @brief Implements Stefan-Boltzmann surface radiation and its consistent tangent.
+ *
+ * The outward heat flow
+ *
+ *     g_i = integral_Gamma epsilon sigma (T^4 - T_inf^4) N_i dGamma
+ *
+ * and its tangent
+ *
+ *     J_ij = integral_Gamma 4 epsilon sigma T^3 N_i N_j dGamma
+ *
+ * are integrated in the reference configuration at identical quadrature
+ * points. The surface selects a registered quadrature exact for the quartic
+ * law, so the tangent is the exact derivative of the discrete heat flow.
+ *
+ * @see Radiation
+ * @see model::SurfaceInterface::integrate_scalar_nonlinear
+ *
+ * @author Finn Eggers
+ * @date 18.12.2026
+ */
+
 #include "radiation.h"
 
 #include "../../core/logging.h"
@@ -6,100 +29,242 @@
 #include <algorithm>
 #include <cmath>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 namespace fem::bc {
 
+/**
+ * @brief Evaluates the effective radiation coefficient.
+ *
+ * The stored emissivity must lie in [0, 1], the ambient temperature must be a
+ * non-negative absolute temperature and the Stefan-Boltzmann constant must be
+ * positive. The caller's multiplier scales epsilon sigma and must be
+ * non-negative.
+ *
+ * @param scale Externally computed multiplier, e.g. an amplitude value.
+ * @return Validated effective coefficient c = scale * epsilon * sigma.
+ */
 Precision Radiation::coefficient(Precision scale) const {
-    logging::error(std::isfinite(emissivity_) && emissivity_ >= 0 && emissivity_ <= 1,
-        "RADIATION: emissivity must lie in [0,1]");
-    logging::error(std::isfinite(ambient_temperature_) && ambient_temperature_ >= 0,
-        "RADIATION: ambient temperature must be nonnegative Kelvin");
-    logging::error(std::isfinite(stefan_boltzmann_) && stefan_boltzmann_ > 0,
-        "RADIATION: Stefan-Boltzmann constant must be positive");
-    logging::error(std::isfinite(scale) && scale >= 0,
-        "RADIATION: amplitude must be finite and nonnegative");
+    // Effective coefficient including the caller's multiplier
     const Precision c = scale * emissivity_ * stefan_boltzmann_;
-    logging::error(std::isfinite(c), "RADIATION: invalid effective coefficient");
+
+    // Validate the stored physical parameters and the effective coefficient
+    logging::error(std::isfinite(emissivity_),
+        "RADIATION: emissivity must be finite");
+    logging::error(emissivity_ >= Precision(0) && emissivity_ <= Precision(1),
+        "RADIATION: emissivity must lie in [0,1]");
+    logging::error(std::isfinite(ambient_temperature_),
+        "RADIATION: ambient temperature must be finite");
+    logging::error(ambient_temperature_ >= Precision(0),
+        "RADIATION: ambient temperature must be non-negative Kelvin");
+    logging::error(std::isfinite(stefan_boltzmann_),
+        "RADIATION: Stefan-Boltzmann constant must be finite");
+    logging::error(stefan_boltzmann_ > Precision(0),
+        "RADIATION: Stefan-Boltzmann constant must be positive");
+    logging::error(std::isfinite(scale),
+        "RADIATION: amplitude must be finite");
+    logging::error(scale >= Precision(0),
+        "RADIATION: amplitude must be non-negative");
+    logging::error(std::isfinite(c),
+        "RADIATION: effective coefficient must be finite");
+
     return c;
 }
 
-void Radiation::assemble(const model::ModelData& data, const model::SystemDofs& dofs,
-                         const DynamicVector& temperature, DynamicVector& heat,
-                         TripletList& tangent, Precision scale, bool& physical) const {
-    logging::error(region_ != nullptr && data.positions_reference != nullptr,
-        "RADIATION: missing surface or reference positions");
-    logging::error(dofs.width() == 1 && dofs.nodes() == data.positions_reference->rows
-                && temperature.size() == dofs.size() && heat.size() == dofs.size(),
-        "RADIATION: inconsistent scalar thermal DOF map");
+/**
+ * @brief Assembles the outward radiative heat flow and its tangent.
+ *
+ * For every surface element the local temperatures T_e are gathered through
+ * the active DOF map. The surface integrates the law
+ *
+ *     q(T)  = c (T^4 - T_inf^4) = c (T - T_inf)(T + T_inf)(T^2 + T_inf^2),
+ *     q'(T) = 4 c T^3,
+ *
+ * where the factored difference avoids cancellation near equilibrium. Trial
+ * temperatures below zero are clamped to zero emission, which keeps the
+ * Newton globalization well defined, and are reported through physical.
+ *
+ * @param model_data     Compiled surfaces and reference nodal positions.
+ * @param system_dof_ids Scalar node-to-active-temperature equation mapping.
+ * @param temperature    Current temperatures in active DOF ordering.
+ * @param heat           Outward heat flow in active DOF ordering, accumulated.
+ * @param tangent        Sparse triplets receiving dg/dT.
+ * @param scale          Multiplier of epsilon sigma.
+ * @param physical       Set to false if any quadrature temperature is negative.
+ */
+void Radiation::assemble(
+    const model::ModelData&  model_data,
+    const model::SystemDofs& system_dof_ids,
+    const DynamicVector&     temperature,
+    DynamicVector&           heat,
+    TripletList&             tangent,
+    Precision                scale,
+    bool&                    physical
+) const {
+    // Validate the surface target, reference geometry and scalar DOF layout
+    logging::error(region_ != nullptr,
+        "RADIATION: target surface region is not set");
+    logging::error(model_data.positions_reference != nullptr,
+        "RADIATION: reference positions are not initialized");
+    logging::error(system_dof_ids.width() == 1,
+        "RADIATION: thermal DOF map must contain exactly one component");
+    logging::error(system_dof_ids.nodes() == model_data.positions_reference->rows,
+        "RADIATION: thermal DOF map does not match the nodal domain");
+    logging::error(temperature.size() == system_dof_ids.size(),
+        "RADIATION: temperature does not match the thermal DOF map");
+    logging::error(heat.size() == system_dof_ids.size(),
+        "RADIATION: heat flow does not match the thermal DOF map");
 
+    // A vanishing coefficient contributes nothing
     const Precision c = coefficient(scale);
-    if (c == 0) return;
+    if (c == Precision(0)) return;
+
+    // Stefan-Boltzmann law q(T) and its derivative q'(T)
     const Precision ambient = ambient_temperature_;
-    for (const Index id : region_->data()) {
-        logging::error(id >= 0 && id < static_cast<Index>(data.surfaces.size())
-                    && data.surfaces[id] != nullptr, "RADIATION: invalid surface ", id);
-        const auto& surface = *data.surfaces[id];
-        DynamicVector local_temperature(surface.n_nodes);
-        std::vector<Index> ids(surface.n_nodes);
-        for (Index i = 0; i < surface.n_nodes; ++i) {
-            const Index node = surface.nodes()[i];
-            logging::error(node >= 0 && node < dofs.nodes(),
-                "RADIATION: invalid surface node ", node);
-            ids[i] = dofs(node, 0);
-            logging::error(ids[i] >= 0, "RADIATION: thermally inactive surface node ", node);
-            local_temperature(i) = temperature(ids[i]);
+    const auto      law     = [&](Precision t) -> std::pair<Precision, Precision> {
+        if (t < Precision(0)) physical = false;
+        t = std::max(t, Precision(0));
+        return {
+            c * (t - ambient) * (t + ambient) * (t * t + ambient * ambient),
+            4 * c * t * t * t
+        };
+    };
+
+    for (const Index surface_id : region_->data()) {
+        // Validate the compiled surface before integrating over it
+        logging::error(surface_id >= 0 && surface_id < static_cast<Index>(model_data.surfaces.size()),
+            "RADIATION: surface ", surface_id, " is outside the compiled surface domain");
+
+        const auto& surface = model_data.surfaces[surface_id];
+        logging::error(surface != nullptr,
+            "RADIATION: surface ", surface_id, " is not initialized");
+
+        // Gather the active equations and local temperatures of the surface nodes
+        std::vector<Index> rows(surface->n_nodes);
+        DynamicVector      local_temperature(surface->n_nodes);
+        for (Index i = 0; i < surface->n_nodes; ++i) {
+            const Index node = surface->nodes()[i];
+            logging::error(node >= 0 && node < system_dof_ids.nodes(),
+                "RADIATION: surface references invalid node ", node);
+
+            rows[i] = system_dof_ids(node, 0);
+            logging::error(rows[i] >= 0,
+                "RADIATION: surface references thermally inactive node ", node);
+
+            local_temperature(i) = temperature(rows[i]);
         }
 
+        // Integrate the local heat flow and tangent over the reference surface
         DynamicVector local_heat;
         DynamicMatrix local_tangent;
-        surface.integrate_scalar_nonlinear(*data.positions_reference, local_temperature,
-            [&](Precision t) -> std::pair<Precision, Precision> {
-                if (t < 0) physical = false;
-                t = std::max(t, Precision(0));
-                // Factored difference avoids cancellation near equilibrium.
-                return {c * (t - ambient) * (t + ambient) * (t*t + ambient*ambient),
-                        4 * c * t*t*t};
-            }, local_heat, local_tangent);
-        logging::error(local_heat.allFinite() && local_tangent.allFinite(),
-            "RADIATION: nonfinite surface contribution");
-        for (Index i = 0; i < surface.n_nodes; ++i) {
-            heat(ids[i]) += local_heat(i);
-            for (Index j = 0; j < surface.n_nodes; ++j) {
-                if (local_tangent(i,j) != 0)
-                    tangent.emplace_back(ids[i], ids[j], local_tangent(i,j));
+        surface->integrate_scalar_nonlinear(
+            *model_data.positions_reference,
+            local_temperature,
+            law_degree,
+            law,
+            local_heat,
+            local_tangent);
+
+        // Validate the integrated local contribution
+        logging::error(local_heat.allFinite(),
+            "RADIATION: local heat flow contains NaN or Inf on surface ", surface_id);
+        logging::error(local_tangent.allFinite(),
+            "RADIATION: local tangent contains NaN or Inf on surface ", surface_id);
+
+        // Scatter the heat flow and append nonzero tangent entries
+        for (Index i = 0; i < surface->n_nodes; ++i) {
+            heat(rows[i]) += local_heat(i);
+            for (Index j = 0; j < surface->n_nodes; ++j) {
+                const Precision value = local_tangent(i, j);
+                if (value != Precision(0)) tangent.emplace_back(rows[i], rows[j], value);
             }
         }
     }
 }
 
-void Radiation::apply(model::ModelData& data, model::Field& load, TripletList* load_tangent,
-                      constraint::Equations&, const model::SystemDofs& dofs,
-                      TripletList&, Precision scale) {
-    logging::error(data.temperature_target != nullptr && load.components == 1
-                && load.domain == model::FieldDomain::NODE && load.rows == dofs.nodes(),
-        "RADIATION: requires a scalar thermal state and load field");
-    DynamicVector heat = DynamicVector::Zero(dofs.size());
-    TripletList tangent;
-    bool physical = true;
-    assemble(data, dofs, dofs.reduce(*data.temperature_target), heat, tangent, scale, physical);
-    logging::error(physical, "RADIATION: temperature must be nonnegative Kelvin");
-    // Its external heat input is minus the outward heat flow.
-    for (Index node = 0; node < dofs.nodes(); ++node) {
-        const Index i = dofs(node, 0);
-        if (i >= 0) load(node, 0) -= heat(i);
+/**
+ * @brief Applies radiation as a load at the current target temperature.
+ *
+ * The external heat input of radiation is the negative outward heat flow,
+ *
+ *     f_i -= g_i(T),
+ *
+ * and its load tangent is correspondingly -J. Constraint equations and the
+ * system matrix remain unchanged.
+ *
+ * @param model_data     Compiled surfaces, geometry and target temperature.
+ * @param load           Scalar nodal load modified in place.
+ * @param load_tangent   Optional triplets receiving -J.
+ * @param system_dof_ids Active temperature DOF numbering.
+ * @param scale          Multiplier of epsilon sigma.
+ */
+void Radiation::apply(
+    model::ModelData&        model_data,
+    model::Field&            load,
+    TripletList*             load_tangent,
+    constraint::Equations&,
+    const model::SystemDofs& system_dof_ids,
+    TripletList&,
+    Precision                scale
+) {
+    // Validate the scalar thermal state and load layout
+    logging::error(model_data.temperature_target != nullptr,
+        "RADIATION: target temperature is not initialized");
+    logging::error(load.domain == model::FieldDomain::NODE,
+        "RADIATION: target field must be a NODE field");
+    logging::error(load.components == 1,
+        "RADIATION: target field must have exactly one component");
+    logging::error(load.rows == system_dof_ids.nodes(),
+        "RADIATION: target field does not match the thermal DOF map");
+
+    // Outward heat flow and tangent at the current target temperature
+    DynamicVector heat     = DynamicVector::Zero(system_dof_ids.size());
+    TripletList   tangent;
+    bool          physical = true;
+    assemble(model_data,
+             system_dof_ids,
+             system_dof_ids.reduce(*model_data.temperature_target),
+             heat,
+             tangent,
+             scale,
+             physical);
+    logging::error(physical,
+        "RADIATION: temperature must be non-negative Kelvin");
+
+    // The external heat input is minus the outward heat flow
+    for (Index node = 0; node < system_dof_ids.nodes(); ++node) {
+        const Index row = system_dof_ids(node, 0);
+        if (row >= 0) load(node, 0) -= heat(row);
     }
-    if (load_tangent) {
-        for (const auto& entry : tangent)
-            load_tangent->emplace_back(entry.row(), entry.col(), -entry.value());
+
+    // The load tangent is correspondingly -J
+    if (load_tangent == nullptr) return;
+    for (const auto& entry : tangent) {
+        load_tangent->emplace_back(entry.row(), entry.col(), -entry.value());
     }
 }
 
+/**
+ * @brief Builds the diagnostic representation of the radiation condition.
+ *
+ * @return Human-readable target region, emissivity, ambient temperature,
+ *         Stefan-Boltzmann constant and optional amplitude.
+ */
 std::string Radiation::str() const {
     std::ostringstream os;
-    os << "RADIATION: target=SFSET " << (region_ ? region_->name : "?")
-       << ", emissivity=" << emissivity_ << ", ambient=" << ambient_temperature_
-       << ", sigma=" << stefan_boltzmann_;
+
+    // Report the nominal radiation parameters, before amplitude scaling
+    os << "RADIATION: target=SFSET "
+       << (region_ ? region_->name : std::string("?")) << " ("
+       << (region_ ? region_->size() : 0) << ")"
+       << ", emissivity=" << emissivity_
+       << ", ambient="    << ambient_temperature_
+       << ", sigma="      << stefan_boltzmann_;
+
+    // Optional amplitude reference
     if (amplitude_) os << ", amplitude=" << amplitude_->name;
+
     return os.str();
 }
 

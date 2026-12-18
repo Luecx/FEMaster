@@ -77,12 +77,17 @@ struct SurfaceInterface {
         const Field& node_coords,
         const ScalarField& field) const = 0;
 
-    // Integrate N f(T) and N N^T f'(T) with identical quadrature, where
-    // T is interpolated from the supplied local nodal values.
+    // Nonlinear scalar boundary laws q(T) such as radiation require the local
+    // integral N q(T) dGamma and its tangent N N^T q'(T) dGamma at identical
+    // quadrature points. T is interpolated from the local nodal values, law
+    // returns q(T) and q'(T), and law_degree is the polynomial degree of q.
     virtual void integrate_scalar_nonlinear(
-        const Field& node_coords, const DynamicVector& values,
+        const Field&                                                     node_coords,
+        const DynamicVector&                                             values,
+        Index                                                            law_degree,
         const std::function<std::pair<Precision, Precision>(Precision)>& law,
-        DynamicVector& residual, DynamicMatrix& tangent) const = 0;
+        DynamicVector&                                                   residual,
+        DynamicMatrix&                                                   tangent) const = 0;
 
     // Consistent nodal forces of surface loads in the configuration given by
     // node_coords. Results use surface-connectivity ordering with the three

@@ -87,8 +87,14 @@ struct Surface : public SurfaceInterface {
         const Vec3&               global,
         const StaticMatrix<N, 3>& node_coords) const = 0;
 
-    // Numerical integration scheme
+    // Polynomial order of the interpolation in natural coordinates
+    static constexpr Index interpolation_order = (N == 6 || N == 8) ? 2 : 1;
+
+    // Numerical integration scheme of ordinary surface loads
     virtual const math::quadrature::Quadrature& integration_scheme() const = 0;
+
+    // Registered scheme integrating natural-coordinate polynomials of the given degree
+    const math::quadrature::Quadrature& exact_integration_scheme(Index degree) const;
 
     // Interpolation and differential geometry
     template<int M>
@@ -128,15 +134,17 @@ struct Surface : public SurfaceInterface {
         const Field&    node_coords,
         const TenField& field) const override;
 
-    // Scalar-weighted shape-product integration used by mixed boundary operators
+    // Shape-product integration used by linear and nonlinear scalar boundary laws
     DynamicMatrix integrate_scalar_shape_matrix(
         const Field&       node_coords,
         const ScalarField& field) const override;
-
     void integrate_scalar_nonlinear(
-        const Field& node_coords, const DynamicVector& values,
+        const Field&                                                     node_coords,
+        const DynamicVector&                                             values,
+        Index                                                            law_degree,
         const std::function<std::pair<Precision, Precision>(Precision)>& law,
-        DynamicVector& residual, DynamicMatrix& tangent) const override;
+        DynamicVector&                                                   residual,
+        DynamicMatrix&                                                   tangent) const override;
 
     // Surface loads with their analytic derivative with respect to the nodal
     // positions. The tangent is the exact derivative of the quadrature-based

@@ -35,13 +35,18 @@ namespace quadrature {
  * @brief Enumerates polynomial orders supported by the quadrature collection.
  */
 enum Order {
-    ORDER_CONSTANT = 0,
-    ORDER_LINEAR = 1,
-    ORDER_QUADRATIC = 2,
-    ORDER_CUBIC = 3,
-    ORDER_QUARTIC = 4,
-    ORDER_QUINTIC = 5,
-    ORDER_SUPER_LINEAR = 1,
+    ORDER_CONSTANT        = 0,
+    ORDER_LINEAR          = 1,
+    ORDER_QUADRATIC       = 2,
+    ORDER_CUBIC           = 3,
+    ORDER_QUARTIC         = 4,
+    ORDER_QUINTIC         = 5,
+    ORDER_SEXTIC          = 6,
+    ORDER_SEPTIC          = 7,
+    ORDER_OCTIC           = 8,
+    ORDER_NONIC           = 9,
+    ORDER_DECIC           = 10,
+    ORDER_SUPER_LINEAR    = 1,
     ORDER_SUPER_QUADRATIC = 2,
 };
 
