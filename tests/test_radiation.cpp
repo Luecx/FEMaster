@@ -30,7 +30,8 @@ using namespace fem;
 /**
  * @brief Checks the integrated heat flow and tangent on every surface type.
  *
- * A uniform temperature must reproduce area * q(T) in total and vanish at the
+ * Heat flow and tangent are integrated as local shape-vector and shape-matrix
+ * fields, exactly as Radiation assembles them. A uniform temperature must reproduce area * q(T) in total and vanish at the
  * ambient temperature. For a nonuniform temperature the tangent must be
  * symmetric and match central finite differences of the heat flow.
  */
@@ -66,30 +67,42 @@ TEST(Radiation, UniformFluxAndConsistentTangent) {
         const Precision area      = surface.area(positions);
         const Precision reference = area * law(Precision(400)).first;
 
+        // Heat flow and tangent with T = N^T T_e interpolated at every quadrature point
+        const Index p         = surface.interpolation_order();
+        const auto  integrate = [&](const DynamicVector& nodal, DynamicVector& heat, DynamicMatrix& jacobian) {
+            const auto at = [&](const Vec2& local) { return surface.shape_function(local).dot(nodal); };
+            heat     = surface.integrate_scalar_shape_vector(positions,
+                [&](const Vec2& local, const Vec3&) { return law(at(local)).first; },
+                bc::Radiation::law_degree * p);
+            jacobian = surface.integrate_scalar_shape_matrix(positions,
+                [&](const Vec2& local, const Vec3&) { return law(at(local)).second; },
+                (bc::Radiation::law_degree - 1) * p);
+        };
+
         DynamicVector temperatures = DynamicVector::Constant(n, Precision(400));
         DynamicVector g;
         DynamicMatrix J;
 
         // Uniform temperature reproduces area * q(T) and area * q'(T)
-        surface.integrate_scalar_nonlinear(positions, temperatures, bc::Radiation::law_degree, law, g, J);
+        integrate(temperatures, g, J);
         EXPECT_NEAR(g.sum(), reference, tol * reference);
         EXPECT_NEAR(J.sum(), area * law(Precision(400)).second, tol * area * law(Precision(400)).second);
 
         // No exchange at the ambient temperature
         temperatures.setConstant(ambient);
-        surface.integrate_scalar_nonlinear(positions, temperatures, bc::Radiation::law_degree, law, g, J);
+        integrate(temperatures, g, J);
         EXPECT_NEAR(g.norm(), 0, tol * reference);
 
         // Heat flows into a surface colder than the environment
         temperatures.setConstant(Precision(250));
-        surface.integrate_scalar_nonlinear(positions, temperatures, bc::Radiation::law_degree, law, g, J);
+        integrate(temperatures, g, J);
         EXPECT_LT(g.sum(), 0);
 
         // Nonuniform temperature with a symmetric tangent
         for (Index i = 0; i < n; ++i) {
             temperatures(i) = Precision(320 + 11 * i);
         }
-        surface.integrate_scalar_nonlinear(positions, temperatures, bc::Radiation::law_degree, law, g, J);
+        integrate(temperatures, g, J);
         EXPECT_TRUE(J.isApprox(J.transpose(), tol));
 
         // Each tangent column matches central differences of the heat flow
@@ -99,9 +112,9 @@ TEST(Radiation, UniformFluxAndConsistentTangent) {
             DynamicMatrix unused;
 
             temperatures(i) += step;
-            surface.integrate_scalar_nonlinear(positions, temperatures, bc::Radiation::law_degree, law, plus, unused);
+            integrate(temperatures, plus, unused);
             temperatures(i) -= 2 * step;
-            surface.integrate_scalar_nonlinear(positions, temperatures, bc::Radiation::law_degree, law, minus, unused);
+            integrate(temperatures, minus, unused);
             temperatures(i) += step;
 
             EXPECT_TRUE(J.col(i).isApprox((plus - minus) / (2 * step), fd_tol));

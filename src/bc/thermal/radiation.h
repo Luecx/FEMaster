@@ -9,7 +9,8 @@
  * Newton iteration of the heat-transfer analysis.
  *
  * @see Convection
- * @see model::SurfaceInterface::integrate_scalar_nonlinear
+ * @see model::SurfaceInterface::integrate_scalar_shape_vector
+ * @see model::SurfaceInterface::integrate_scalar_shape_matrix
  *
  * @author Finn Eggers
  * @date 18.12.2026
