@@ -163,7 +163,7 @@ void register_dload(dsl::Registry& registry, Parser& parser) {
                 *collector = model._data->load_cols.get();
             }
             if (collector_name.empty() && keys.raw("OP") == "NEW")
-                parser.clear_conditions(bc::DLOAD);
+                parser.conditions().clear(bc::DLOAD);
         });
 
         // ---------------------------------------------------------------------
@@ -272,7 +272,7 @@ void register_dload(dsl::Registry& registry, Parser& parser) {
                     if (*collector) {
                         (*collector)->add(std::move(load));
                     } else {
-                        parser.select_collector_condition(bc::DLOAD, std::move(load));
+                        parser.conditions().select(bc::DLOAD, std::move(load));
                     }
                 })
             )
@@ -341,7 +341,7 @@ void register_dload(dsl::Registry& registry, Parser& parser) {
                         if (*collector) {
                             (*collector)->add(std::move(load));
                         } else {
-                            parser.modify_conditions(bc::DLOAD, identifier, {std::move(load)});
+                            parser.conditions().modify(bc::DLOAD, identifier, {std::move(load)});
                         }
                         return;
                     }
@@ -372,7 +372,7 @@ void register_dload(dsl::Registry& registry, Parser& parser) {
                         if (*collector) {
                             (*collector)->add(std::move(load));
                         } else {
-                            parser.modify_conditions(bc::DLOAD, identifier, {std::move(load)});
+                            parser.conditions().modify(bc::DLOAD, identifier, {std::move(load)});
                         }
                         return;
                     }
@@ -399,7 +399,7 @@ void register_dload(dsl::Registry& registry, Parser& parser) {
                         if (*collector) {
                             (*collector)->add(std::move(load));
                         } else {
-                            parser.modify_conditions(bc::DLOAD, identifier, {std::move(load)});
+                            parser.conditions().modify(bc::DLOAD, identifier, {std::move(load)});
                         }
                         return;
                     }

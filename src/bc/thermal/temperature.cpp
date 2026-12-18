@@ -287,4 +287,23 @@ std::string Temperature::str() const {
     return os.str();
 }
 
+/**
+ * @brief Checks whether another definition replaces this prescribed temperature on OP=MOD.
+ *
+ * A replacement must be a prescribed temperature on the same node, element or
+ * surface region. The temperature value is a replacement value.
+ *
+ * @param other      Incoming definition of the same condition family.
+ * @param identified True if an original input identifier selected this definition (unused).
+ * @return True if other occupies the same condition-history target.
+ */
+bool Temperature::same_target(const Condition& other, bool) const {
+    // Only another temperature on the same region replaces this one
+    const auto* temperature = dynamic_cast<const Temperature*>(&other);
+    return temperature
+        && (same_region(node_region_,    temperature->node_region_)
+         || same_region(element_region_, temperature->element_region_)
+         || same_region(surface_region_, temperature->surface_region_));
+}
+
 } // namespace fem::bc

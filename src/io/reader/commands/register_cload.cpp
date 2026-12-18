@@ -144,7 +144,7 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
                 *collector = model._data->load_cols.get();
             }
             if (collector_name.empty() && keys.raw("OP") == "NEW")
-                parser.clear_conditions(bc::CLOAD);
+                parser.conditions().clear(bc::CLOAD);
         });
 
         // ---------------------------------------------------------------------
@@ -174,7 +174,7 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
                     if (*collector) {
                         (*collector)->add(std::move(load));
                     } else {
-                        parser.select_collector_condition(bc::CLOAD, std::move(load));
+                        parser.conditions().select(bc::CLOAD, std::move(load));
                     }
                     continue;
                 }
@@ -193,7 +193,7 @@ void register_cload(dsl::Registry& registry, Parser& parser) {
             }
 
             if (persistent && !*collector) {
-                parser.modify_conditions(bc::CLOAD, identifier, std::move(replacements));
+                parser.conditions().modify(bc::CLOAD, identifier, std::move(replacements));
             }
         };
 

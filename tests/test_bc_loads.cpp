@@ -245,20 +245,20 @@ TEST(BC_Loads, ParserMatchesOnlySelectedIdentifierAndComponent) {
     other_dof->values_    = Vec6(NAN, NAN, NAN, NAN, NAN, NAN);
     other_dof->values_[1] = 300;
 
-    parser.add_condition(bc::CLOAD, original,   "NSET:A");
-    parser.add_condition(bc::CLOAD, unrelated,  "NSET:B");
-    parser.add_condition(bc::CLOAD, other_dof,  "NSET:A");
+    parser.conditions().add(bc::CLOAD, original,   "NSET:A");
+    parser.conditions().add(bc::CLOAD, unrelated,  "NSET:B");
+    parser.conditions().add(bc::CLOAD, other_dof,  "NSET:A");
 
     auto replacement = std::make_shared<bc::CLoad>(*original);
     replacement->values_[0] = 200;
-    parser.modify_conditions(bc::CLOAD, "NSET:A", {replacement});
+    parser.conditions().modify(bc::CLOAD, "NSET:A", {replacement});
 
-    EXPECT_FALSE(parser.conditions().contains(bc::CLOAD, original));
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, unrelated));
-    EXPECT_TRUE(parser.conditions().contains(bc::CLOAD, other_dof));
+    EXPECT_FALSE(parser.conditions().target().contains(bc::CLOAD, original));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, unrelated));
+    EXPECT_TRUE(parser.conditions().target().contains(bc::CLOAD, other_dof));
 
-    parser.clear_conditions(bc::CLOAD);
-    EXPECT_TRUE(parser.conditions().get(bc::CLOAD).empty());
+    parser.conditions().clear(bc::CLOAD);
+    EXPECT_TRUE(parser.conditions().target().get(bc::CLOAD).empty());
 }
 
 TEST(BC_Loads, CLoadAdditiveOverlap) {

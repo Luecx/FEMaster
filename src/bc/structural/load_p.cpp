@@ -154,4 +154,20 @@ std::string PLoad::str() const {
     return os.str();
 }
 
+/**
+ * @brief Checks whether another definition replaces this pressure load on OP=MOD.
+ *
+ * A replacement must be a pressure load on the same surface region. The
+ * pressure magnitude and amplitude are replacement values.
+ *
+ * @param other      Incoming definition of the same condition family.
+ * @param identified True if an original input identifier selected this definition (unused).
+ * @return True if other occupies the same condition-history target.
+ */
+bool PLoad::same_target(const Condition& other, bool) const {
+    // Only another pressure on the same surface replaces this one
+    const auto* load = dynamic_cast<const PLoad*>(&other);
+    return load && same_region(region_, load->region_);
+}
+
 } // namespace fem::bc

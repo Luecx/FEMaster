@@ -82,7 +82,7 @@ void register_support(fem::io::dsl::Registry& registry, Parser& parser) {
             if (!name.empty()) {
                 *collector = model._data->supp_cols.activate(name);
             } else if (keys.raw("OP") == "NEW") {
-                parser.clear_conditions(bc::SUPPORT);
+                parser.conditions().clear(bc::SUPPORT);
             }
         });
 
@@ -118,7 +118,7 @@ void register_support(fem::io::dsl::Registry& registry, Parser& parser) {
                             if (*collector) {
                                 (*collector)->add(std::move(support));
                             } else {
-                                parser.select_collector_condition(bc::SUPPORT, std::move(support));
+                                parser.conditions().select(bc::SUPPORT, std::move(support));
                             }
                         }
                     }

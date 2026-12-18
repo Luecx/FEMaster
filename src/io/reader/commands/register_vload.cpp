@@ -104,7 +104,7 @@ void register_vload(dsl::Registry& registry, Parser& parser) {
                 parser.activate_load_collector(collector_name);
                 *collector = model._data->load_cols.get();
             } else if (keys.raw("OP") == "NEW") {
-                parser.clear_conditions(bc::VLOAD);
+                parser.conditions().clear(bc::VLOAD);
             }
         });
 
@@ -137,7 +137,7 @@ void register_vload(dsl::Registry& registry, Parser& parser) {
                     if (*collector) {
                         (*collector)->add(std::move(load));
                     } else {
-                        parser.select_collector_condition(bc::VLOAD, std::move(load));
+                        parser.conditions().select(bc::VLOAD, std::move(load));
                     }
                 })
             )

@@ -407,4 +407,20 @@ std::string Convection::str() const {
     return os.str();
 }
 
+/**
+ * @brief Checks whether another definition replaces this convection condition on OP=MOD.
+ *
+ * A replacement must be a convection condition on the same surface region.
+ * Film coefficient, sink temperature and amplitude are replacement values.
+ *
+ * @param other      Incoming definition of the same condition family.
+ * @param identified True if an original input identifier selected this definition (unused).
+ * @return True if other occupies the same condition-history target.
+ */
+bool Convection::same_target(const Condition& other, bool) const {
+    // Only another convection on the same surface replaces this one
+    const auto* convection = dynamic_cast<const Convection*>(&other);
+    return convection && same_region(region_, convection->region_);
+}
+
 } // namespace fem::bc

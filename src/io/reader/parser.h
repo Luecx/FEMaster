@@ -23,14 +23,13 @@
 
 #pragma once
 
-#include "../../bc/condition_state.h"
+#include "../../bc/condition_history.h"
 #include "../../core/types_num.h"
 #include "../../loadcase/loadcase.h"
 #include "../dsl/deck.h"
 #include "../dsl/registry.h"
 #include "../writer/writers.h"
 
-#include <array>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -82,18 +81,9 @@ struct DocOptions {
  * crosses from sparse Part/Instance topology to dense assembly storage. No
  * command activation state is stored in the DSL registry.
  *
- * Input-condition history is resolved here, not in ConditionState. Each
- * history family has two identifier maps tracking inherited and current names
- * to one or more physical Condition pointers. Input identifiers are never
- * stored on Condition objects. One CLOAD may create multiple physical pointers
- * when nodes use different TRANSFORM coordinate systems.
- * The parser resolves MOD using the original source and DOF. Inherited and
- * current-step identifiers are kept separately; step-owned ConditionState
- * containers hold active physical pointers.
- *
- * Named collectors hold reusable definitions independently of direct history.
- * The reader selects them into the current target state and tracks temporary
- * activation for automatic removal from the following target state.
+ * Condition history is owned by a bc::ConditionHistory. The parser only drives
+ * its step lifecycle from begin_loadcase() and end_loadcase(); commands edit it
+ * through conditions().
  */
 /**
  * Step syntax is a scope; its procedure constructs the actual load case.
@@ -122,22 +112,8 @@ class Parser {
     Index                   next_loadcase_id_ = 1;
     StepState               step_state_;
 
-    // Only the final successful target is carried between steps. The working
-    // identifier generations belong to the currently parsed step; perturbation
-    // edits are discarded rather than restored to shared physical objects.
-    using IdentifierMap = std::unordered_map<std::string, std::vector<bc::Condition::Ptr>>;
-
-    bc::ConditionState committed_conditions_;
-    bc::ConditionState pending_conditions_;
-    std::array<IdentifierMap, bc::N_CONDITION_FAMILIES> committed_identifiers_;
-    std::array<IdentifierMap, bc::N_CONDITION_FAMILIES> inherited_conditions_;
-    std::array<IdentifierMap, bc::N_CONDITION_FAMILIES> current_conditions_;
-
-    // Collectors are per-step selections. Their previous contributions remain
-    // in the frozen initial state but are omitted from the next target until
-    // explicitly selected again.
-    std::vector<std::pair<bc::ConditionFamily, bc::Condition::Ptr>> selected_conditions_;
-    std::vector<std::pair<bc::ConditionFamily, bc::Condition::Ptr>> committed_collector_conditions_;
+    // Initial, target and committed condition states with input identifiers
+    bc::ConditionHistory conditions_;
 
     // Actual final external loading of the last committed structural static
     // state. Unlike mutable input definitions, this also retains prior
@@ -178,21 +154,9 @@ public:
     StepState& step_state();
     const StepState& step_state() const;
 
-    // Conditions are step-owned; input identities and pending definitions remain here.
-    bc::ConditionState&       conditions();
-    const bc::ConditionState& conditions() const;
-
-    // MOD replaces one complete logical source/DOF group. Compatible physical
-    // fragments retain their start values; changed bases keep both histories.
-    void add_condition    (bc::ConditionFamily family, bc::Condition::Ptr condition,
-                            const std::string& identifier = {});
-    void modify_conditions(bc::ConditionFamily family, const std::string& identifier,
-                            std::vector<bc::Condition::Ptr> replacements);
-    void clear_conditions (bc::ConditionFamily family);
-
-    // Select a reusable collector definition for the current analysis only.
-    // Repeated selection of the same pointer and family is idempotent.
-    void select_collector_condition(bc::ConditionFamily family, bc::Condition::Ptr condition);
+    // Condition history edited by BOUNDARY, CLOAD, ... and the collector commands
+          bc::ConditionHistory& conditions()       { return conditions_; }
+    const bc::ConditionHistory& conditions() const { return conditions_; }
 
     // Activate an explicitly named definition target; never create implicit collectors
     std::string activate_load_collector(const std::string& name);

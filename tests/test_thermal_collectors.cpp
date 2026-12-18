@@ -143,7 +143,7 @@ BC,MIXED
 
         // Collector selection must not persist to an unselected analysis or
         // change direct input history. Family membership is independently kept.
-        const auto& conditions = parser.conditions();
+        const auto& conditions = parser.conditions().target();
         EXPECT_EQ(conditions.get(bc::TEMPERATURE).size(), 1u);
         EXPECT_EQ(conditions.get(bc::CFLUX).size(), mixed ? 2u : 1u);
         EXPECT_EQ(conditions.get(bc::HEAT_FLUX).size(), mixed ? 2u : 0u);

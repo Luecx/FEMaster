@@ -146,4 +146,21 @@ std::string VLoad::str() const {
     return os.str();
 }
 
+/**
+ * @brief Checks whether another definition replaces this volume load on OP=MOD.
+ *
+ * A replacement must be a volume load on the same element region with the
+ * same component mask. Magnitudes and amplitude are replacement values.
+ *
+ * @param other      Incoming definition of the same condition family.
+ * @param identified True if an original input identifier selected this definition (unused).
+ * @return True if other occupies the same condition-history target.
+ */
+bool VLoad::same_target(const Condition& other, bool) const {
+    // Only another volume load on the same elements and mask replaces this one
+    const auto* load = dynamic_cast<const VLoad*>(&other);
+    return load && same_region(region_, load->region_)
+                && same_mask  (values_, load->values_);
+}
+
 } // namespace fem::bc

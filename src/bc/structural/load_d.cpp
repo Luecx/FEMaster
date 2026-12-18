@@ -173,4 +173,21 @@ std::string DLoad::str() const {
     return os.str();
 }
 
+/**
+ * @brief Checks whether another definition replaces this distributed surface load on OP=MOD.
+ *
+ * A replacement must be a distributed load on the same surface region with
+ * the same component mask. Magnitudes and amplitude are replacement values.
+ *
+ * @param other      Incoming definition of the same condition family.
+ * @param identified True if an original input identifier selected this definition (unused).
+ * @return True if other occupies the same condition-history target.
+ */
+bool DLoad::same_target(const Condition& other, bool) const {
+    // Only another distributed load on the same surface and mask replaces this one
+    const auto* load = dynamic_cast<const DLoad*>(&other);
+    return load && same_region(region_, load->region_)
+                && same_mask  (values_, load->values_);
+}
+
 } // namespace fem::bc

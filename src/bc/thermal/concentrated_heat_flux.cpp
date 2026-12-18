@@ -84,4 +84,20 @@ std::string ConcentratedHeatFlux::str() const {
     return os.str();
 }
 
+/**
+ * @brief Checks whether another definition replaces this concentrated heat flux on OP=MOD.
+ *
+ * A replacement must be a concentrated heat flux on the same node region.
+ * Magnitude and amplitude are replacement values.
+ *
+ * @param other      Incoming definition of the same condition family.
+ * @param identified True if an original input identifier selected this definition (unused).
+ * @return True if other occupies the same condition-history target.
+ */
+bool ConcentratedHeatFlux::same_target(const Condition& other, bool) const {
+    // Only another concentrated heat flux on the same nodes replaces this one
+    const auto* flux = dynamic_cast<const ConcentratedHeatFlux*>(&other);
+    return flux && same_region(region_, flux->region_);
+}
+
 } // namespace fem::bc

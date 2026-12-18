@@ -118,7 +118,7 @@ void register_dsload(fem::io::dsl::Registry& registry, Parser& parser) {
                 *collector = model._data->load_cols.get();
             }
             if (collector_name.empty() && keys.raw("OP") == "NEW")
-                parser.clear_conditions(bc::DSLOAD);
+                parser.conditions().clear(bc::DSLOAD);
         });
 
         // NaN marks omitted direction components so pressure can reject them.
@@ -156,7 +156,7 @@ void register_dsload(fem::io::dsl::Registry& registry, Parser& parser) {
                     if (*collector) {
                         (*collector)->add(std::move(load));
                     } else {
-                        parser.modify_conditions(bc::DSLOAD, "SURFACE:" + surface + ":" + type, {std::move(load)});
+                        parser.conditions().modify(bc::DSLOAD, "SURFACE:" + surface + ":" + type, {std::move(load)});
                     }
                 })
             )
