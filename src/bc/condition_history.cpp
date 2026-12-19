@@ -12,9 +12,6 @@
 
 #include "../core/logging.h"
 
-#include <algorithm>
-#include <iterator>
-
 namespace fem::bc {
 
 /**
@@ -25,18 +22,17 @@ namespace fem::bc {
  * editable sources but not in the initial state. Collector selections of the
  * previous step stay initial-only and must be selected again.
  *
- * The sources are saved so that discard() can restore them.
+ * The source maps are unchanged; stopped and started are empty between steps.
  */
 void ConditionHistory::begin() {
     logging::error(!in_step_,
         "ConditionHistory: nested steps are not supported");
 
-    // Save the sources and freeze the start state
-    rollback_sources_ = sources_;
-    initial_          = committed_;
+    // Freeze the start state without copying any logical sources
+    initial_ = committed_;
 
     // Start with an empty, not yet finalized collector selection
-    selected_.clear();
+    selected_     = {};
     in_step_      = true;
     finalized_    = false;
     target_dirty_ = true;
@@ -62,26 +58,37 @@ void ConditionHistory::finalize() {
  * @brief Accepts the step target after a successful analysis.
  *
  * The target becomes the committed state and thereby the initial state of the
- * next step. Collector selections that were newly activated in this step stay
- * visible between steps. All sources are now inherited, so a later OP=NEW
- * removes them.
+ * next step. Conditions contributed only by selections stay visible between
+ * steps. All surviving sources become continued, so a later OP=NEW removes
+ * them.
  */
 void ConditionHistory::commit() {
     logging::error(in_step_,
         "ConditionHistory: commit requires an active step");
 
-    // The successful target starts the next step
-    committed_          = target();
-    committed_selected_ = std::move(activated_);
+    // The successful target starts the next step.
+    committed_ = target();
 
-    // Every remaining source is inherited by the next step
-    for (auto& family : sources_) {
-        for (auto& [source, definition] : family) definition.inherited = true;
+    // All surviving sources become continued in the next step.
+    for (Index family = 0; family < N_CONDITION_FAMILIES; ++family) {
+        continued_sources_[family].merge(started_sources_[family]);
+        stopped_sources_[family].clear();
     }
 
-    // Release the step-local state
-    rollback_sources_ = {};
-    selected_.clear();
+    // Only conditions contributed exclusively by selections remain visible
+    // between steps. A direct source must not acquire a second lifetime.
+    committed_selected_ = finalized_ ? std::move(selected_) : ConditionState{};
+    for (Index family = 0; family < N_CONDITION_FAMILIES; ++family) {
+        const auto condition_family = static_cast<ConditionFamily>(family);
+        if (committed_selected_.get(condition_family).empty()) continue;
+        for (const auto& [source, conditions] : continued_sources_[family]) {
+            for (const auto& condition : conditions) {
+                committed_selected_.remove(condition_family, condition);
+            }
+        }
+    }
+
+    selected_     = {};
     in_step_      = false;
     finalized_    = false;
     target_dirty_ = true;
@@ -98,12 +105,13 @@ void ConditionHistory::discard() {
     logging::error(in_step_,
         "ConditionHistory: discard requires an active step");
 
-    // Restore the root-level sources from before begin()
-    sources_          = std::move(rollback_sources_);
-    rollback_sources_ = {};
+    // Restore the original sources and discard the step-local replacements.
+    for (Index family = 0; family < N_CONDITION_FAMILIES; ++family) {
+        continued_sources_[family].merge(stopped_sources_[family]);
+        started_sources_[family].clear();
+    }
 
-    // Release the step-local state
-    selected_.clear();
+    selected_     = {};
     in_step_      = false;
     finalized_    = false;
     target_dirty_ = true;
@@ -142,10 +150,17 @@ void ConditionHistory::modify(ConditionFamily    family,
             "ConditionHistory: cannot modify with a null condition");
     }
 
-    // Replace the complete source including all of its physical fragments
-    sources_[family].insert_or_assign(source, Definition{
-        std::move(replacements), !in_step_
-    });
+    if (in_step_) {
+        // Preserve the original source for rollback, if it has not already
+        // been stopped. Further modifications replace only the started entry.
+        auto original = continued_sources_[family].extract(source);
+        if (!original.empty()) {
+            stopped_sources_[family].insert(std::move(original));
+        }
+        started_sources_[family].insert_or_assign(source, std::move(replacements));
+    } else {
+        continued_sources_[family].insert_or_assign(source, std::move(replacements));
+    }
     target_dirty_ = true;
 }
 
@@ -159,10 +174,10 @@ void ConditionHistory::modify(ConditionFamily    family,
  * @param family Condition family to clear.
  */
 void ConditionHistory::clear(ConditionFamily family) {
-    // Erase inherited sources only
-    auto& sources = sources_[family];
-    for (auto it = sources.begin(); it != sources.end();) {
-        it = it->second.inherited ? sources.erase(it) : std::next(it);
+    if (in_step_) {
+        stopped_sources_[family].merge(continued_sources_[family]);
+    } else {
+        continued_sources_[family].clear();
     }
     target_dirty_ = true;
 }
@@ -180,11 +195,9 @@ void ConditionHistory::select(ConditionFamily family, Condition::Ptr condition) 
     logging::error(condition != nullptr,
         "ConditionHistory: cannot select a null condition");
 
-    // Deduplicate (family, pointer) pairs; a finalized target must be rebuilt
-    Selection selection{family, std::move(condition)};
-    if (std::find(selected_.begin(), selected_.end(), selection) == selected_.end()) {
-        selected_.push_back(std::move(selection));
-        if (in_step_ && finalized_) target_dirty_ = true;
+    // ConditionState deduplicates pointers within each family.
+    if (selected_.add(family, std::move(condition)) && in_step_ && finalized_) {
+        target_dirty_ = true;
     }
 }
 
@@ -194,34 +207,31 @@ void ConditionHistory::select(ConditionFamily family, Condition::Ptr condition) 
  * The target is the union of all source fragments and the applicable
  * collector selections. Between steps these are the selections of the last
  * committed step; inside a step only the finalized selections of this step.
- * Selections that are inserted here for the first time inside a step are
- * recorded as activated for commit().
+ * Selection-only conditions are determined at commit(), not cached here.
  *
  * @return Physical target state of the current step or of the next step.
  */
 const ConditionState& ConditionHistory::target() const {
     if (!target_dirty_) return target_;
 
-    // Flatten all source fragments into the target
+    // Only continued and started sources participate in the target.
     target_ = ConditionState{};
-    activated_.clear();
     for (Index family = 0; family < N_CONDITION_FAMILIES; ++family) {
-        for (const auto& [source, definition] : sources_[family]) {
-            for (const auto& condition : definition.conditions) {
-                target_.add(static_cast<ConditionFamily>(family), condition);
+        const auto condition_family = static_cast<ConditionFamily>(family);
+        for (const auto* sources : {&continued_sources_, &started_sources_}) {
+            for (const auto& [source, conditions] : (*sources)[family]) {
+                for (const auto& condition : conditions) {
+                    target_.add(condition_family, condition);
+                }
             }
         }
-    }
 
-    // Between steps the accepted selections remain visible. Within a step,
-    // only explicitly finalized selections participate in the target.
-    if (!in_step_ || finalized_) {
-        const auto& selections = in_step_ ? selected_ : committed_selected_;
-        for (const auto& [family, condition] : selections) {
-            // A selection already present as a direct source must not
-            // acquire a second, independent lifetime.
-            if (target_.add(family, condition) && in_step_) {
-                activated_.emplace_back(family, condition);
+        // Between steps the accepted selections remain visible. Within a step,
+        // only explicitly finalized selections participate in the target.
+        if (!in_step_ || finalized_) {
+            const auto& selections = in_step_ ? selected_ : committed_selected_;
+            for (const auto& condition : selections.get(condition_family)) {
+                target_.add(condition_family, condition);
             }
         }
     }
