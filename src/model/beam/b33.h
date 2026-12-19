@@ -5,8 +5,8 @@
  * The beam subsystem uses B33 for linear elastic stiffness, consistent mass,
  * initial-stress geometric stiffness and element-nodal stress/strain recovery.
  * Common section frames and reference-state validation belong to BeamElement.
- * Linear operators accept an omitted base or an explicit zero-valued base;
- * a finite-rotation nonlinear equilibrium formulation remains unsupported.
+ * A corotational finite-rotation elastic formulation supplies the residual and
+ * its consistent tangent, while retaining the classical reference mass.
  *
  * @see B33
  * @see BeamElement
@@ -30,9 +30,9 @@ namespace model {
  * Prestress is derived directly from the supplied nodal displacement field;
  * no integration-point force/stress scratch field is required.
  *
- * A fully consistent finite-rotation nonlinear beam residual is not implemented
- * by B33, so nonlinear tangent evaluation remains intentionally unsupported in
- * the common `BeamElement` base.
+ * The corotational formulation removes rigid-body motion, uses Euler-Bernoulli
+ * bending in the rotating chord frame and retains the distinct centroid,
+ * shear point and reference point of the section.
  */
 struct B33 : BeamElement<2> {
     B33(Index elem_id, std::array<Index, 2> node_ids_in)
@@ -188,164 +188,60 @@ struct B33 : BeamElement<2> {
     }
     DynamicVector    integration_weights()  override { return DynamicVector::Ones(2); }
 
+    using Vec12 = StaticVector<12>;
+    using Mat12 = StaticMatrix<12, 12>;
+
+    MapMatrix evaluate(
+        Precision* tangent, Precision* geometric_tangent, NodeData* internal_force,
+        const Field* target_displacement, const Field* target_temperature,
+        const Field* base_displacement, const Field* base_temperature,
+        bool update_state
+    ) override;
+
     void compute_stress_strain(
-        FieldView    strain,
-        FieldView    stress,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        Precision    zeta,
-        const Field* base_displacement,
+        FieldView strain, FieldView stress, const Field& target_displacement,
+        const Field* target_temperature, Precision zeta,
+        const Field* base_displacement, const Field* base_temperature
+    ) override;
+
+    bool compute_section_forces(
+        Field& section_forces, Field& section_moments,
+        const Field& target_displacement, const Field* target_temperature,
+        const Field* base_displacement = nullptr,
+        const Field* base_temperature = nullptr
+    ) override;
+
+    Mat12 stiffness_geom_impl(
+        const Field& target_displacement, const Field* target_temperature,
         const Field* base_temperature
-    ) override {
-        (void) zeta;
-        this->validate_stress_views(strain, stress);
+    ) override;
 
-        (void) base_temperature;
-        // Linear recovery accepts both representations of the reference state,
-        // matching the tangent and section-force evaluation of the same beam.
-        validate_reference_base_displacement(base_displacement);
-        const Precision E = get_elasticity()->youngs;
-        const Precision A = get_profile()->area_;
-        const Precision L = length();
+private:
+    // Six basic deformational coordinates:
+    // centroid extension, twist, end bending angles y0/y1 and z0/z1.
+    struct BasicState {
+        Vec6 d = Vec6::Zero();
+        StaticMatrix<6, 12> B = StaticMatrix<6, 12>::Zero();
+        std::array<Mat12, 6> H;
+    };
+    struct MechanicalState {
+        Vec12 force = Vec12::Zero();
+        Mat12 tangent = Mat12::Zero();
+        Mat12 geometric_increment = Mat12::Zero();
+    };
 
-        StaticMatrix<12, 1> u_global;
-        for (Index i = 0; i < 2; ++i) {
-            Vec6 ug = target_displacement.row_vec6(this->nodes()[i]);
-            for (Index d = 0; d < 6; ++d) u_global(6 * i + d) = ug(d);
-        }
+    Vec12 element_displacement(const Field* field) const;
+    Mat3 reference_section_frame(bool principal);
+    BasicState basic_state(const Vec12& q);
+    StaticMatrix<6, 6> basic_stiffness();
+    Precision thermal_extension(const Field* temperature);
+    MechanicalState linearized_state(
+        const Vec12& q0, const Vec12& q,
+        const Field* base_temperature, const Field* target_temperature,
+        bool with_tangent, bool with_force, bool with_geometric
+    );
 
-        StaticMatrix<12, 12> T = transformation();
-        StaticMatrix<12, 1> u_local = T * u_global;
-
-        const Precision axial_strain = (u_local(6) - u_local(0)) / L;
-
-        // Thermal expansion enters the axial constitutive response through
-        //
-        //     epsilon_mech = epsilon - alpha (T - T0).
-        //
-        // The two-node beam uses the mean nodal temperature.
-        Precision thermal_strain = Precision(0);
-        auto material = get_material();
-        if (target_temperature && material->has_thermal_expansion()) {
-            const Precision T0    = material->get_thermal_zero_temperature();
-            const Precision alpha = material->get_thermal_expansion();
-
-            Precision temperature = Precision(0);
-            for (Index node = 0; node < 2; ++node) {
-                temperature += (*target_temperature)(this->node_ids[node], 0);
-            }
-            temperature *= Precision(0.5);
-            thermal_strain = alpha * (temperature - T0);
-        }
-
-        const Precision axial_force = E * A * (axial_strain - thermal_strain);
-
-        // Axial strain and force are constant; write them at both recovery IPs
-        for (Index ip = 0; ip < num_ip(); ++ip) {
-            for (Index component = 0; component < 6; ++component) {
-                if (strain) strain(ip, component) = component == 0 ? axial_strain : Precision(0);
-                if (stress) stress(ip, component) = component == 0 ? axial_force  : Precision(0);
-            }
-        }
-    }
-
-    /**
-     * Builds the classical beam-column geometric stiffness from the supplied
-     * displacement state.
-     *
-     * The axial prestress is recovered locally as
-     *
-     *     Delta N = EA [(u2_x - u1_x) / L
-     *                  - epsilon_th(T) + epsilon_th(T0)]
-     *
-     * in the beam principal frame. The resulting initial-stress matrix is then
-     * rotated back to global element coordinates. No global integration-point
-     * stress/resultant field is required.
-     *
-     * @param target_displacement Global target displacement from u0 = 0.
-     * @param target_temperature Target temperature state T.
-     * @param base_temperature Base temperature state T0.
-     * @return Global twelve-by-twelve geometric stiffness matrix.
-     */
-    StaticMatrix<12, 12> stiffness_geom_impl(
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_temperature
-    ) override {
-        const StaticMatrix<12, 12> T = transformation();
-        const Precision L = length();
-
-        StaticVector<12> u_global;
-        for (Index node = 0; node < 2; ++node) {
-            const Vec6 u = target_displacement.row_vec6(node_ids[node]);
-            for (Index dof = 0; dof < 6; ++dof) {
-                u_global(6 * node + dof) = u(dof);
-            }
-        }
-
-        const StaticVector<12> u_local = T * u_global;
-
-        auto material = get_material();
-        const auto thermal_strain = [&](const Field* temperature_field) {
-            if (!temperature_field || !material->has_thermal_expansion()) {
-                return Precision(0);
-            }
-
-            const Precision T0    = material->get_thermal_zero_temperature();
-            const Precision alpha = material->get_thermal_expansion();
-
-            Precision temperature = Precision(0);
-            for (Index node = 0; node < 2; ++node) {
-                temperature += (*temperature_field)(this->node_ids[node], 0);
-            }
-
-            temperature *= Precision(0.5);
-            return alpha * (temperature - T0);
-        };
-
-        const Precision N_axial =
-            get_elasticity()->youngs * get_profile()->area_
-            * ((u_local(6) - u_local(0)) / L
-             - thermal_strain(target_temperature)
-             + thermal_strain(base_temperature));
-
-        if (std::abs(N_axial) <= std::numeric_limits<Precision>::epsilon()) {
-            return StaticMatrix<12, 12>::Zero();
-        }
-
-        const Precision L2 = L * L;
-        const Precision f  = N_axial / (Precision(30) * L);
-
-        Eigen::Matrix<Precision, 4, 4> Kg41;
-        Eigen::Matrix<Precision, 4, 4> Kg42;
-        Kg41 <<
-             36.0    ,  3.0 * L , -36.0    ,  3.0 * L,
-              3.0 * L,  4.0 * L2, -3.0 * L, -1.0 * L2,
-            -36.0    , -3.0 * L ,  36.0    , -3.0 * L,
-              3.0 * L, -1.0 * L2, -3.0 * L,  4.0 * L2;
-        Kg41 *= f;
-        Kg42 <<
-             36.0    , -3.0 * L , -36.0    , -3.0 * L,
-             -3.0 * L,  4.0 * L2,   3.0 * L, -1.0 * L2,
-            -36.0    ,  3.0 * L ,  36.0    ,  3.0 * L,
-             -3.0 * L, -1.0 * L2,   3.0 * L,  4.0 * L2;
-        Kg42 *= f;
-
-        StaticMatrix<12, 12> Kg_local = StaticMatrix<12, 12>::Zero();
-        const Index map_y[4] = {2, 4, 8, 10};
-        const Index map_z[4] = {1, 5, 7, 11};
-
-        auto scatter = [&](const Eigen::Matrix<Precision, 4, 4>& B, const Index map[4]) {
-            for (Index r = 0; r < 4; ++r)
-                for (Index c = 0; c < 4; ++c)
-                    Kg_local(map[r], map[c]) += B(r, c);
-        };
-
-        scatter(Kg42, map_y);
-        scatter(Kg41, map_z);
-        return T.transpose() * Kg_local * T;
-    }
-
+public:
     LinePtr line(Index line_id) override {
         (void) line_id;
         return std::make_shared<Line2A>(this->node_ids);
