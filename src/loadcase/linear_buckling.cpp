@@ -284,6 +284,13 @@ void LinearBuckling::run() {
         "assembling B = T^T K_g T"
     );
 
+    // Without any geometric stiffness the problem A phi = lambda B phi has no
+    // finite eigenvalue: the preload does not reduce the stiffness in any direction
+    const bool geometric_stiffness_vanishes = B.nonZeros() == 0 || B.coeffs().cwiseAbs().maxCoeff() == Precision(0);
+    logging::error(!geometric_stiffness_vanishes,
+        "Buckling: geometric stiffness vanishes exactly; no finite buckling factor exists. "
+        "Check that the preload produces stresses in the constrained model");
+
     // Use the generalized EVP convention A phi = lambda Bneg phi for both
     // the quadratic Ritz estimate and the subsequent buckling solve.
     SparseMatrix Bneg = (-1.0) * B;
