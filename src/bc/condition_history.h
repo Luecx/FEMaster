@@ -7,7 +7,7 @@
  * state, the last committed target, the logical sources used by OP=MOD/NEW
  * and the per-step collector selections.
  *
- * Outside a step, edits change the target that the next step starts from.
+ * Outside a step, edits change the next target, not the last committed state.
  * Inside a step, edits change only the step target. A successful step commits
  * its target as the initial state of the following step; a perturbation step
  * is discarded and leaves the history unchanged.
@@ -36,45 +36,98 @@
 namespace fem::bc {
 
 /**
- * @brief Step history of logical sources and selected collector conditions.
+ * @brief Manages condition definitions across analysis steps.
  *
- * One source owns all physical fragments of a single input definition. Readers
- * construct complete source keys (including the component, when applicable)
- * before splitting into physical regions. History never inspects Conditions.
+ * Each logical source maps to one or more physical conditions. Readers form
+ * a complete source key (including the component, when applicable) before
+ * splitting into physical regions. Definitions are organized in three maps:
+ *
+ *   continued : Sources unchanged within the current step.
+ *   stopped   : Original sources removed or replaced within the step.
+ *   started   : Sources introduced or modified within the step.
+ *
+ * modify() moves an existing continued source to stopped and inserts its
+ * replacement into started. clear() moves all continued sources of the
+ * requested family to stopped, preserving started sources.
+ *
+ * Example (one family, no selections; A' replaces A, C' replaces C):
+ *
+ * Operation       Continued    Stopped    Started
+ * ------------------------------------------------
+ * Step 1:
+ * begin()         -            -          -
+ * modify(A)       -            -          A
+ * modify(B)       -            -          A,B
+ * finalize()      -            -          A,B
+ * RUN ANALYSIS    -            -          A,B
+ * commit()        A,B          -          -
+ *
+ * Step 2:
+ * begin()         A,B          -          -
+ * modify(A')      B            A          A'
+ * modify(C)       B            A          A',C
+ * clear()         -            A,B        A',C
+ * finalize()      -            A,B        A',C
+ * RUN ANALYSIS    -            A,B        A',C
+ * commit()        A',C         -          -
+ *
+ * Step 3 (perturbation):
+ * begin()         A',C         -          -
+ * modify(C')      A'           C          C'
+ * finalize()      A'           C          C'
+ * RUN ANALYSIS    A'           C          C'
+ * discard()       A',C         -          -
+ *
+ * commit() merges started into continued and clears stopped.
+ * discard() merges stopped into continued and clears started.
+ * No source snapshots are required. Repeated modification of a started
+ * source replaces its new fragments without changing the saved original.
+ *
+ * The analysis runs after finalize() and before commit() or discard().
+ * It receives the last committed physical state as initial, and the union
+ * of continued and started source fragments and finalized selections as
+ * target.
+ *
+ * Physical pointer membership determines additive static load scaling:
+ *
+ *                 Initial    Target    Without amplitude    With amplitude
+ *   CONTINUED        x          x              1                  1
+ *   REMOVED          x          -          1 - lambda         1 - lambda
+ *   ADDED            -          x            lambda             A(t)
+ *
+ * For time-controlled statics, t = lambda * step_period. Static added-load
+ * amplitudes satisfy A(0) = 0 and A(step_period) = 1.
+ *
+ * Logical source membership and physical pointer membership are distinct,
+ * particularly with collectors or changes outside an active step.
+ * Outside a step, modify() and clear() operate directly on continued
+ * sources without changing the last committed physical state.
  */
 struct ConditionHistory {
-    // Physical fragments of one source and one selected collector condition
+    // All physical fragments of one logical input definition
     using Conditions = std::vector<Condition::Ptr>;
-    using Selection  = std::pair<ConditionFamily, Condition::Ptr>;
 
 private:
-    // Fragments of one source and whether it existed before the current step
-    struct Definition {
-        Conditions conditions;
-        bool       inherited;
-    };
-
     // Sources by key, one map per condition family
-    using SourceMap = std::unordered_map<std::string, Definition>;
+    using SourceMap = std::unordered_map<std::string, Conditions>;
     using Sources   = std::array<SourceMap, N_CONDITION_FAMILIES>;
 
-    // Logical direct definitions, with a snapshot for perturbation rollback
-    Sources sources_;
-    Sources rollback_sources_;
+    // Logical source management (stopped retains the original for rollback)
+    Sources continued_sources_;
+    Sources stopped_sources_;
+    Sources started_sources_;
 
     // Frozen start state and last successfully committed physical target
     ConditionState initial_;
     ConditionState committed_;
 
-    // Target derived from sources and applicable collector selections. It is
-    // rebuilt lazily, so parsing many rows does not repeatedly flatten the map.
-    mutable ConditionState         target_;
-    mutable bool                   target_dirty_ = true;
-    mutable std::vector<Selection> activated_;
+    // Target derived lazily from active sources and collector selections
+    mutable ConditionState target_;
+    mutable bool           target_dirty_ = true;
 
-    // Collector selections of the current and of the last committed step
-    std::vector<Selection> selected_;
-    std::vector<Selection> committed_selected_;
+    // Step-local selections and the last committed selection-only conditions
+    ConditionState selected_;
+    ConditionState committed_selected_;
 
     // Step state between begin() and commit() or discard()
     bool in_step_   = false;
