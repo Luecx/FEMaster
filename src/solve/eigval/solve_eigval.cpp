@@ -68,5 +68,17 @@ eigvals(SolverDevice device, const SparseMatrix& A, const SparseMatrix& B, Preci
         : detail::eigval_general_cpu(A, B, min_val, max_val, opts, interval_unresolved);
 }
 
+std::vector<EigvalPair>
+eigvals(SolverDevice device, const SparseMatrix& A, const SparseMatrix& B,
+        const EigvalRange& range, const EigvalOpts& opts, bool* interval_unresolved) {
+    logging::error(A.rows() == A.cols() && B.rows() == B.cols() && A.rows() == B.rows(),
+        "Generalized eigval range requires equally sized square matrices");
+    detail::ensure_compressed(A);
+    detail::ensure_compressed(B);
+    if (interval_unresolved) *interval_unresolved = false;
+    if (device == GPU)
+        logging::info(true, "Eigval (range): GPU path not implemented; falling back to CPU");
+    return detail::eigval_general_cpu(A, B, range, opts, interval_unresolved);
+}
 
 } // namespace fem::solver

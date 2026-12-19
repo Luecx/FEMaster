@@ -310,6 +310,17 @@ void LinearEigenfrequency::run() {
     logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
         "LinearEigenfrequency: only NULLSPACE and ELIMINATION constraints are supported");
 
+    logging::error(num_eigenvalues >= 0 && (num_eigenvalues > 0 ||
+        (use_eigenvalue_range && std::isfinite(max_eigenvalue))),
+        "Eigenfrequency requires a positive mode count or a finite upper bound");
+    logging::error(!use_eigenvalue_range ||
+        ((std::isnan(min_eigenvalue) || std::isfinite(min_eigenvalue)) &&
+         (std::isnan(max_eigenvalue) || std::isfinite(max_eigenvalue)) &&
+         (std::isfinite(min_eigenvalue) || std::isfinite(max_eigenvalue)) &&
+         (!std::isfinite(min_eigenvalue) || !std::isfinite(max_eigenvalue) ||
+          min_eigenvalue < max_eigenvalue)),
+        "Invalid eigenfrequency range");
+
     if (global_config.datacheck_only) {
         return;
     }
@@ -452,7 +463,12 @@ void LinearEigenfrequency::run() {
     auto eig_pairs = Timer::measure(
         [&]() {
             if (use_eigenvalue_range) {
-                return solver::eigvals(device, A, Mr, min_eigenvalue, max_eigenvalue, eigopt);
+                solver::EigvalRange range;
+                if (std::isfinite(min_eigenvalue)) range.lower = min_eigenvalue;
+                if (std::isfinite(max_eigenvalue)) range.upper = max_eigenvalue;
+                range.max_count = num_eigenvalues;
+                range.inclusive = inclusive_range;
+                return solver::eigvals(device, A, Mr, range, eigopt);
             }
             return solver::eigvals(device, A, Mr, k_req, eigopt);
         },

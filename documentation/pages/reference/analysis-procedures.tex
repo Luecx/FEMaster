@@ -465,18 +465,22 @@ K\phi_i=\lambda_i M\phi_i,
 \qquad
 f_i=\frac{\sqrt{\lambda_i}}{2\pi}.
 \]
-The data line begins with the positive number of requested modes.
+The data line begins with the maximum number of requested modes, followed by optional minimum and maximum frequencies in cycles per time. A blank number is accepted when a maximum frequency is supplied and requests every mode in the range.
 
 The mode shapes \(\phi_i\) describe relative deformation patterns; their arbitrary scale is not a physical vibration amplitude. Frequencies are determined by both stiffness and mass, so density, concentrated masses, Sections, and support conditions must all be physically meaningful.
 
 \key{EIGENSOLVER} accepts \val{LANCZOS} or \val{SUBSPACE} as supported Abaqus syntax. FEMaster's own eigensolution settings determine the numerical backend used for the calculation.
 
-FEMaster uses shift-invert with a small negative shift, so free or partially supported models with rigid-body modes can be factorized. The shift is scaled by a quadratic Ritz estimate of the lowest flexible eigenvalue; if no estimate is available, a diagonal-sum ratio of stiffness and mass is used instead.
+Without a positive minimum frequency FEMaster uses shift-invert with a small negative shift, so free or partially supported models with rigid-body modes can be factorized. The shift is scaled by a quadratic Ritz estimate of the lowest flexible eigenvalue; if no estimate is available, a diagonal-sum ratio of stiffness and mass is used instead.
+
+Frequency bounds are inclusive up to numerical roundoff. A blank or non-positive minimum retains low-frequency and rigid-body modes. With a positive minimum and a requested count, the solver extracts the lowest modes above that minimum and discards modes above the optional maximum. If more modes lie in a bounded interval than requested, the lowest requested modes are kept and a warning is emitted. With no count, the entire interval is extracted. MKL inertia limits the requested eigenpair count where available.
 
 Modal participation is reported for all modes as the mass-weighted projection onto the six rigid-body motions \((x,y,z,r_x,r_y,r_z)\). Rotations are taken about the centre of the assembled mass, including point masses, and are also available for solid-only models without rotational DOFs. The values are projections, not effective modal masses.
 
 \begin{keyworddata}
-First value & Positive number of requested eigenpairs. \\
+First value & Positive maximum number of eigenpairs, or blank with a maximum frequency. \\
+Second value & Optional minimum frequency of interest. \\
+Third value & Optional maximum frequency of interest. \\
 Remaining accepted positions & Additional Abaqus spectral controls not used by the currently supported mapping. \\
 \end{keyworddata}
 

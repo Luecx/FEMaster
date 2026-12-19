@@ -87,6 +87,13 @@ public:
     // logically; the new factorization is built lazily on the next application.
     void set_shift(const Scalar& sigma);
 
+    // Prepare the factorization explicitly for interval extraction and reuse.
+    void factorize() const;
+#ifdef USE_MKL
+    // Inertia of the active shifted symmetric matrix.
+    Index negative_eigenvalues() const;
+#endif
+
     // Apply the inverse shifted operator to one Spectra vector
     void perform_op(const Scalar* x_in, Scalar* y_out) const;
 

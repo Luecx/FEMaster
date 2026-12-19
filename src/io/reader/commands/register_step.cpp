@@ -330,17 +330,44 @@ void register_step(fem::io::dsl::Registry& registry, Parser& parser) {
             .segment(fem::io::dsl::Segment::make()
                 .range(fem::io::dsl::LineRange{}.min(1).max(1))
                 .pattern(fem::io::dsl::Pattern::make()
-                    .one<Index>().name("NUM").desc("Number of eigenvalues")
-                    .fixed<Precision, 5>().name("REST").desc("Unused Abaqus spectral controls")
+                    .one<Index>().name("NUM").desc("Maximum number of eigenvalues; blank for all in range")
+                        .on_empty(Index(-1)).on_missing(Index(-1))
+                    .fixed<Precision, 5>().name("REST").desc("Minimum and maximum frequency; remaining spectral controls unused")
                         .on_missing(std::numeric_limits<Precision>::quiet_NaN())
                         .on_empty  (std::numeric_limits<Precision>::quiet_NaN())
                 )
-                .bind([&parser](Index count, const std::array<Precision, 5>&) {
-                    logging::error(count > 0,
-                        "FREQUENCY requires a positive eigenvalue count");
+                .bind([&parser](Index count, const std::array<Precision, 5>& rest) {
+                    const Precision f_min = rest[0], f_max = rest[1];
+                    const bool has_min = std::isfinite(f_min) && f_min > Precision(0);
+                    const bool has_max = std::isfinite(f_max);
+                    logging::error((std::isnan(f_min) || std::isfinite(f_min)) &&
+                                   (std::isnan(f_max) || std::isfinite(f_max)),
+                        "FREQUENCY bounds must be finite");
+                    logging::error(count > 0 || (count == -1 && has_max),
+                        "FREQUENCY requires a positive eigenvalue count or a finite maximum frequency");
+                    logging::error(!has_max || f_max > (has_min ? f_min : Precision(0)),
+                        "FREQUENCY maximum frequency must exceed the minimum and zero");
+
                     auto* active_loadcase = parser.active_loadcase();
                     auto* loadcase = active_loadcase != nullptr ? active_loadcase->as<loadcase::LinearEigenfrequency>() : nullptr;
-                    loadcase->num_eigenvalues = count;
+                    logging::error(loadcase != nullptr, "FREQUENCY did not create an eigenfrequency load case");
+                    loadcase->num_eigenvalues = count == -1 ? 0 : count;
+                    loadcase->use_eigenvalue_range = has_min || has_max;
+                    loadcase->inclusive_range = true;
+
+                    const Precision two_pi = Precision(2) * Precision(std::acos(-1.0));
+                    if (has_min) {
+                        loadcase->min_eigenvalue = (two_pi * f_min) * (two_pi * f_min);
+                        logging::error(std::isfinite(loadcase->min_eigenvalue) && loadcase->min_eigenvalue > 0,
+                            "FREQUENCY minimum eigenvalue is outside the representable range");
+                    }
+                    if (has_max) {
+                        loadcase->max_eigenvalue = (two_pi * f_max) * (two_pi * f_max);
+                        logging::error(std::isfinite(loadcase->max_eigenvalue) && loadcase->max_eigenvalue > 0,
+                            "FREQUENCY maximum eigenvalue is outside the representable range");
+                    }
+                    logging::error(!has_min || !has_max || loadcase->min_eigenvalue < loadcase->max_eigenvalue,
+                        "FREQUENCY eigenvalue bounds must remain distinct after conversion");
                 })
             )
         );

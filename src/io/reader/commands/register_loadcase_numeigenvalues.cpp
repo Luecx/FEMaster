@@ -85,6 +85,8 @@ void register_loadcase_numeigenvalues(fem::io::dsl::Registry& registry, Parser& 
                     logging::error(std::isfinite(bounds[0]) && std::isfinite(bounds[1]) && bounds[0] < bounds[1],
                         "EIGENVALUERANGE requires finite bounds with min < max");
 
+                    lc->num_eigenvalues      = 0;
+                    lc->inclusive_range      = false;
                     lc->min_eigenvalue       = bounds[0];
                     lc->max_eigenvalue       = bounds[1];
                     lc->use_eigenvalue_range = true;

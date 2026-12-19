@@ -25,13 +25,9 @@ namespace fem::solver::detail {
 
 namespace {
 
-// A full spectrum requires quadratic storage and cubic work. Do not silently
-// densify a large sparse FE model just because the requested count is large.
-constexpr Index max_dense_size = 2048;
-
 void check_dense_size(Index n) {
-    logging::error(n > 0 && n <= max_dense_size,
-        "Dense full-spectrum eigval solve requires 0 < N <= ", max_dense_size,
+    logging::error(n > 0 && n <= max_dense_eigval_size,
+        "Dense full-spectrum eigval solve requires 0 < N <= ", max_dense_eigval_size,
         "; N=", n);
 }
 
