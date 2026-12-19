@@ -300,8 +300,8 @@ TEST(ConditionHistory, SourceReplacementAndStepLifecycle) {
     EXPECT_TRUE(history.target().contains(bc::CLOAD, trial));
     history.discard();
 
-    // Perturbation edits are rolled back, including source membership and
-    // inherited flags, but previous root changes remain.
+    // Perturbation edits are rolled back, including source membership,
+    // but previous root changes remain.
     EXPECT_TRUE(history.target().contains(bc::CLOAD, root));
     EXPECT_TRUE(history.target().contains(bc::CLOAD, c));
     EXPECT_TRUE(history.target().contains(bc::CLOAD, collector));
@@ -341,6 +341,84 @@ TEST(ConditionHistory, SharedPhysicalPointerSurvivesIndependentSourcesAndCollect
     history.finalize();
     history.commit();
     EXPECT_FALSE(history.target().contains(bc::CLOAD, shared));
+}
+
+TEST(ConditionHistory, RepeatedReplacementAndClearPreserveOriginalSources) {
+    bc::ConditionHistory history;
+    const auto a1 = std::make_shared<bc::CLoad>();
+    const auto a2 = std::make_shared<bc::CLoad>();
+    const auto b = std::make_shared<bc::CLoad>();
+    const auto c = std::make_shared<bc::CLoad>();
+    const auto intermediate = std::make_shared<bc::CLoad>();
+    const auto replacement = std::make_shared<bc::CLoad>();
+    const auto other_family = std::make_shared<bc::Support>();
+
+    // Step 1: commit two independent sources, including a split source.
+    history.begin();
+    history.modify(bc::CLOAD, "A", {a1, a2});
+    history.modify(bc::CLOAD, "B", {b});
+    history.modify(bc::SUPPORT, "A", {other_family});
+    history.finalize();
+    history.commit();
+
+    // Step 2: replace A twice, clear inherited B, then reintroduce B.
+    history.begin();
+    history.modify(bc::CLOAD, "A", {intermediate});
+    history.modify(bc::CLOAD, "A", {replacement});
+    history.clear(bc::CLOAD);
+    history.modify(bc::CLOAD, "B", {c});
+    history.clear(bc::CLOAD);
+    history.finalize();
+    EXPECT_EQ(history.initial().get(bc::CLOAD).size(), 3u);
+    EXPECT_EQ(history.target().get(bc::CLOAD).size(), 2u);
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, replacement));
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, c));
+    EXPECT_FALSE(history.target().contains(bc::CLOAD, intermediate));
+    EXPECT_TRUE(history.target().contains(bc::SUPPORT, other_family));
+    history.discard();
+
+    // Both source entries return, with every original fragment.
+    EXPECT_EQ(history.target().get(bc::CLOAD).size(), 3u);
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, a1));
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, a2));
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, b));
+
+    // Step 3: a clear before modification preserves the replacement.
+    history.begin();
+    history.clear(bc::CLOAD);
+    history.modify(bc::CLOAD, "A", {replacement});
+    history.finalize();
+    history.commit();
+    history.begin();
+    EXPECT_EQ(history.initial().get(bc::CLOAD).size(), 1u);
+    EXPECT_TRUE(history.initial().contains(bc::CLOAD, replacement));
+    EXPECT_TRUE(history.initial().contains(bc::SUPPORT, other_family));
+    history.discard();
+}
+
+TEST(ConditionHistory, CommittedSelectionsDoNotDuplicateDirectLifetime) {
+    bc::ConditionHistory history;
+    const auto shared = std::make_shared<bc::CLoad>();
+    const auto selected_only = std::make_shared<bc::CLoad>();
+    history.modify(bc::CLOAD, "A", {shared});
+    history.begin();
+    history.select(bc::CLOAD, shared);
+    history.select(bc::CLOAD, selected_only);
+    history.finalize();
+    history.commit();
+
+    // Clearing the direct source outside the step must not resurrect its
+    // overlapping selection, but an independent selection stays visible.
+    history.clear(bc::CLOAD);
+    EXPECT_FALSE(history.target().contains(bc::CLOAD, shared));
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, selected_only));
+
+    history.begin();
+    EXPECT_TRUE(history.initial().contains(bc::CLOAD, shared));
+    EXPECT_TRUE(history.initial().contains(bc::CLOAD, selected_only));
+    EXPECT_TRUE(history.target().get(bc::CLOAD).empty());
+    history.discard();
+    EXPECT_TRUE(history.target().contains(bc::CLOAD, selected_only));
 }
 
 TEST(BC_Loads, CLoadAdditiveOverlap) {
