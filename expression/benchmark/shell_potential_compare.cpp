@@ -1,4 +1,7 @@
 #include "shell_potential.h"
+#ifdef FEM_SHELL_COMPLETE
+#include "shell_complete.h"
+#endif
 #include <Eigen/Dense>
 #include <array>
 #include <algorithm>
@@ -24,9 +27,24 @@ struct Point {
     V8 E0;
     double r,s,w;
 };
+#ifdef FEM_SHELL_COMPLETE
+struct CompleteReference {
+    Mat<4,3> D;
+    std::array<double,32> n,nr,ns;
+    std::array<double,16> na,nb;
+    std::array<double,36> basis;
+    std::array<double,256> local;
+    std::array<double,512> deskew;
+    std::array<double,64> E0;
+    std::array<double,4> weights;
+};
+#endif
 struct Case {
     Mat<4,3> X,D;V24 q;M8 C;
     std::array<Point,8> points; // first four IP, last four tying
+#ifdef FEM_SHELL_COMPLETE
+    CompleteReference complete;
+#endif
 };
 void shapes(double r,double s,V4& n,V4& nr,V4& ns) {
     for(int a=0;a<4;++a) {
@@ -72,6 +90,42 @@ Point make_point(const Case& c,double r,double s) {
     p.E0=raw_value(y,p);
     return p;
 }
+#ifdef FEM_SHELL_COMPLETE
+CompleteReference prepare_complete(const Case& c) {
+    CompleteReference d;
+    auto verify=[](const double* a,const double* b,int n){
+        for(int i=0;i<n;++i)
+            if(!std::isfinite(a[i])||std::abs(a[i]-b[i])>1e-11*(1.+std::abs(b[i])))
+                throw std::runtime_error("generated reference geometry mismatch");
+    };
+    for(int a=0;a<4;++a) {
+        V4 n,nr,ns;
+        complete_shapes(&signs[a][0],&signs[a][1],n.data(),nr.data(),ns.data());
+        complete_director(c.X.data(),nr.data(),ns.data(),d.D.data()+3*a);
+    }
+    verify(d.D.data(),c.D.data(),12);
+    for(int i=0;i<8;++i) {
+        const auto& p=c.points[i];
+        auto* n=d.n.data()+4*i;auto* nr=d.nr.data()+4*i;auto* ns=d.ns.data()+4*i;
+        complete_shapes(&p.r,&p.s,n,nr,ns);
+        V4 na,nb;M3 basis;M8 local;double w;
+        auto* deskew=d.deskew.data()+64*i;auto* ref=d.E0.data()+8*i;
+        complete_reference(c.X.data(),d.D.data(),n,nr,ns,na.data(),nb.data(),basis.data(),local.data(),deskew,ref,&w);
+        verify(n,p.n.data(),4);verify(nr,p.nr.data(),4);verify(ns,p.ns.data(),4);
+        verify(na.data(),p.na.data(),4);verify(nb.data(),p.nb.data(),4);
+        verify(basis.data(),p.basis.data(),9);verify(local.data(),p.local.data(),64);
+        verify(deskew,p.deskew.data(),64);verify(ref,p.E0.data(),8);verify(&w,&p.w,1);
+        if(i<4) {
+            std::copy_n(na.data(),4,d.na.data()+4*i);
+            std::copy_n(nb.data(),4,d.nb.data()+4*i);
+            std::copy_n(basis.data(),9,d.basis.data()+9*i);
+            std::copy_n(local.data(),64,d.local.data()+64*i);
+            d.weights[i]=w;
+        }
+    }
+    return d;
+}
+#endif
 Case make_case(int i) {
     Case c;for(int a=0;a<4;++a) {
         const double r=signs[a][0],s=signs[a][1];
@@ -101,6 +155,9 @@ Case make_case(int i) {
             c.q.segment<3>(6*a+3)=theta;
         }
     }
+#ifdef FEM_SHELL_COMPLETE
+    c.complete=prepare_complete(c);
+#endif
     return c;
 }
 struct Rotation {
@@ -231,6 +288,21 @@ void evaluate(const Case& c,const V24& q,Result& out) {
     if constexpr(Generated) for(int i=0;i<24;++i)for(int j=0;j<i;++j)material(i,j)=material(j,i);
     out.K=material+geo+drillK;
 }
+#ifdef FEM_SHELL_COMPLETE
+void evaluate_complete(const Case& c,const V24& q,Result& out) {
+    const auto& d=c.complete;
+    std::array<double,32> E;
+    std::array<double,768> B;
+    complete_element(c.X.data(),d.D.data(),q.data(),c.C.data(),
+                     d.n.data(),d.nr.data(),d.ns.data(),d.na.data(),d.nb.data(),
+                     d.basis.data(),d.local.data(),d.deskew.data(),d.E0.data(),d.weights.data(),
+                     E.data(),B.data(),&out.energy,out.f.data(),out.K.data());
+    for(int ip=0;ip<4;++ip) {
+        out.E[ip]=Eigen::Map<const V8>(E.data()+8*ip);
+        out.B[ip]=Eigen::Map<const Bmat>(B.data()+192*ip);
+    }
+}
+#endif
 template<class A,class B> double check(const A& a,const B& b) {
     const double err=(a-b).cwiseAbs().maxCoeff();
     if(!a.allFinite()||!b.allFinite()||err>2e-10*(1.+a.cwiseAbs().maxCoeff()))throw std::runtime_error("shell result mismatch: "+std::to_string(err));
@@ -259,6 +331,9 @@ int main(int argc,char** argv){
         std::cout<<"MITC4FRT shell potential benchmark FP64 single thread\n"
                  <<"elements="<<n<<" cases="<<count<<" IP/element=4 tying=4 repeats="<<repeats<<"\n";
         double ee=0.,eb=0.,ef=0.,ek=0.,ep=0.,fdF=0.,fdK=0.;
+#ifdef FEM_SHELL_COMPLETE
+        double ce=0.,cb=0.,cp=0.,cf=0.,ck=0.,cdf=0.,cdk=0.;
+#endif
         for(const auto& c:cases){
             Result a,b,plus,minus;evaluate<false>(c,c.q,a);evaluate<true>(c,c.q,b);
             for(int ip=0;ip<4;++ip){ee=std::max(ee,check(a.E[ip],b.E[ip]));eb=std::max(eb,check(a.B[ip],b.B[ip]));}
@@ -270,22 +345,45 @@ int main(int argc,char** argv){
             evaluate<false>(c,c.q+h*v,plus);evaluate<false>(c,c.q-h*v,minus);
             fdF=std::max(fdF,std::abs((plus.energy-minus.energy)/(2*h)-b.f.dot(v))/(1.+std::abs(b.f.dot(v))));
             fdK=std::max(fdK,((plus.f-minus.f)/(2*h)-b.K*v).norm()/(1.+(b.K*v).norm()));
+#ifdef FEM_SHELL_COMPLETE
+            Result full;evaluate_complete(c,c.q,full);
+            for(int ip=0;ip<4;++ip){ce=std::max(ce,check(a.E[ip],full.E[ip]));cb=std::max(cb,check(a.B[ip],full.B[ip]));}
+            cf=std::max(cf,check(a.f,full.f));ck=std::max(ck,check(a.K,full.K));
+            const double pe=std::abs(a.energy-full.energy);
+            if(!std::isfinite(full.energy)||pe>1e-10*(1.+std::abs(a.energy)))throw std::runtime_error("complete energy mismatch");
+            cp=std::max(cp,pe);
+            // Finite differences of the complete expression itself.
+            evaluate_complete(c,c.q+h*v,plus);evaluate_complete(c,c.q-h*v,minus);
+            cdf=std::max(cdf,std::abs((plus.energy-minus.energy)/(2*h)-full.f.dot(v))/(1.+std::abs(full.f.dot(v))));
+            cdk=std::max(cdk,((plus.f-minus.f)/(2*h)-full.K*v).norm()/(1.+(full.K*v).norm()));
+#endif
         }
         if(!(fdF<2e-7 && fdK<2e-7))throw std::runtime_error("shell directional derivative mismatch");
         std::cout<<std::scientific<<"PASS E/B/energy/force/K max abs: "<<ee<<" "<<eb<<" "<<ep<<" "<<ef<<" "<<ek
                  <<"\nPASS energy directional gradient="<<fdF<<" force directional tangent="<<fdK<<"\n";
+#ifdef FEM_SHELL_COMPLETE
+        if(!(cdf<2e-7 && cdk<2e-7))throw std::runtime_error("complete directional derivative mismatch");
+        std::cout<<"PASS complete reference geometry\nPASS complete E/B/energy/force/K max abs: "<<ce<<" "<<cb<<" "<<cp<<" "<<cf<<" "<<ck
+                 <<"\nPASS complete energy directional gradient="<<cdf<<" force directional tangent="<<cdk<<"\n";
+#endif
         if(!n)return 0;
+#ifdef FEM_SHELL_COMPLETE
+        constexpr std::array<Path,3> paths{evaluate<false>,evaluate<true>,evaluate_complete};
+        constexpr std::array names{"eigen_quadratic","expression_shell_potential","expression_shell_complete"};
+#else
         constexpr std::array<Path,2> paths{evaluate<false>,evaluate<true>};
         constexpr std::array names{"eigen_quadratic","expression_shell_potential"};
-        std::array<std::array<double,repeats>,2> times{};
+#endif
+        constexpr int variants=paths.size();
+        std::array<std::array<double,repeats>,variants> times{};
         for(int r=0;r<repeats;++r){
-            std::array<double,2> sums{};
-            for(int j=0;j<2;++j){int p=(r+j)%2;auto [time,sum]=measure(paths[p],cases,n);times[p][r]=time;sums[p]=sum;
+            std::array<double,variants> sums{};
+            for(int j=0;j<variants;++j){int p=(r+j)%variants;auto [time,sum]=measure(paths[p],cases,n);times[p][r]=time;sums[p]=sum;
                 std::cout<<std::fixed<<std::setprecision(2)<<"round="<<r+1<<" "<<names[p]<<" ns/element="<<time<<" ns/ip="<<time/4<<" checksum="<<std::setprecision(12)<<sum<<"\n";
             }
-            if(!std::isfinite(sums[0])||!std::isfinite(sums[1])||std::abs(sums[0]-sums[1])>1e-9*(1.+std::abs(sums[0])))
+            for(int p=1;p<variants;++p) if(!std::isfinite(sums[0])||!std::isfinite(sums[p])||std::abs(sums[0]-sums[p])>1e-9*(1.+std::abs(sums[0])))
                 throw std::runtime_error("checksum mismatch");
         }
-        for(int p=0;p<2;++p){std::sort(times[p].begin(),times[p].end());std::cout<<names[p]<<" median ns/element="<<times[p][repeats/2]<<"\n";}
+        for(int p=0;p<variants;++p){std::sort(times[p].begin(),times[p].end());std::cout<<names[p]<<" median ns/element="<<times[p][repeats/2]<<"\n";}
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }

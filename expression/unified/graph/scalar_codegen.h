@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <limits>
 #include <map>
+#include <memory>
 #include <ostream>
 #include <string>
 #include <tuple>
@@ -98,10 +99,8 @@ struct ScalarProgram {
 // Lower one already optimized tensor plan. Flatten products and additions
 // into separate nodes and apply global primitive CSE. No algebraic expansion
 // or reassociation of the existing summation order is needed.
-template<class Definition>
-ScalarProgram lower_scalar(bool hybrid=false) {
-    static constexpr auto plan=make_plan<Definition>();
-    static constexpr auto sparse=make_sparse_plan<Definition>();
+template<class Sparse>
+ScalarProgram lower_scalar_plan(const Plan& plan,const Sparse& sparse,bool hybrid=false) {
     ScalarProgram result;
     result.inputs=plan.graph.input_count;
     auto& g=result.graph;
@@ -241,6 +240,24 @@ ScalarProgram lower_scalar(bool hybrid=false) {
     return result;
 }
 
+template<class Definition>
+ScalarProgram lower_scalar(bool hybrid=false) {
+    static constexpr auto plan=make_plan<Definition>();
+    static constexpr auto sparse=make_sparse_plan<Definition>();
+    return lower_scalar_plan(plan,sparse,hybrid);
+}
+
+// Large graphs need not consume a C++ constexpr evaluation budget. This is
+// used only by the offline generator, never by the numerical kernel.
+template<class Definition>
+ScalarProgram lower_scalar_offline(bool hybrid=false) {
+    auto plan=make_plan_offline<Definition>();
+    auto builder=std::make_unique<SparseBuilder<0,0,64,0>>(*plan);
+    auto sparse=builder->build_and_prune();
+    return lower_scalar_plan(*plan,sparse,hybrid);
+}
+
+
 // Interleave four adjacent output recipes. Each lane maintains its original
 // internal order; only independent ready nodes with the same operation are
 // emitted together. The bounded group avoids a graph-wide live-value explosion.
@@ -377,7 +394,7 @@ struct ScalarSourceStats {
 // followed by direct unrolled writes (or additions for element assembly).
 inline ScalarSourceStats emit_scalar_cpp(std::ostream& out,const ScalarProgram& p,
                                         const std::string& name,bool accumulate=false,bool scheduled=false,bool fuse_output=false,
-                                        Index symmetric_output=invalid_node) {
+                                        Index symmetric_output=invalid_node,bool external=false) {
     using Op=ScalarGraph::Op;
     const auto epilogue=fuse_output?find_matrix_epilogue(p):MatrixEpilogue{};
     const bool fused=epilogue.matrix!=invalid_node;
@@ -455,7 +472,7 @@ static void )"<<name<<R"(_dense_output(const double* a,const double* b,
     }
 }
 )";
-    out<<"static void "<<name<<"(";
+    out<<(external?"void ":"static void ")<<name<<"(";
     for (Index i=0;i<p.inputs;++i) out<<(i?", ":"")<<"const double* in"<<i;
     for (Index i=0;i<p.outputs.size();++i) out<<(p.inputs||i?", ":"")<<"double* out"<<i;
     out<<") {\n";

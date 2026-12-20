@@ -668,12 +668,35 @@ add_custom_command(OUTPUT "${_shell_potential_cpp}"
     COMMAND $<TARGET_FILE:expression_shell_potential_codegen> "${_shell_potential_cpp}"
     DEPENDS expression_shell_potential_codegen
     VERBATIM)
+add_library(expression_shell_potential_kernel OBJECT EXCLUDE_FROM_ALL "${_shell_potential_cpp}")
+target_compile_features(expression_shell_potential_kernel PRIVATE cxx_std_20)
+target_include_directories(expression_shell_potential_kernel PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/expression/benchmark")
 add_executable(expression_shell_potential EXCLUDE_FROM_ALL
-    expression/benchmark/shell_potential_compare.cpp "${_shell_potential_cpp}")
+    expression/benchmark/shell_potential_compare.cpp $<TARGET_OBJECTS:expression_shell_potential_kernel>)
 target_compile_features(expression_shell_potential PRIVATE cxx_std_20)
 target_include_directories(expression_shell_potential PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/expression/benchmark")
 target_link_libraries(expression_shell_potential PRIVATE Eigen3::Eigen)
 target_compile_definitions(expression_shell_potential PRIVATE EIGEN_DONT_PARALLELIZE
+    $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
+
+# Fully symbolic MITC4FRT: reference setup and the complete element potential.
+# The large source graph is lowered offline and emitted in basic blocks.
+add_executable(expression_shell_complete_codegen EXCLUDE_FROM_ALL expression/benchmark/shell_complete_codegen.cpp)
+target_compile_features(expression_shell_complete_codegen PRIVATE cxx_std_20)
+target_compile_definitions(expression_shell_complete_codegen PRIVATE FEM_EXPRESSION_MAX_NODES=4096)
+set(_shell_complete_cpp "${CMAKE_CURRENT_BINARY_DIR}/shell_complete_generated.cpp")
+add_custom_command(OUTPUT "${_shell_complete_cpp}"
+    COMMAND $<TARGET_FILE:expression_shell_complete_codegen> "${_shell_complete_cpp}"
+    DEPENDS expression_shell_complete_codegen
+    VERBATIM)
+add_executable(expression_shell_complete EXCLUDE_FROM_ALL
+    expression/benchmark/shell_potential_compare.cpp "${_shell_complete_cpp}"
+    $<TARGET_OBJECTS:expression_shell_potential_kernel>)
+target_compile_features(expression_shell_complete PRIVATE cxx_std_20)
+target_include_directories(expression_shell_complete PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/expression/benchmark")
+target_link_libraries(expression_shell_complete PRIVATE Eigen3::Eigen)
+target_compile_definitions(expression_shell_complete PRIVATE FEM_SHELL_COMPLETE EIGEN_DONT_PARALLELIZE
     $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
     $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
 

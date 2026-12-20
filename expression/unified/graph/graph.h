@@ -60,8 +60,11 @@ constexpr Dimensions bilinear_shape(Operation op, Dimensions a, Dimensions b) {
 }
 
 // Compile-time construction limits, not kernel memory allocations.
-inline constexpr Index max_nodes = 2048;
-inline constexpr Index max_edges = 8192;
+#ifndef FEM_EXPRESSION_MAX_NODES
+#define FEM_EXPRESSION_MAX_NODES 2048
+#endif
+inline constexpr Index max_nodes = FEM_EXPRESSION_MAX_NODES;
+inline constexpr Index max_edges = 4*max_nodes;
 inline constexpr Index max_inputs = 64;
 inline constexpr Index max_outputs = 64;
 

@@ -102,6 +102,12 @@ constexpr NodeId pullback_id(Graph& g,NodeId output,NodeId variable,NodeId seed)
             if (depends(b)) add(b,mul(trans(a),bar));
             break;
         }
+        case Operation::cross: {
+            const auto b=child(1);
+            add(a,g.bilinear(Operation::cross,b,bar));
+            add(b,g.bilinear(Operation::cross,bar,a));
+            break;
+        }
         case Operation::dot: {
             const auto b=child(1);
             if (depends(a)) add(a,scale(bar,b));
@@ -129,6 +135,9 @@ constexpr NodeId pullback_id(Graph& g,NodeId output,NodeId variable,NodeId seed)
             add(a,g.negate(scale(bar,g.unary(Operation::sin,a,{}))));break;
         case Operation::exp:
             add(a,scale(bar,id));break;
+        case Operation::sinc2: case Operation::cosc2:
+            if (n.p>=2) throw std::logic_error("rotation derivatives above order two are not implemented");
+            add(a,scale(bar,g.unary(n.op,a,{},n.p+1)));break;
         case Operation::sqrt:
             add(a,scale(bar,scale(g.constant_id({},0.5),g.unary(Operation::reciprocal,id,{}))));break;
         default:

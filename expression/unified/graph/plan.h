@@ -1,6 +1,7 @@
 #pragma once
 #include "operations.h"
 #include "contraction.h"
+#include <memory>
 
 namespace fem::tensor_expression::detail {
 
@@ -14,13 +15,9 @@ struct Plan {
 
 // Topological node order and dense logical component offsets. These offsets
 // describe tensor shapes, not physical numerical storage.
-template<class Definition>
-consteval Plan make_plan() {
-    Graph builder;
-    const auto outputs=Definition{}(builder);
-    static_assert(outputs.size()<=max_outputs);
-
-    Plan plan;
+template<class Outputs>
+constexpr void populate_plan(Plan& plan,const Graph& builder,const Outputs& outputs) {
+    if(outputs.size()>max_outputs) throw std::logic_error("too many outputs");
     plan.graph=builder.data();
     plan.output_count=outputs.size();
     std::array<bool,max_nodes> live{};
@@ -40,6 +37,21 @@ consteval Plan make_plan() {
         plan.storage_size+=plan.graph.nodes[id].shape.size();
         plan.order[plan.count++]=id;
     }
+}
+template<class Definition>
+consteval Plan make_plan() {
+    Graph builder;
+    const auto outputs=Definition{}(builder);
+    Plan plan;
+    populate_plan(plan,builder,outputs);
+    return plan;
+}
+template<class Definition>
+auto make_plan_offline() {
+    auto builder=std::make_unique<Graph>();
+    auto plan=std::make_unique<Plan>();
+    const auto outputs=Definition{}(*builder);
+    populate_plan(*plan,*builder,outputs);
     return plan;
 }
 

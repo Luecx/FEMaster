@@ -305,3 +305,41 @@ Reference point data (including strain offsets) are initialized outside
 the timed loop, as with the native shell. No element-level geometric
 Hessian cache is stored. The existing native and structured shell
 benchmarks remain unchanged. Pass 0 for validation only.
+
+## Complete MITC4FRT potential
+
+```sh
+cmake -S . -B build-bench
+time cmake --build build-bench --target expression_shell_complete -j8
+taskset -c 0 ./build-bench/bin/expression_shell_complete 100000
+```
+
+The complete graph in `frt_shell_complete.h` describes all four integration
+points and four MITC tying points, including nodal rotations, the reference
+geometry, deskew, local strain transforms, drilling and the dense symmetric
+linear elastic section potential. Reference shape functions, nodal directors
+and geometry are generated separately since they do not depend on q.
+The benchmark verifies this setup against the independent Eigen reference;
+setup is excluded from all timed paths. The current-configuration graph
+reuses the nodal rotations and tying quantities and derives B, force and
+the full tangent directly from the strains and integrated scalar potential:
+
+```cpp
+auto f = pullback(W,q,g.constant(1.));
+auto K = symmetric(jacobian(f,q));
+```
+
+The reference matrices follow the exact block/diagonal structure generated
+by reference_point; the section C is symmetric positive definite, including
+C(2,2)>0. No explicit second-order rotation/MITC chain rule or Eigen
+assembly is used by this path. The earlier hand-staged expression and
+Eigen quadratic-form paths remain in the same benchmark. The complete
+graph is an experiment in generality rather than an optimized kernel:
+the scalar source backend currently does not recover the dense material
+matrix products from the differentiated potential. The large graph is
+lowered by the same coefficient analysis with heap-backed storage at
+build time, not evaluated as constexpr. It emits straight-line blocks
+with internal lifetime-reused temporary slots to keep optimizer resource
+usage bounded. No runtime graph, derivative evaluation or external
+workspace is required. The generated numerical code is in
+`build-bench/shell_complete_generated.cpp`. Pass 0 for validation only.
