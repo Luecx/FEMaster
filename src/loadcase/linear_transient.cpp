@@ -14,6 +14,7 @@
  */
 
 #include "linear_transient.h"
+#include "tools/constraint_context.h"
 #include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
@@ -44,7 +45,7 @@ using fem::constraint::ConstraintTransformer;
  * write requested fields according to the configured cadence. Numerical bases
  * and response frames retain no condition definitions or condition activations.
  */
-void Transient::run() {
+void Transient::validate() const {
     // A loadcase-local INITIALVELOCITY overrides the persistent model initial
     // condition. Otherwise use ModelData::velocity as the model-state source.
     const auto velocity_state = initial_velocity ? initial_velocity : model->_data->velocity;
@@ -55,11 +56,9 @@ void Transient::run() {
             "Initial velocity field must have exactly 6 components");
 
     }
+}
 
-    if (global_config.datacheck_only) {
-        return;
-    }
-
+void Transient::prepare() {
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;
@@ -70,31 +69,18 @@ void Transient::run() {
         });
     }
 
-    // Banner
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR TRANSIENT ANALYSIS (Implicit Newmark-β)");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
+    print_banner("LINEAR TRANSIENT ANALYSIS (Implicit Newmark-β)");
+}
 
-    // (0) Materials/sections
-    model->assign_sections();
-    model->step_begin();
+void Transient::solve() {
+    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->velocity;
 
     // (1) Unconstrained DOF index
-    auto system_dofs = Timer::measure(
-        [&]() { return model->build_structural_dofs(); },
-        "numbering structural degrees of freedom"
-    );
+    tools::ConstraintContext constraints(*model, target_conditions, report_constraints);
+    auto& system_dofs = constraints.dofs();
 
     // (2) Constraint equations
-    auto equations = Timer::measure(
-        [&]() {
-            auto groups = this->model->collect_constraints(system_dofs, target_conditions);
-            return groups.flatten();
-        },
-        "building constraints"
-    );
+    constraints.collect();
 
     // (3) Active stiffness K and mass M
     auto K = Timer::measure(
@@ -107,29 +93,7 @@ void Transient::run() {
     );
 
     // (4) Build constraint transformer (u = u_p + T q)
-    auto CT = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options copt;
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,
-                K.rows(),            // n active DOFs
-                copt
-            );
-        },
-        "building constraint transformer"
-    );
-
-    // Diagnostics
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)     : ", CT->report().equations);
-    logging::info(true, "n (cols of C)     : ", CT->report().dofs);
-    logging::info(true, "rank(C)           : ", CT->rank());
-    logging::info(true, "solver unknowns   : ", CT->unknowns());
-    logging::info(true, "homogeneous       : ", CT->homogeneous() ? "true" : "false");
-    logging::down();
+    auto CT = constraints.build(K.rows(), constraint_method);
 
     // (5) Reduce operators to master space: A = Tᵀ K T, Mr = Tᵀ M T
     auto A = Timer::measure(
@@ -241,6 +205,5 @@ void Transient::run() {
     }
 
     logging::info(true, "Transient analysis completed.");
-    model->step_end();
 }
 }} // namespace fem::loadcase

@@ -198,7 +198,10 @@ struct NonlinearStatic : public LoadCase {
 
     // Analysis identity and execution
     std::string type_name() const override { return "NONLINEARSTATIC"; }
-    void run() override;
+protected:
+    void validate() const override;
+    void prepare() override;
+    void solve() override;
 };
 
 } // namespace loadcase

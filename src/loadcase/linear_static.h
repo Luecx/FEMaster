@@ -69,7 +69,10 @@ struct LinearStatic : public LoadCase {
 
     // Analysis identity and execution
     std::string type_name() const override { return "LINEARSTATIC"; }
-    void run() override;
+protected:
+    void validate() const override;
+    void prepare() override;
+    void solve() override;
 };
 
 } // namespace loadcase

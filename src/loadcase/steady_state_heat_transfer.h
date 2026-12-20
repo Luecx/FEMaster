@@ -43,7 +43,10 @@ struct SteadyStateHeatTransfer : LoadCase {
 
     // Analysis identity and execution
     std::string type_name() const override { return "STEADYHEATTRANSFER"; }
-    void run() override;
+protected:
+    void validate() const override;
+    void prepare() override;
+    void solve() override;
 };
 
 } // namespace fem::loadcase

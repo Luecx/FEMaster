@@ -14,6 +14,7 @@
  */
 
 #include "linear_static_topo.h"
+#include "tools/constraint_context.h"
 #include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
@@ -47,7 +48,7 @@ namespace fem { namespace loadcase {
  * output. Temporary model field handles and element caches are restored after
  * writing; persistent condition history remains owned by ModelData.
  */
-void LinearStaticTopo::run() {
+void LinearStaticTopo::validate() const {
     logging::error(density != nullptr,
         "LinearStaticTopo: density field not initialized");
 
@@ -88,20 +89,10 @@ void LinearStaticTopo::run() {
             "ELIMINATION| GPU       | Yes          | Yes\n"
             "ELIMINATION| GPU cuDSS | Yes          | Yes");
     }
+}
 
-    if (global_config.datacheck_only) {
-        return;
-    }
-
-    logging::info(true, "");
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR STATIC TOPO");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
-
-    // Prepare section assignments and analysis-local element state
-    model->assign_sections();
+void LinearStaticTopo::prepare() {
+    print_banner("LINEAR STATIC TOPO");
 
     model::Field::Ptr stiffness = model->_data->create_field("TOPO_DENSITY_STIFFNESS", model::FieldDomain::ELEMENT, 1, false, false);
 
@@ -113,13 +104,17 @@ void LinearStaticTopo::run() {
 
     model->_data->element_stiffness_scale = stiffness;
     model->_data->material_orientation    = orientation;
-    model->step_begin();
+}
 
+void LinearStaticTopo::finish() noexcept {
+    model->_data->element_stiffness_scale = nullptr;
+    model->_data->material_orientation    = nullptr;
+}
+
+void LinearStaticTopo::solve() {
     // Enumerate the current structural system in global generalized coordinates
-    auto system_dofs = Timer::measure(
-        [&]() { return model->build_structural_dofs(); },
-        "numbering structural degrees of freedom"
-    );
+    tools::ConstraintContext constraints(*model, target_conditions, report_constraints);
+    auto& system_dofs = constraints.dofs();
 
     // Assemble direct history and collector-activated conditions from the current model
     auto global_load_mat = Timer::measure(
@@ -151,12 +146,8 @@ void LinearStaticTopo::run() {
         );
     }
 
-    auto groups = Timer::measure(
-        [&]() { return model->collect_constraints(system_dofs, target_conditions); },
-        "building constraints"
-    );
-    report_constraint_groups(groups);
-    auto equations = groups.flatten();
+    constraints.collect();
+    const auto& groups = constraints.groups();
 
     auto K = Timer::measure(
         [&]() { return model->build_stiffness_matrix(system_dofs); },
@@ -190,36 +181,7 @@ void LinearStaticTopo::run() {
             ? solver::DirectSolverMatrixType::General
             : solver::DirectSolverMatrixType::SPD;
 
-    auto CT = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options copt;
-            copt.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,
-                K.rows(),
-                copt
-            );
-        },
-        "building constraint transformer"
-    );
-
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)        : ", CT->report().equations);
-    logging::info(true, "n (cols of C)        : ", CT->report().dofs);
-    if (CT->rank_known()) {
-        logging::info(true, "rank(C)              : ", CT->rank());
-    } else {
-        logging::info(true, "rank(C)              : not computed");
-    }
-    logging::info(true, "method               : ", CT->method_name());
-    logging::info(true, "solver unknowns      : ", CT->unknowns());
-    logging::info(true, "homogeneous          : ", CT->homogeneous() ? "true" : "false");
-    logging::info(true, "feasible             : ", CT->feasible() ? "true" : "false");
-    logging::info(!CT->feasible(), "residual ||C u - d|| : ", CT->report().residual_norm);
-    logging::down();
+    auto CT = constraints.build(K.rows(), constraint_method);
 
     if (inertia_relief) {
         logging::error(!model->_data->rbms.empty(),
@@ -243,7 +205,7 @@ void LinearStaticTopo::run() {
         "b contains NaN/Inf entries");
 
     auto q = Timer::measure(
-        [&]() { return solve(device, method, A, b, direct_matrix_type); },
+        [&]() { return solver::solve(device, method, A, b, direct_matrix_type); },
         "solving reduced system A q = b"
     );
 
@@ -340,9 +302,6 @@ void LinearStaticTopo::run() {
     // The final topology-static equilibrium is a physical static state.
     commit_state(global_disp_mat);
 
-    model->_data->element_stiffness_scale = nullptr;
-    model->_data->material_orientation    = nullptr;
-    model->step_end();
 }
 
 }} // namespace fem::loadcase

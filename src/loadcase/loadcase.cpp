@@ -13,10 +13,50 @@
 
 #include "loadcase.h"
 
-#include "../constraints/constraint_groups.h"
+#include "../core/config.h"
+#include "../core/logging.h"
 
 namespace fem {
 namespace loadcase {
+
+/**
+ * Executes the common analysis lifecycle. Input validation is independent of
+ * numerical execution; datacheck never initializes element caches.
+ *
+ * Model::step_begin() already releases partially initialized element caches
+ * on failure. After a successful begin, this method pairs it with step_end()
+ * even when a concrete solution throws. This is resource cleanup, not a
+ * rollback of the physical analysis state.
+ */
+void LoadCase::run() {
+    logging::error(model != nullptr, "LoadCase: model is not initialized");
+    validate();
+    if (global_config.datacheck_only) return;
+
+    bool step_active = false;
+    try {
+        prepare();
+        model->assign_sections();
+        model->step_begin();
+        step_active = true;
+        solve();
+    } catch (...) {
+        finish();
+        if (step_active) model->step_end();
+        throw;
+    }
+
+    finish();
+    model->step_end();
+}
+
+void LoadCase::print_banner(const char* title) const {
+    logging::info(true, "");
+    logging::info(true, "===============================================================================================");
+    logging::info(true, title);
+    logging::info(true, "===============================================================================================");
+    logging::info(true, "");
+}
 
 /**
  * Prepares the starting configuration of the current analysis.
@@ -97,14 +137,6 @@ model::Field LoadCase::build_target_load_matrix(Precision time) const {
         model::SystemDofs{}, nullptr);
 }
 
-/**
- * @copydoc LoadCase::report_constraint_groups
- */
-void LoadCase::report_constraint_groups(const constraint::ConstraintGroups& groups) const {
-    if (!report_constraints) {
-        return;
-    }
-    groups.report();
-}
+
 } // namespace loadcase
 } // namespace fem

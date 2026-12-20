@@ -35,6 +35,7 @@
  */
 
 #include "linear_harmonic.h"
+#include "tools/constraint_context.h"
 #include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
@@ -239,7 +240,7 @@ DynamicVector build_block_rhs(const DynamicVector& real, const DynamicVector& im
  * @note The Ritz solution is an approximation of the full harmonic response.
  *       If the modal basis is empty, the existing direct solver is used.
  */
-void LinearHarmonic::run() {
+void LinearHarmonic::validate() const {
     // Validate the requested analysis procedure and excitation frequencies
     logging::error(!frequencies.empty(),
         "LinearHarmonic: no frequencies defined");
@@ -251,11 +252,9 @@ void LinearHarmonic::run() {
         "LinearHarmonic: only NULLSPACE and ELIMINATION constraints are supported");
     logging::error(method == solver::DIRECT,
         "LinearHarmonic: only DIRECT solver method is currently supported");
+}
 
-    if (global_config.datacheck_only) {
-        return;
-    }
-
+void LinearHarmonic::prepare() {
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;
@@ -269,27 +268,15 @@ void LinearHarmonic::run() {
         });
     }
 
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR HARMONIC RESPONSE ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
+    print_banner("LINEAR HARMONIC RESPONSE ANALYSIS");
+}
 
-    // Initialize structural sections and the state used by the harmonic step
-    model->assign_sections();
-    model->step_begin();
-
+void LinearHarmonic::solve() {
     // Enumerate active structural DOFs and collect their support equations
-    auto system_dofs = Timer::measure(
-        [&]() { return model->build_structural_dofs(); },
-        "numbering structural degrees of freedom");
+    tools::ConstraintContext constraints(*model, target_conditions, report_constraints);
+    auto& system_dofs = constraints.dofs();
 
-    auto groups = Timer::measure(
-        [&]() { return model->collect_constraints(system_dofs, target_conditions); },
-        "building constraints");
-
-    report_constraint_groups(groups);
-    auto equations = groups.flatten();
+    constraints.collect();
 
     // Assemble the real stiffness and mass in the original active DOF space
     auto K = Timer::measure(
@@ -301,14 +288,7 @@ void LinearHarmonic::run() {
         "constructing mass matrix M");
 
     // Construct the homogeneous null-space mapping from reduced to active DOFs
-    auto transformer = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options options;
-            options.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations, system_dofs, K.rows(), options);
-        },
-        "building constraint transformer");
+    auto transformer = constraints.build(K.rows(), constraint_method);
 
     logging::error(transformer->homogeneous(),
         "LinearHarmonic: harmonic constraints must be homogeneous");
@@ -573,7 +553,7 @@ void LinearHarmonic::run() {
                 const DynamicVector zero        = DynamicVector::Zero(reduced_force.size());
                 const DynamicVector rhs         = build_block_rhs(reduced_force, zero);
 
-                const DynamicVector solution = solve(
+                const DynamicVector solution = solver::solve(
                     device, method, block_matrix, rhs, solver::DirectSolverMatrixType::General);
 
                 const Index reduced_size = reduced_force.size();
@@ -609,9 +589,7 @@ void LinearHarmonic::run() {
     sweep_timer.stop();
     logging::info(true, "Harmonic frequency sweep elapsed: ", sweep_timer.elapsed(), " ms");
 
-    // Finish the structural step after all frequencies have been written
     logging::info(true, "");
-    model->step_end();
 }
 
 } // namespace loadcase

@@ -80,7 +80,7 @@ struct LoadCase : public Castable {
 
     // Concrete analysis identity and execution
     virtual std::string type_name() const = 0;
-    virtual void run() = 0;
+    virtual void run() final;
 
     // Prepare persistent state and store a converged static configuration
     void prepare_state() const;
@@ -99,8 +99,16 @@ struct LoadCase : public Castable {
     Index get_id() const { return id; }
 
 protected:
-    // Log the equation origins and sizes collected from the current model state
-    void report_constraint_groups(const constraint::ConstraintGroups& groups) const;
+    // Validate even in datacheck mode; prepare only for a numerical analysis.
+    // prepare() runs before element caches are initialized. solve() contains
+    // the numerical procedure. finish() releases analysis-specific resources,
+    // including on failure, before the common element caches are released.
+    virtual void validate() const = 0;
+    virtual void prepare() {}
+    virtual void solve() = 0;
+    virtual void finish() noexcept {}
+
+    void print_banner(const char* title) const;
 };
 } // namespace loadcase
 } // namespace fem

@@ -39,7 +39,11 @@ public:
 
     // Analysis identity and execution
     std::string type_name() const override { return "LINEARSTATICTOPO"; }
-    void run() override;
+protected:
+    void validate() const override;
+    void prepare() override;
+    void solve() override;
+    void finish() noexcept override;
 };
 } // namespace loadcase
 } // namespace fem

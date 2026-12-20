@@ -56,7 +56,10 @@ struct LinearEigenfrequency : public LoadCase {
 public:
     // Analysis identity and execution
     std::string type_name() const override { return "EIGENFREQ"; }
-    void run() override;
+protected:
+    void validate() const override;
+    void prepare() override;
+    void solve() override;
 };
 } // namespace loadcase
 } // namespace fem

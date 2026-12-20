@@ -25,6 +25,7 @@
  */
 
 #include "nonlinear_static.h"
+#include "tools/constraint_context.h"
 #include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
@@ -131,7 +132,7 @@ Precision calculate_relative_force_residual(
  * are restored according to the existing nonlinear lifecycle. The analysis
  * retains solver and path settings, never a copy of condition definitions.
  */
-void NonlinearStatic::run() {
+void NonlinearStatic::validate() const {
     logging::error(step_period > Precision(0) && std::isfinite(step_period),
         "NONLINEARSTATIC requires a positive finite STEP PERIOD");
     logging::error(max_increments > 0,
@@ -169,11 +170,9 @@ void NonlinearStatic::run() {
         "NonlinearStatic: positions field not initialized");
     logging::error(model->_data->positions_reference != nullptr,
         "NonlinearStatic: positions_reference field not initialized");
+}
 
-    if (global_config.datacheck_only) {
-        return;
-    }
-
+void NonlinearStatic::prepare() {
     output.set_nonlinear(true);
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
@@ -192,13 +191,10 @@ void NonlinearStatic::run() {
         });
     }
 
-    logging::info(true, "");
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "NONLINEAR STATIC ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
+    print_banner("NONLINEAR STATIC ANALYSIS");
+}
 
+void NonlinearStatic::solve() {
     const model::Field reference_positions = *model->_data->positions_reference;
 
     // Recover the total displacement carried over from the previous step.
@@ -209,9 +205,6 @@ void NonlinearStatic::run() {
             initial_displacement(node, dof) -= reference_positions(node, dof);
         }
     }
-
-    model->assign_sections();
-    model->step_begin();
 
     tools::NonlinearStateManager nonlinear_state(*model);
 
@@ -246,10 +239,8 @@ void NonlinearStatic::run() {
             "NONLINEARSTATIC RIKS: predefined temperature changes are not supported");
     }
 
-    auto system_dofs = Timer::measure(
-        [&]() { return model->build_structural_dofs(); },
-        "numbering structural degrees of freedom"
-    );
+    tools::ConstraintContext constraints(*model, target_conditions, report_constraints);
+    auto& system_dofs = constraints.dofs();
 
     // Detect configuration-dependent external loads. Follower loads depend on
     // the current positions; their analytic load tangent is generally nonsymmetric.
@@ -288,29 +279,10 @@ void NonlinearStatic::run() {
     // for relative convergence normalization.
     const DynamicVector f_initial = system_dofs.reduce(global_load_start);
 
-    auto groups = Timer::measure(
-        [&]() { return model->collect_constraints(system_dofs, target_conditions); },
-        "building constraints"
-    );
+    constraints.collect();
+    const auto& groups = constraints.groups();
 
-    report_constraint_groups(groups);
-    auto equations = groups.flatten();
-
-    // Express constraints relative to the carried-over total displacement:
-    // C (u - u_initial) = d - C u_initial. Suppress roundoff from near-exact
-    // cancellation so an already satisfied Riks constraint stays homogeneous.
-    const Precision rhs_tolerance = constraint::NullSpaceOptions{}.feasibility_tolerance;
-    for (auto& equation : equations) {
-        Precision rhs_scale = std::abs(equation.rhs);
-        for (const auto& entry : equation.entries) {
-            const Precision term = entry.coeff * initial_displacement(entry.node_id, entry.dof);
-            equation.rhs -= term;
-            rhs_scale += std::abs(term);
-        }
-        if (std::abs(equation.rhs) <= rhs_tolerance * rhs_scale) {
-            equation.rhs = Precision(0);
-        }
-    }
+    constraints.offset_rhs(initial_displacement);
 
     const Index n_active   = system_dofs.size();
 
@@ -338,33 +310,7 @@ void NonlinearStatic::run() {
         }
     }
 
-    auto transformer = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options options;
-            options.method = constraint_method;
-
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,
-                n_active,
-                options
-            );
-        },
-        "building constraint transformer"
-    );
-
-    logging::info(true                    , "");
-    logging::info(true                    , "Constraint summary");
-    logging::up();
-    logging::info(true                    , "m (rows of C)     : "   , transformer->report().equations);
-    logging::info(true                    , "n (cols of C)     : "   , transformer->report().dofs);
-    logging::info(true                    , "rank(C)           : "   , transformer->rank());
-    logging::info(true                    , "method            : "   , transformer->method_name());
-    logging::info(true                    , "solver unknowns   : "   , transformer->unknowns());
-    logging::info(true                    , "homogeneous       : "   , transformer->homogeneous() ? "true" : "false");
-    logging::info(true                    , "feasible          : "   , transformer->feasible()    ? "true" : "false");
-    logging::info(!transformer->feasible(), "residual ||C u - d|| : ", transformer->report().residual_norm);
-    logging::down();
+    auto transformer = constraints.build(n_active, constraint_method);
 
     DynamicVector       q_total      = DynamicVector::Zero(transformer->unknowns());
     const DynamicVector u_initial    = system_dofs.reduce(initial_displacement);
@@ -1137,7 +1083,6 @@ void NonlinearStatic::run() {
 
     // Commit the converged total configuration for the next RESUME step.
     commit_state(displacement);
-    model->step_end();
 }
 
 } // namespace loadcase

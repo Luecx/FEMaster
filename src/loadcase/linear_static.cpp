@@ -14,6 +14,7 @@
  */
 
 #include "linear_static.h"
+#include "tools/constraint_context.h"
 #include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
@@ -60,7 +61,7 @@ using constraint::ConstraintTransformer;
  * The analysis evaluates its step-owned initial and target conditions without
  * mutating the physical definitions.
  */
-void LinearStatic::run() {
+void LinearStatic::validate() const {
     // error checks if we are in a perturbation analysis
     logging::error(!perturbation || model->_data->contacts.empty(),
         "LINEARSTATIC PERTURBATION: contact tangent is not supported");
@@ -78,11 +79,9 @@ void LinearStatic::run() {
     logging::error(!rebalance_loads || target_conditions.get(bc::SUPPORT).empty(),
         "Rebalancing Loads: requires no active structural supports. "
         "Clear direct SUPPORT history and deselect non-empty support collectors.");
+}
 
-    if (global_config.datacheck_only) {
-        return;
-    }
-
+void LinearStatic::prepare() {
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;
@@ -100,12 +99,7 @@ void LinearStatic::run() {
         });
     }
 
-    logging::info(true, "");
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR STATIC ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
+    print_banner("LINEAR STATIC ANALYSIS");
 
     // Ordinary linear statics never continues a deformed tangent: the
     // reference configuration is its geometry throughout assembly.
@@ -113,10 +107,9 @@ void LinearStatic::run() {
     if (!perturbation) {
         *model->_data->positions = *model->_data->positions_reference;
     }
+}
 
-    model->assign_sections();
-    model->step_begin();
-
+void LinearStatic::solve() {
     // Structural temperatures are prescribed fields, not thermal constraints.
     // The solver evaluates thermal forces at the step's target temperature.
     model::Field* target_temperature = model->_data->temperature_target
@@ -124,9 +117,8 @@ void LinearStatic::run() {
         : model->_data->temperature.get();
 
     // Enumerate the current structural system in global generalized coordinates
-    auto system_dofs = Timer::measure(
-        [&]() { return model->build_structural_dofs(); },
-        "numbering structural degrees of freedom");
+    tools::ConstraintContext constraints(*model, target_conditions, report_constraints);
+    auto& system_dofs = constraints.dofs();
 
     // Assemble step initial/target conditions and selected collectors
     auto global_load_mat = Timer::measure(
@@ -150,13 +142,8 @@ void LinearStatic::run() {
     }
 
     // collector all the constraints that are active in this analysis
-    auto groups = Timer::measure(
-        [&]() { return model->collect_constraints(system_dofs, target_conditions); },
-        "building constraints");
-
-    // report if required by the user and turn into equations
-    report_constraint_groups(groups);
-    auto equations = groups.flatten();
+    constraints.collect();
+    const auto& groups = constraints.groups();
 
     // The total displacement is solved from the reference in ordinary statics.
     // Only perturbations use the committed configuration as tangent base.
@@ -176,18 +163,7 @@ void LinearStatic::run() {
             }
         }
 
-        // Incremental boundary condition: C du = d - C u0.
-        const Precision tolerance = constraint::NullSpaceOptions{}.feasibility_tolerance;
-        for (auto& equation : equations) {
-            Precision scale = std::abs(equation.rhs);
-            for (const auto& entry : equation.entries) {
-                const Precision term =
-                    entry.coeff * base_displacement(entry.node_id, entry.dof);
-                equation.rhs -= term;
-                scale += std::abs(term);
-            }
-            if (std::abs(equation.rhs) <= tolerance * scale) equation.rhs = Precision(0);
-        }
+        constraints.offset_rhs(base_displacement);
     }
 
     model::Field reference_internal = model->_data->create_field_(
@@ -250,30 +226,7 @@ void LinearStatic::run() {
             ? solver::DirectSolverMatrixType::General
             : solver::DirectSolverMatrixType::SPD;
 
-    auto transformer = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options options;
-            options.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,
-                K.rows(),
-                options);
-        },
-        "building constraint transformer");
-
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)        : ", transformer->report().equations);
-    logging::info(true, "n (cols of C)        : ", transformer->report().dofs);
-    logging::info(true, "rank(C)              : ", transformer->rank_known () ? std::to_string(transformer->rank()) : "not computed");
-    logging::info(true, "method               : ", transformer->method_name());
-    logging::info(true, "solver unknowns      : ", transformer->unknowns   ());
-    logging::info(true, "homogeneous          : ", transformer->homogeneous() ? "true" : "false");
-    logging::info(true, "feasible             : ", transformer->feasible   () ? "true" : "false");
-    logging::info(true, "residual ||C u - d|| : ", transformer->feasible   () ? "within tolerance" : std::to_string(transformer->report().residual_norm));
-    logging::down();
+    auto transformer = constraints.build(K.rows(), constraint_method);
 
     // Remove the temporary inertia-relief RBM after constraint collection
     if (inertia_relief)
@@ -294,7 +247,7 @@ void LinearStatic::run() {
         "b contains NaN/Inf entries");
 
     auto q = Timer::measure(
-        [&]() { return solve(device, method, A, b, direct_matrix_type); },
+        [&]() { return solver::solve(device, method, A, b, direct_matrix_type); },
         "solving constraint system");
 
     auto u = Timer::measure(
@@ -370,7 +323,6 @@ void LinearStatic::run() {
         commit_state(global_disp_mat);
         committed_structural_load = std::make_shared<model::Field>(global_load_mat);
     }
-    model->step_end();
 }
 
 } // namespace loadcase

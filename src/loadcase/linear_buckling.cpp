@@ -45,6 +45,7 @@
  */
 
 #include "linear_buckling.h"
+#include "tools/constraint_context.h"
 #include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
@@ -118,14 +119,12 @@ static void print_buckling_summary(const std::vector<BucklingMode>& modes,
  * The static preload likewise uses current structural load history before
  * stress recovery and geometric-stiffness assembly for the eigenproblem.
  */
-void LinearBuckling::run() {
+void LinearBuckling::validate() const {
     logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
         "LinearBuckling: only NULLSPACE and ELIMINATION constraints are supported");
+}
 
-    if (global_config.datacheck_only) {
-        return;
-    }
-
+void LinearBuckling::prepare() {
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
         using io::writer::OutputField;
@@ -134,32 +133,16 @@ void LinearBuckling::run() {
         });
     }
 
-    // Banner
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR BUCKLING ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
+    print_banner("LINEAR BUCKLING ANALYSIS");
+}
 
-    // (0) Sections/materials
-    model->assign_sections();
-    model->step_begin();
-
+void LinearBuckling::solve() {
     // (1) Unconstrained DOF index (node x 6 -> active dof id or -1)
-    auto system_dofs = Timer::measure(
-        [&]() { return model->build_structural_dofs(); },
-        "numbering structural degrees of freedom"
-    );
+    tools::ConstraintContext constraints(*model, target_conditions, report_constraints);
+    auto& system_dofs = constraints.dofs();
 
     // (2) Build constraint equations from supports/ties/couplings
-    auto equations = Timer::measure(
-        [&]() {
-            auto groups = this->model->collect_constraints(system_dofs, target_conditions);
-            report_constraint_groups(groups);
-            return groups.flatten();
-        },
-        "building constraints"
-    );
+    constraints.collect();
 
     // (3) Global load matrix (node x 6) -> keep for reporting if you like
     auto global_load_mat = Timer::measure(
@@ -206,35 +189,7 @@ void LinearBuckling::run() {
     auto f = f_external - f_reference;
 
     // (6) Assemble constraints and build the null-space transformation
-    auto CT = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options copt;
-            copt.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,          // system DOF map
-                K.rows(),             // n (active DOFs)
-                copt
-            );
-        },
-        "building constraint transformer"
-    );
-
-    // Diagnostics for the constraint transformer
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)     : ", CT->report().equations);
-    logging::info(true, "n (cols of C)     : ", CT->report().dofs);
-    logging::info(true, "rank(C)           : ", CT->rank());
-    logging::info(true, "method            : ", CT->method_name());
-    logging::info(true, "solver unknowns   : ", CT->unknowns());
-    logging::info(true, "homogeneous       : ", CT->homogeneous() ? "true" : "false");
-    logging::info(true, "feasible          : ", CT->feasible() ? "true" : "false");
-    if (!CT->feasible()) {
-        logging::info(true, "residual ||C u - d|| : ", CT->report().residual_norm);
-    }
-    logging::down();
+    auto CT = constraints.build(K.rows(), constraint_method);
 
     // (7) Pre-buckling static solve in reduced space
     //     We form A and b explicitly (direct-solver friendly), then solve for q_pre.
@@ -248,7 +203,7 @@ void LinearBuckling::run() {
     );
 
     auto q_pre = Timer::measure(
-        [&]() { return solve(device, method, A, b); },
+        [&]() { return solver::solve(device, method, A, b); },
         "solving reduced preload A q = b"
     );
     auto u_pre = Timer::measure(
@@ -321,7 +276,6 @@ void LinearBuckling::run() {
                       std::scientific, std::setprecision(6), this->sigma);
     }
 
-
     // (10) Solve generalized EVP in reduced space: A * phi = lambda * (-B) * phi
     // Many libraries expect the "K x = lambda M x" form; we pass (-B) as the "mass" side.
 
@@ -387,6 +341,5 @@ void LinearBuckling::run() {
         io::writer::write_mtx(geom_file + "_B.mtx", B  , 0, 17);
     }
     logging::info(true, "Buckling analysis completed.");
-    model->step_end();
 }
 }} // namespace fem::loadcase
