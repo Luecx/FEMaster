@@ -1,13 +1,11 @@
 #pragma once
 #include "../plan.h"
-#include "../kernels.h"
 #include <bit>
 #include <cstdint>
 #include <vector>
 #include <type_traits>
 #include "dynamic_sparse_plan.h"
 #include "local_sum.h"
-#include "special.h"
 
 namespace fem::tensor_expression::detail {
 
@@ -23,16 +21,68 @@ class SparseBuilder {
     Buffer<Index,TableSize> table_{};
     Buffer<Index,Components> producer_{}; // recipe index + 1, or zero
 
+public:
+    // ---------------------------------------------------------------------
+    // Interface for the sparse hooks of the operations (graph/ops)
+    // ---------------------------------------------------------------------
+
+    // Logical coefficient and local sum of products
+    using Component=detail::Component;
+    using Sum=LocalSum<Width>;
+
+    // Graph of the plan
+    constexpr const GraphData& graph() const { return plan_.graph; }
+
+    // Number of coefficients of a node
+    constexpr Index size(NodeId id) const { return plan_.graph.nodes[id].shape.size(); }
+
+    // First coefficient of a node (its coefficients are contiguous)
+    constexpr Component* components(NodeId id) {
+        return result_.components.data()+plan_.offset[id];
+    }
+
+    // Coefficient i of a node
     constexpr Component& component(NodeId id,Index i) {
         return result_.components[plan_.offset[id]+i];
     }
 
+    // Coefficient i of operand which of a node
     constexpr Component child(NodeId id,Index which,Index i) {
         return component(plan_.graph.child(id,which),i);
     }
 
+    // Fresh numerical value slot
     constexpr Component new_slot() { return {result_.slot_count++,0.}; }
 
+    // Coefficient structure of a nonlinear primitive (sin, inverse, ...).
+    // Constant operands are folded if the operation can do so at compile
+    // time. Otherwise the result gets dedicated value slots, which the kernel
+    // fills by calling the primitive (NodeLayout::special_offset)
+    template<class Op>
+    constexpr void primitive(NodeId id,const Op& op) {
+        const auto source=plan_.graph.child(id,0);
+        const Index in_size=size(source),out_size=size(id);
+        if (in_size>9 || out_size>9) throw std::logic_error("primitive operand too large");
+
+        // Fold if every operand coefficient is a known constant
+        bool fixed=true;
+        for (Index i=0;i<in_size;++i) fixed&=component(source,i).fixed();
+        if (fixed) {
+            std::array<double,9> in{},out{};
+            for (Index i=0;i<in_size;++i) in[i]=component(source,i).constant;
+            if (op.fold(in.data(),out.data())) {
+                for (Index i=0;i<out_size;++i) component(id,i)={invalid_node,out[i]};
+                return;
+            }
+        }
+
+        // Dedicated, contiguous value slots
+        result_.layouts[id].special_offset=result_.slot_count;
+        for (Index i=0;i<out_size;++i) component(id,i)=new_slot();
+    }
+
+    // Reduce a local sum to one coefficient: a constant, a forwarded slot or
+    // a new recipe. Equal recipes are shared (global CSE)
     constexpr Component materialize(LocalSum<Width> sum) {
         sum.simplify();
         // Fuse pure linear scalings across nodes. Do not duplicate products
@@ -94,137 +144,14 @@ class SparseBuilder {
         return dst;
     }
 
-    constexpr Component structural_component(NodeId id,Index i) {
-        const auto& n=plan_.graph.nodes[id];
-        switch (n.op) {
-        case Operation::swap_axes: {
-            const auto& in=plan_.graph.nodes[plan_.graph.child(id,0)].shape;
-            Index remaining=i;
-            std::array<Index,Dimensions::max_rank> coordinates{};
-            for (Index j=n.shape.rank;j-- > 0;) {
-                coordinates[j]=remaining%n.shape.dims[j];remaining/=n.shape.dims[j];
-            }
-            std::swap(coordinates[n.p],coordinates[n.q]);
-            Index source=0;
-            for (Index j=0;j<in.rank;++j) source=source*in.dims[j]+coordinates[j];
-            return child(id,0,source);
-        }
-        case Operation::diagonal: case Operation::symmetric: {
-            const Index stride=n.shape.size()/(n.p*n.p);
-            const Index row=(i/stride)/n.p,col=(i/stride)%n.p,k=i%stride;
-            if (n.op==Operation::diagonal)
-                return row==col ? child(id,0,row*stride+k) : Component{};
-            return child(id,0,(std::min(row,col)*n.p+std::max(row,col))*stride+k);
-        }
-        case Operation::concatenate: {
-            Index inner=1;
-            for (Index j=n.p+1;j<n.shape.rank;++j) inner*=n.shape.dims[j];
-            const Index row_size=n.shape.dims[n.p]*inner;
-            const Index row=i/row_size;
-            Index within=i%row_size;
-            for (Index j=0;j<n.child_count;++j) {
-                const Index width=plan_.graph.nodes[plan_.graph.child(id,j)].shape.dims[n.p]*inner;
-                if (within<width) return child(id,j,row*width+within);
-                within-=width;
-            }
-            throw std::logic_error("invalid concatenation index");
-        }
-        default: throw std::logic_error("not a structural node");
-        }
-    }
-
-    constexpr void build_special(NodeId id) {
-        const auto& n=plan_.graph.nodes[id];
-        const auto source=plan_.graph.child(id,0);
-        const Index size=plan_.graph.nodes[source].shape.size();
-        bool fixed=true;
-        for (Index i=0;i<size;++i) fixed&=component(source,i).fixed();
-        // Polynomial/rational primitives can be folded portably in C++20.
-        if (fixed && (n.op==Operation::inverse || n.op==Operation::determinant)) {
-            std::array<double,9> a{};
-            for (Index i=0;i<9;++i) a[i]=component(source,i).constant;
-            const auto c=cofactors(a.data());
-            const double det=determinant3(a.data(),c);
-            if (n.op==Operation::determinant) { component(id,0)={invalid_node,det};return; }
-            if (det!=0.) {
-                for (Index i=0;i<3;++i) for (Index j=0;j<3;++j)
-                    component(id,3*i+j)={invalid_node,c[3*j+i]/det};
-                return;
-            }
-        }
-        if (fixed && n.op==Operation::reciprocal && component(source,0).constant!=0.) {
-            component(id,0)={invalid_node,1./component(source,0).constant};return;
-        }
-        result_.layouts[id].special_offset=result_.slot_count;
-        for (Index i=0;i<n.shape.size();++i) component(id,i)=new_slot();
-    }
-
+private:
+    // Coefficient structure of one node. The operation decides how its
+    // coefficients follow from the operand coefficients (sparse hook); the
+    // builder only records which recipes belong to the node
     constexpr void build_node(NodeId id) {
-        const auto& n=plan_.graph.nodes[id];
         auto& layout=result_.layouts[id];
         layout.first_recipe=result_.recipe_count;
-        if (special(n.op)) { build_special(id);return; }
-
-        const Index size=n.shape.size();
-        auto* dst=result_.components.data()+plan_.offset[id];
-        if (is_bilinear(n.op)) {
-            const auto* a=result_.components.data()+plan_.offset[plan_.graph.child(id,0)];
-            const auto* b=result_.components.data()+plan_.offset[plan_.graph.child(id,1)];
-            const Index axes=n.axes.size(), base_count=size/axes;
-            // Decode each derivative coordinate once for all primal entries.
-            for (Index d=0;d<axes;++d) {
-                const auto ix=operand_indices(n,d);
-                for (Index i=0;i<base_count;++i) {
-                    LocalSum<Width> sum;
-                    contraction_terms(n.op,n.left,n.right,i,[&](Index j,Index k,double scale) {
-                        sum.add(a[j*ix.left_stride+ix.left],b[k*ix.right_stride+ix.right],scale);
-                    });
-                    dst[i*axes+d]=materialize(sum);
-                }
-            }
-        } else if (n.op==Operation::add || n.op==Operation::negate) {
-            const auto* a=result_.components.data()+plan_.offset[plan_.graph.child(id,0)];
-            const auto* b=n.op==Operation::add
-                ? result_.components.data()+plan_.offset[plan_.graph.child(id,1)] : nullptr;
-            for (Index i=0;i<size;++i) {
-                LocalSum<Width> sum;
-                sum.linear(a[i],b?1.:-1.);
-                if (b) sum.linear(b[i]);
-                dst[i]=materialize(sum);
-            }
-        } else {
-            switch (n.op) {
-            case Operation::variable:
-                for (Index i=0;i<size;++i) dst[i]=new_slot();
-                break;
-            case Operation::zero: case Operation::constant:
-                for (Index i=0;i<size;++i) dst[i]={invalid_node,n.value};
-                break;
-            case Operation::identity: case Operation::unit_derivative: {
-                const Index width=n.op==Operation::identity?n.shape.dims[0]:n.p;
-                for (Index i=0;i<size;++i) dst[i]={invalid_node,double(i/width==i%width)};
-                break;
-            }
-            case Operation::slice: case Operation::reshape: {
-                const auto* a=result_.components.data()+plan_.offset[plan_.graph.child(id,0)];
-                for (Index i=0;i<size;++i) dst[i]=a[i+n.p];
-                break;
-            }
-            case Operation::stack: {
-                Index offset=0;
-                for (Index j=0;j<n.child_count;++j) {
-                    const auto cid=plan_.graph.child(id,j);
-                    const auto* a=result_.components.data()+plan_.offset[cid];
-                    const Index count=plan_.graph.nodes[cid].shape.size();
-                    for (Index k=0;k<count;++k) dst[offset++]=a[k];
-                }
-                break;
-            }
-            default:
-                for (Index i=0;i<size;++i) dst[i]=structural_component(id,i);
-                break;
-            }
-        }
+        plan_.graph.nodes[id].visit([&](const auto& op) { op.sparse(*this,id); });
         layout.recipe_count=result_.recipe_count-layout.first_recipe;
     }
 

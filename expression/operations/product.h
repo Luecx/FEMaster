@@ -5,11 +5,12 @@
 
 namespace fem::tensor_expression {
 
-template<Operation Op, Expr A, Expr B>
+// Bilinear product Op (Hadamard, Matmul, Dot, ...) with a static result shape
+template<class Op, Expr A, Expr B>
 constexpr auto product(A a, B b) {
-    constexpr auto shape = bilinear_shape(Op,dimensions<typename A::shape>(),dimensions<typename B::shape>());
+    constexpr auto shape = Op::shape(dimensions<typename A::shape>(),dimensions<typename B::shape>());
     auto& g = common_graph(a,b);
-    return Expression<ShapeOf<shape>>{&g,g.bilinear(Op,a.id,b.id)};
+    return Expression<ShapeOf<shape>>{&g,Op::make(g,a.id,b.id)};
 }
 
 } // namespace fem::tensor_expression

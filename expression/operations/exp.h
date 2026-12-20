@@ -4,6 +4,6 @@
 
 namespace fem::tensor_expression {
 
-template<Expr A> constexpr auto exp(A a) { return scalar_function<Operation::exp>(a); }
+template<Expr A> constexpr auto exp(A a) { return scalar_function<Exp>(a); }
 
 } // namespace fem::tensor_expression

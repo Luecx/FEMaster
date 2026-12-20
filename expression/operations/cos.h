@@ -4,6 +4,6 @@
 
 namespace fem::tensor_expression {
 
-template<Expr A> constexpr auto cos(A a) { return scalar_function<Operation::cos>(a); }
+template<Expr A> constexpr auto cos(A a) { return scalar_function<Cos>(a); }
 
 } // namespace fem::tensor_expression

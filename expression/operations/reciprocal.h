@@ -4,6 +4,6 @@
 
 namespace fem::tensor_expression {
 
-template<Expr A> constexpr auto reciprocal(A a) { return scalar_function<Operation::reciprocal>(a); }
+template<Expr A> constexpr auto reciprocal(A a) { return scalar_function<Reciprocal>(a); }
 
 } // namespace fem::tensor_expression

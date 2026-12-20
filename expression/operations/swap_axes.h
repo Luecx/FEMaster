@@ -12,7 +12,7 @@ constexpr auto swap_axes(A a) {
         std::swap(s.dims[First],s.dims[Second]);
         return s;
     }();
-    return Expression<ShapeOf<shape>>{a.graph,a.graph->structural(Operation::swap_axes,a.id,shape,First,Second)};
+    return Expression<ShapeOf<shape>>{a.graph,SwapAxes::make(*a.graph,a.id,shape,First,Second)};
 }
 
 } // namespace fem::tensor_expression

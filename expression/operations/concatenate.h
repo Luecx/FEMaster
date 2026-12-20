@@ -21,7 +21,7 @@ constexpr auto concatenate(A a, B... b) {
     }();
     auto& g = common_graph(a,b...);
     const std::array<NodeId,1+sizeof...(B)> ids{a.id,b.id...};
-    return Expression<ShapeOf<shape>>{&g,g.join(Operation::concatenate,ids.data(),ids.size(),Axis)};
+    return Expression<ShapeOf<shape>>{&g,Concatenate::make(g,ids.data(),ids.size(),Axis)};
 }
 
 } // namespace fem::tensor_expression

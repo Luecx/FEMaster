@@ -4,6 +4,6 @@
 
 namespace fem::tensor_expression {
 
-template<Expr A, Expr B> constexpr auto cross(A a, B b) { return product<Operation::cross>(a,b); }
+template<Expr A, Expr B> constexpr auto cross(A a, B b) { return product<Cross>(a,b); }
 
 } // namespace fem::tensor_expression

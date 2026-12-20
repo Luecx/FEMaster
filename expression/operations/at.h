@@ -6,7 +6,7 @@ namespace fem::tensor_expression {
 template<Index I, Expr A>
 constexpr auto at(A a) {
     static_assert(I < A::size);
-    return Expression<Shape<>>{a.graph,a.graph->slice(a.id,{},I)};
+    return Expression<Shape<>>{a.graph,Slice::make(*a.graph,a.id,{},I)};
 }
 
 } // namespace fem::tensor_expression

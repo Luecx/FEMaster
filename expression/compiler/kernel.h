@@ -76,33 +76,21 @@ class Kernel {
             std::min(width,count-Blocks*width)>{}),...);
     }
 
+    // Nonlinear primitive (sin, inverse, ...) into its dedicated slots. The
+    // concrete operation is recovered from the variant at compile time, so
+    // its evaluate() is called directly, without any runtime dispatch
     template<NodeId Id>
     FEM_TENSOR_EXPRESSION_INLINE void evaluate_special() {
-        constexpr auto n=plan.graph.nodes[Id];
+        constexpr const auto& n=plan.graph.nodes[Id];
+        using Op=std::variant_alternative_t<n.op.index(),OperationVariant>;
+        constexpr Op op=std::get<n.op.index()>(n.op);
+
+        // Operand coefficients (constants or slots)
         constexpr auto input=plan.graph.child(Id,0);
-        constexpr auto offset=sparse.layouts[Id].special_offset;
-        double* out=storage_.data()+offset;
-        if constexpr (n.op==Operation::inverse || n.op==Operation::determinant) {
-            const auto a=gather<input>(std::make_index_sequence<9>{});
-            const auto c=detail::cofactors(a.data());
-            const double det=detail::determinant3(a.data(),c);
-            if constexpr (n.op==Operation::determinant) out[0]=det;
-            else {
-                const double inv_det=1./det;
-                [&]<Index... I>(std::index_sequence<I...>) {
-                    ((out[I]=c[(I%3)*3+I/3]*inv_det),...);
-                }(std::make_index_sequence<9>{});
-            }
-        } else {
-            const double a=component<input,0>();
-            if constexpr (n.op==Operation::reciprocal) out[0]=1./a;
-            else if constexpr (n.op==Operation::sin) out[0]=std::sin(a);
-            else if constexpr (n.op==Operation::cos) out[0]=std::cos(a);
-            else if constexpr (n.op==Operation::exp) out[0]=std::exp(a);
-            else if constexpr (n.op==Operation::sqrt) out[0]=std::sqrt(a);
-            else if constexpr (n.op==Operation::sinc2 || n.op==Operation::cosc2)
-                out[0]=rodrigues_coefficient<n.op==Operation::sinc2,n.p>(a);
-        }
+        const auto in=gather<input>(std::make_index_sequence<plan.graph.nodes[input].shape.size()>{});
+
+        // Result into the dedicated slots of the node
+        op.evaluate(in.data(),storage_.data()+sparse.layouts[Id].special_offset);
     }
 
     template<NodeId Id>

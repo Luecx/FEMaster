@@ -6,7 +6,7 @@ namespace fem::tensor_expression {
 
 template<Expr A>
 constexpr auto operator-(A a) {
-    return Expression<typename A::shape>{a.graph,a.graph->negate(a.id)};
+    return Expression<typename A::shape>{a.graph,Negate::make(*a.graph,a.id)};
 }
 
 template<Expr A, Expr B>

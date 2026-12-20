@@ -7,7 +7,7 @@ namespace fem::tensor_expression {
 template<Expr A>
 constexpr auto inverse(A a) {
     static_assert(std::same_as<typename A::shape,Shape<3,3>>);
-    return Expression<Shape<3,3>>{a.graph,a.graph->unary(Operation::inverse,a.id,dimensions<Shape<3,3>>())};
+    return Expression<Shape<3,3>>{a.graph,Inverse::make(*a.graph,a.id)};
 }
 
 } // namespace fem::tensor_expression

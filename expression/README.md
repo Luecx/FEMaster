@@ -12,6 +12,7 @@ for the generated kernels.
 - `operations/`: public tensor operations.
 - `differentiation/`: derivatives, pullbacks and contracted Hessians.
 - `graph/`: graph representation, sparsity analysis and source generation.
+- `graph/ops/`: one class per graph operation (see below).
 - `compiler/`: in-process compiled evaluation for small graphs and tests.
 - `condensation/`: local equilibrium and Schur complements.
 - `elements/solid/`: nonlinear C3D8 kinematics, material potential and assembly.
@@ -37,6 +38,33 @@ Variables and outputs are ordered by declaration and return order.
 The source compiler automatically chooses scalar blocks or retained contractions.
 For small regression cases, `compile(definition)` also supports binding tensor
 values and evaluating directly in the process.
+
+## Operations
+
+Every graph node holds one operation object, an alternative of
+`OperationVariant` (`graph/ops/ops.h`). The object stores only the parameters
+of the node (e.g. the start of a slice or the derivative axes of a product);
+operands are graph edges and the shape lives in the node. Each class bundles
+everything that is specific to its operation:
+
+- `static make(Graph&, ...)`: validate operands, fold zeros, insert the node.
+- `differentiate(graph, self, variable)`: forward derivative rule.
+- `pullback(adjoints, self, bar)`: reverse rule.
+- `width()`: maximum number of terms per coefficient.
+- `sparse(builder, self)`: coefficient structure for the sparse plan.
+- `lower(lowering, self)`: scalar source lowering (default: emit recipes).
+- `evaluate(in, out)`: numerical evaluation of nonlinear primitives.
+
+Dispatch is static (`std::visit`), so graphs are still built and analysed in
+constant evaluation. Shared behaviour sits in small CRTP bases: `Bilinear`
+(product rule, derivative axes, coefficient terms), `Primitive` (dedicated
+value slots, constant folding) and `ScalarFunction` (chain rule). Missing
+derivative or reverse rules fall back to the defaults of `Operation`, which
+report an error.
+
+A new operation is one header with the class, one `.inl` with its
+definitions, and one entry each in `ops.h` (including `OperationVariant`) and
+`ops.inl`. The public frontends in `operations/` only call `make`.
 
 ## Build and benchmark
 

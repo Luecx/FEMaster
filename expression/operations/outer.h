@@ -4,6 +4,6 @@
 
 namespace fem::tensor_expression {
 
-template<Expr A, Expr B> constexpr auto outer(A a, B b) { return product<Operation::outer>(a,b); }
+template<Expr A, Expr B> constexpr auto outer(A a, B b) { return product<Outer>(a,b); }
 
 } // namespace fem::tensor_expression

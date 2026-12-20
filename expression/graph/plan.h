@@ -1,6 +1,5 @@
 #pragma once
 #include "../operations/operations.h"
-#include "contraction.h"
 #include <memory>
 
 namespace fem::tensor_expression::detail {
@@ -59,7 +58,8 @@ constexpr Index term_capacity(const Plan& plan) {
     Index count=0;
     for (Index i=0;i<plan.count;++i) {
         const auto& n=plan.graph.nodes[plan.order[i]];
-        count+=n.shape.size()*contraction_width(n);
+        // Every coefficient holds at most width() terms
+        count+=n.shape.size()*n.visit([](const auto& op) { return op.width(); });
     }
     return count;
 }
@@ -67,7 +67,7 @@ constexpr Index term_capacity(const Plan& plan) {
 constexpr Index max_terms_per_entry(const Plan& plan) {
     Index count=1;
     for (Index i=0;i<plan.count;++i)
-        count=std::max(count,contraction_width(plan.graph.nodes[plan.order[i]]));
+        count=std::max(count,plan.graph.nodes[plan.order[i]].visit([](const auto& op) { return op.width(); }));
     return count;
 }
 

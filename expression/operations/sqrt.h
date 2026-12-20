@@ -4,6 +4,6 @@
 
 namespace fem::tensor_expression {
 
-template<Expr A> constexpr auto sqrt(A a) { return scalar_function<Operation::sqrt>(a); }
+template<Expr A> constexpr auto sqrt(A a) { return scalar_function<Sqrt>(a); }
 
 } // namespace fem::tensor_expression

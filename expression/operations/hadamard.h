@@ -4,6 +4,6 @@
 
 namespace fem::tensor_expression {
 
-template<Expr A, Expr B> constexpr auto hadamard(A a, B b) { return product<Operation::hadamard>(a,b); }
+template<Expr A, Expr B> constexpr auto hadamard(A a, B b) { return product<Hadamard>(a,b); }
 
 } // namespace fem::tensor_expression
