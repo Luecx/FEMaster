@@ -1,0 +1,10 @@
+#pragma once
+#include "kinematics/rotation_kernel.h"
+#include "kinematics/metric.h"
+#include "kinematics/compatible_kernel.h"
+#include "kinematics/geometric_kernel.h"
+#include "drilling/gamma.h"
+#include "drilling/drilling_kernel.h"
+#include "drilling/drilling_hessian.h"
+#include "potential/section_kernel.h"
+#include "potential/material_assembly.h"

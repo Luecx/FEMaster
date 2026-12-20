@@ -1,5 +1,6 @@
 #pragma once
 #include "graph.h"
+#include "model/operand_indices.h"
 
 namespace fem::tensor_expression::detail {
 
@@ -40,10 +41,6 @@ constexpr void contraction_terms(Operation op, const Dimensions& a, const Dimens
     default: throw std::logic_error("not a contraction");
     }
 }
-
-struct OperandIndices {
-    Index left=0,right=0,left_stride=1,right_stride=1;
-};
 
 constexpr OperandIndices operand_indices(const GraphNode& n, Index derivative) {
     OperandIndices result;

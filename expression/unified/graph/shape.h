@@ -1,5 +1,5 @@
 #pragma once
-#include "../core/shape.h"
+#include "../core/append_shape.h"
 #include <stdexcept>
 
 namespace fem::tensor_expression {

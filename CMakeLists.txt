@@ -700,6 +700,28 @@ target_compile_definitions(expression_shell_complete PRIVATE FEM_SHELL_COMPLETE 
     $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
     $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
 
+add_executable(expression_condensation EXCLUDE_FROM_ALL expression/unified/condensation/test.cpp)
+target_compile_features(expression_condensation PRIVATE cxx_std_20)
+
+# Experimental membrane EAS4 with generic local equilibrium and condensation.
+add_executable(expression_shell_eas_codegen EXCLUDE_FROM_ALL expression/benchmark/shell_complete_codegen.cpp)
+target_compile_features(expression_shell_eas_codegen PRIVATE cxx_std_20)
+target_compile_definitions(expression_shell_eas_codegen PRIVATE FEM_EXPRESSION_MAX_NODES=8192 FEM_SHELL_EAS)
+set(_shell_eas_cpp "${CMAKE_CURRENT_BINARY_DIR}/shell_eas_generated.cpp")
+add_custom_command(OUTPUT "${_shell_eas_cpp}"
+    COMMAND $<TARGET_FILE:expression_shell_eas_codegen> "${_shell_eas_cpp}"
+    DEPENDS expression_shell_eas_codegen
+    VERBATIM)
+add_executable(expression_shell_eas EXCLUDE_FROM_ALL
+    expression/benchmark/shell_potential_compare.cpp "${_shell_eas_cpp}"
+    $<TARGET_OBJECTS:expression_shell_potential_kernel>)
+target_compile_features(expression_shell_eas PRIVATE cxx_std_20)
+target_include_directories(expression_shell_eas PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/expression/benchmark")
+target_link_libraries(expression_shell_eas PRIVATE Eigen3::Eigen)
+target_compile_definitions(expression_shell_eas PRIVATE FEM_SHELL_COMPLETE FEM_SHELL_EAS EIGEN_DONT_PARALLELIZE
+    $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
+
 # Optional comparison against the real C3D8 kinematic methods. This target
 # requires the FEMaster core, unlike expression_solid_full.
 if(FEMASTER_DOUBLE_PRECISION)

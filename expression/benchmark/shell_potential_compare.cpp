@@ -2,6 +2,10 @@
 #ifdef FEM_SHELL_COMPLETE
 #include "shell_complete.h"
 #endif
+#ifdef FEM_SHELL_EAS
+#include "shell_eas.h"
+#include "../unified/condensation/evaluate_condensed_quadratic.h"
+#endif
 #include <Eigen/Dense>
 #include <array>
 #include <algorithm>
@@ -37,6 +41,10 @@ struct CompleteReference {
     std::array<double,512> deskew;
     std::array<double,64> E0;
     std::array<double,4> weights;
+#ifdef FEM_SHELL_EAS
+    M3 center;
+    double center_weight;
+#endif
 };
 #endif
 struct Case {
@@ -123,6 +131,17 @@ CompleteReference prepare_complete(const Case& c) {
             d.weights[i]=w;
         }
     }
+#ifdef FEM_SHELL_EAS
+    const double zero=0.;V4 n,nr,ns,na,nb;
+    M3 basis;M8 local,deskew;V8 ref;
+    complete_shapes(&zero,&zero,n.data(),nr.data(),ns.data());
+    complete_reference(c.X.data(),d.D.data(),n.data(),nr.data(),ns.data(),na.data(),nb.data(),
+                       basis.data(),local.data(),deskew.data(),ref.data(),&d.center_weight);
+    d.center=local.block<3,3>(0,0);
+    const auto pt=make_point(c,0.,0.);
+    verify(&d.center_weight,&pt.w,1);
+    const M3 P=pt.local.block<3,3>(0,0);verify(d.center.data(),P.data(),9);
+#endif
     return d;
 }
 #endif
@@ -303,6 +322,61 @@ void evaluate_complete(const Case& c,const V24& q,Result& out) {
     }
 }
 #endif
+#ifdef FEM_SHELL_EAS
+using namespace fem::tensor_expression;
+void evaluate_eas(const Case& c,const V24& q,Result& out) {
+    const auto& d=c.complete;
+    std::array<double,32> E;
+    std::array<double,768> B;
+    auto run=[&](auto kernel,const double* alpha,auto... outputs) {
+        kernel(c.X.data(),d.D.data(),q.data(),c.C.data(),
+               d.n.data(),d.nr.data(),d.ns.data(),d.na.data(),d.nb.data(),
+               d.basis.data(),d.local.data(),d.deskew.data(),d.E0.data(),d.weights.data(),
+               alpha,d.center.data(),&d.center_weight,outputs...);
+    };
+    evaluate_condensed_quadratic<24,4>(
+        [&](const double* alpha,double* fa,double* Kaa) {
+            run(eas_local,alpha,fa,Kaa);
+        },
+        [&](const double* alpha,double* f,double* K,double* fa,double* Kqa,double* Kaa) {
+            run(eas_element,alpha,E.data(),B.data(),&out.energy,f,K,fa,Kqa,Kaa);
+        },out.f.data(),out.K.data());
+    for(int ip=0;ip<4;++ip) {
+        out.E[ip]=Eigen::Map<const V8>(E.data()+8*ip);
+        out.B[ip]=Eigen::Map<const Bmat>(B.data()+192*ip);
+    }
+}
+// Independent EAS local equations, from the existing Eigen MITC path.
+void validate_eas_reference(const Case& c,const Result& base,const Result& enhanced) {
+    const auto center=make_point(c,0.,0.);
+    auto P=center.local.block<3,3>(0,0);
+    std::array<Mat<8,4>,4> M;
+    Mat<4,4> H=Mat<4,4>::Zero();V4 r=V4::Zero();
+    Mat<8,4> mean=Mat<8,4>::Zero();
+    for(int ip=0;ip<4;++ip) {
+        const auto& p=c.points[ip];
+        Mat<3,4> m=Mat<3,4>::Zero();m(0,0)=p.r;m(1,1)=p.s;m(2,2)=p.r;m(2,3)=p.s;
+        M[ip].setZero();M[ip].topRows<3>()=(center.w/p.w)*P*m;
+        mean+=p.w*M[ip];
+        H.noalias()+=p.w*M[ip].transpose()*c.C*M[ip];
+        r.noalias()+=p.w*M[ip].transpose()*c.C*base.E[ip];
+    }
+    if(mean.norm()>1e-11)throw std::runtime_error("EAS zero mean failed");
+    const V4 alpha=-H.ldlt().solve(r);
+    V24 f=base.f;double energy=base.energy;
+    for(int ip=0;ip<4;++ip) {
+        const auto delta=(M[ip]*alpha).eval();
+        const auto E=(base.E[ip]+delta).eval();
+        if((E-enhanced.E[ip]).norm()>1e-10|| (base.B[ip]-enhanced.B[ip]).norm()>1e-10)
+            throw std::runtime_error("EAS strain or partial B mismatch");
+        const auto& p=c.points[ip];
+        f.noalias()+=p.w*base.B[ip].transpose()*c.C*delta;
+        energy+=0.5*p.w*(E.dot(c.C*E)-base.E[ip].dot(c.C*base.E[ip]));
+    }
+    if((f-enhanced.f).norm()>1e-10||std::abs(energy-enhanced.energy)>1e-10)
+        throw std::runtime_error("EAS energy or force mismatch");
+}
+#endif
 template<class A,class B> double check(const A& a,const B& b) {
     const double err=(a-b).cwiseAbs().maxCoeff();
     if(!a.allFinite()||!b.allFinite()||err>2e-10*(1.+a.cwiseAbs().maxCoeff()))throw std::runtime_error("shell result mismatch: "+std::to_string(err));
@@ -333,6 +407,9 @@ int main(int argc,char** argv){
         double ee=0.,eb=0.,ef=0.,ek=0.,ep=0.,fdF=0.,fdK=0.;
 #ifdef FEM_SHELL_COMPLETE
         double ce=0.,cb=0.,cp=0.,cf=0.,ck=0.,cdf=0.,cdk=0.;
+#ifdef FEM_SHELL_EAS
+        double edf=0.,edk=0.;
+#endif
 #endif
         for(const auto& c:cases){
             Result a,b,plus,minus;evaluate<false>(c,c.q,a);evaluate<true>(c,c.q,b);
@@ -356,6 +433,12 @@ int main(int argc,char** argv){
             evaluate_complete(c,c.q+h*v,plus);evaluate_complete(c,c.q-h*v,minus);
             cdf=std::max(cdf,std::abs((plus.energy-minus.energy)/(2*h)-full.f.dot(v))/(1.+std::abs(full.f.dot(v))));
             cdk=std::max(cdk,((plus.f-minus.f)/(2*h)-full.K*v).norm()/(1.+(full.K*v).norm()));
+#ifdef FEM_SHELL_EAS
+            Result eas;evaluate_eas(c,c.q,eas);validate_eas_reference(c,a,eas);
+            evaluate_eas(c,c.q+h*v,plus);evaluate_eas(c,c.q-h*v,minus);
+            edf=std::max(edf,std::abs((plus.energy-minus.energy)/(2*h)-eas.f.dot(v))/(1.+std::abs(eas.f.dot(v))));
+            edk=std::max(edk,((plus.f-minus.f)/(2*h)-eas.K*v).norm()/(1.+(eas.K*v).norm()));
+#endif
 #endif
         }
         if(!(fdF<2e-7 && fdK<2e-7))throw std::runtime_error("shell directional derivative mismatch");
@@ -366,8 +449,16 @@ int main(int argc,char** argv){
         std::cout<<"PASS complete reference geometry\nPASS complete E/B/energy/force/K max abs: "<<ce<<" "<<cb<<" "<<cp<<" "<<cf<<" "<<ck
                  <<"\nPASS complete energy directional gradient="<<cdf<<" force directional tangent="<<cdk<<"\n";
 #endif
+#ifdef FEM_SHELL_EAS
+        if(!(edf<2e-7 && edk<2e-7))throw std::runtime_error("EAS condensed directional derivative mismatch");
+        std::cout<<"PASS EAS4 zero mean, reference energy/force/strain, local equilibrium\n"
+                 <<"PASS EAS4 condensed energy gradient="<<edf<<" force tangent="<<edk<<"\n";
+#endif
         if(!n)return 0;
-#ifdef FEM_SHELL_COMPLETE
+#ifdef FEM_SHELL_EAS
+        constexpr std::array<Path,4> paths{evaluate<false>,evaluate<true>,evaluate_complete,evaluate_eas};
+        constexpr std::array names{"eigen_quadratic","expression_shell_potential","expression_shell_complete","expression_shell_eas4"};
+#elif defined(FEM_SHELL_COMPLETE)
         constexpr std::array<Path,3> paths{evaluate<false>,evaluate<true>,evaluate_complete};
         constexpr std::array names{"eigen_quadratic","expression_shell_potential","expression_shell_complete"};
 #else
@@ -381,7 +472,13 @@ int main(int argc,char** argv){
             for(int j=0;j<variants;++j){int p=(r+j)%variants;auto [time,sum]=measure(paths[p],cases,n);times[p][r]=time;sums[p]=sum;
                 std::cout<<std::fixed<<std::setprecision(2)<<"round="<<r+1<<" "<<names[p]<<" ns/element="<<time<<" ns/ip="<<time/4<<" checksum="<<std::setprecision(12)<<sum<<"\n";
             }
-            for(int p=1;p<variants;++p) if(!std::isfinite(sums[0])||!std::isfinite(sums[p])||std::abs(sums[0]-sums[p])>1e-9*(1.+std::abs(sums[0])))
+#ifdef FEM_SHELL_EAS
+            if(!std::isfinite(sums.back()))throw std::runtime_error("EAS checksum nonfinite");
+            constexpr int comparable=variants-1; // EAS describes a different physical element
+#else
+            constexpr int comparable=variants;
+#endif
+            for(int p=1;p<comparable;++p) if(!std::isfinite(sums[0])||!std::isfinite(sums[p])||std::abs(sums[0]-sums[p])>1e-9*(1.+std::abs(sums[0])))
                 throw std::runtime_error("checksum mismatch");
         }
         for(int p=0;p<variants;++p){std::sort(times[p].begin(),times[p].end());std::cout<<names[p]<<" median ns/element="<<times[p][repeats/2]<<"\n";}

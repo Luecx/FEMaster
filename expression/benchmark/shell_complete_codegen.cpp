@@ -23,6 +23,12 @@ int main(int argc,char** argv) {
         auto full=lower_scalar_offline<decltype(shell::element)>(false);
         auto stats=emit_blocked_scalar_cpp(out,full,"complete_element");
         std::cout<<"complete_element scalar_arithmetic="<<stats.arithmetic<<std::endl;
+#ifdef FEM_SHELL_EAS
+        emit(shell::eas_local,"eas_local");
+        auto eas=lower_scalar_offline<decltype(shell::eas_element)>(false);
+        auto eas_stats=emit_blocked_scalar_cpp(out,eas,"eas_element");
+        std::cout<<"eas_element scalar_arithmetic="<<eas_stats.arithmetic<<std::endl;
+#endif
         out<<"}\n";
         out.close();
         if(!out)throw std::runtime_error("failed writing source");

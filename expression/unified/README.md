@@ -37,20 +37,24 @@ workspaces, runtime allocations or threads are required.
 
 ## Source layout
 
-- core/shape.h, tensor.h: statically dimensioned tensors.
-- graph/shape.h: compile-time value representation of tensor dimensions.
-- graph/graph.h: flat DAG, CSE, graph differentiation and derivative memoization.
-- graph/operations.h: typed expressions and user-facing operations.
-- graph/contraction.h: local contraction index rules shared by primal and
-  derivative tensors.
-- graph/kernels.h: numerical 3x3 matrix primitives.
-- graph/rotation.h: Rodrigues coefficients.
-- graph/plan.h: flat graph dead-node removal and logical component offsets.
-- graph/sparsity.h: constants, structural zeros, repeated coefficients and
-  backwards demand propagation; local contraction tables, no scalar DAG.
-- graph/compiler.h: compact numerical storage and static evaluation.
-- hex8.h: C3D8 formulation using the same operations.
-- test.cpp: analytical and finite-difference tests.
+The active unified library uses one class or record per header and focused
+operation headers. The top-level headers remain forwarding includes for the
+existing benchmarks. The superseded first-generation type-tree backend has
+been removed from this directory (the separate older expression experiments
+remain unchanged).
+
+- `core/`: tensor, shape and shape metafunction.
+- `graph/model/`: graph, node, expression, limits, and operation types.
+- `graph/ops/`: individual tensor operations, differentiation API, map and
+  quadrature integration.
+- `graph/sparse/`: component analysis, recipes, demand and CSE.
+- `graph/codegen/`: scalar graph, lowering, scheduling and emitters.
+- `compiler/`: static kernel and compile entry point.
+- `condensation/`: graph derivatives of local unknowns, pivoted numerical
+  solve, Schur reduction and the quadratic local-equilibrium driver.
+- `elements/solid/`, `elements/shell/`: formulations. Shell code is
+  subdivided into reference geometry, kinematics, MITC, drilling and potential.
+- `test.cpp`, `condensation/test.cpp`: standalone analytical tests.
 
 All differentiation appends axes. Bilinear operations share the product rule;
 stack and concatenation are single variadic nodes. Inverse and determinant are
@@ -343,3 +347,48 @@ with internal lifetime-reused temporary slots to keep optimizer resource
 usage bounded. No runtime graph, derivative evaluation or external
 workspace is required. The generated numerical code is in
 `build-bench/shell_complete_generated.cpp`. Pass 0 for validation only.
+
+## Element-local unknowns and MITC4FRT EAS4
+
+```sh
+cmake -S . -B build-bench
+time cmake --build build-bench --target expression_shell_eas -j8
+taskset -c 0 ./build-bench/bin/expression_shell_eas 100000
+cmake --build build-bench --target expression_condensation
+./build-bench/bin/expression_condensation
+```
+
+The same shell graph optionally adds four membrane-only enhanced strain
+parameters. In parent coordinates the three enhanced membrane components
+are (r*alpha0, s*alpha1, r*alpha2+s*alpha3). They are mapped using the
+center membrane transformation and the center/reference point surface
+measure ratio, giving zero quadrature-weighted mean. MITC shear, drilling,
+and the existing linear elastic section remain unchanged. This is an
+experimental EAS4 formulation: the algebra, zero mean and derivatives
+are validated, not a full mechanical locking or stability qualification.
+
+```cpp
+auto q = g.variable<24>();
+auto alpha = g.internal<4>();
+// W is the full integrated potential including the enhanced strains.
+return condense(W,q,alpha);
+```
+
+The symbolic `condense` produces W, fq, Kqq, fa, Kqa, Kaa, optionally
+preceded by other requested outputs. The numerical driver
+`evaluate_condensed_quadratic` invokes a separately generated
+`stationarity(W,alpha)` kernel at alpha=0, solves for the internal equilibrium,
+then invokes the block kernel and performs the Schur reduction. A pivoted
+local solve supports nonsingular indefinite systems and rejects singular
+ones. No explicit matrix inverse, external workspace or solver-global
+unknowns are introduced. The driver requires a potential quadratic in
+alpha; nonquadratic materials will require a local Newton driver. The
+reported B is the partial derivative at fixed alpha; the reported K is the
+fully condensed tangent.
+
+The benchmark compares the old three paths and the additional EAS4 path.
+EAS4 deliberately has a different checksum. It validates reference geometry,
+zero-mean enhanced modes, local equilibrium, an independently assembled
+Eigen EAS energy/strain/force, and finite differences of the reduced energy
+and force with alpha re-equilibrated after each perturbation. Reference setup
+is excluded from all timed paths. The original targets are unchanged.
