@@ -169,3 +169,13 @@ array. The eight integration points are still accumulated in a loop.
 The source backend supports the C3D8 arithmetic, inverse, determinant and basic
 transcendental primitives; Rodrigues primitives are not implemented yet.
 It is an optional benchmark, not a change to the existing compile() API.
+
+
+The same target also emits `build-bench/solid_full_scheduled.cpp` and
+benchmarks `expression_ssa_scheduled`. For fully populated primal matrix
+products it interleaves four adjacent scalar result recipes, issuing ready
+operations of the same kind together. It preserves all primitive nodes,
+arithmetic dependencies and each dot product's summation order. Sparse
+derivative contractions remain unchanged. This is a scheduling experiment
+for automatic SLP vectorization, with no explicit SIMD or new numerical
+algorithm. Both source variants are checked independently.

@@ -32,6 +32,9 @@ void ssa_ip(const Case&,const std::array<double,3>&,Stiffness&);
 std::size_t ssa_nodes();
 std::size_t ssa_arithmetic();
 std::size_t ssa_stores();
+void ssa_scheduled(const Case&,Stiffness&);
+void ssa_scheduled_ip(const Case&,const std::array<double,3>&,Stiffness&);
+std::size_t ssa_schedule_groups();
 
 std::size_t graph_nodes();
 std::size_t storage_bytes();

@@ -65,6 +65,9 @@ struct ScalarProgram {
     ScalarGraph graph;
     Index inputs=0;
     std::vector<std::vector<Index>> outputs;
+    // Five boundaries describe four adjacent, complete scalar recipes.
+    // These are annotations only: neither values nor dependencies change.
+    std::vector<std::array<Index,5>> schedule_groups;
 };
 
 // Lower one already optimized tensor plan. Flatten products and additions
@@ -135,12 +138,24 @@ ScalarProgram lower_scalar() {
                 }
             }
         }
+        // Only fully populated primal matrix products with neighboring
+        // coefficients in the same row. Do not mix sparse derivative recipes.
+        const bool dense_matmul=node.op==Operation::matmul &&
+            node.axes.rank==0 && node.shape.rank==2 &&
+            layout.recipe_count==node.shape.size() &&
+            node.shape.dims[1]>=4 && node.shape.dims[1]%4==0;
+        std::array<Index,5> boundaries{};
         for (Index j=0;j<layout.recipe_count;++j) {
+            if (dense_matmul) boundaries[j%4]=g.nodes().size();
             const auto r=sparse.recipes[layout.first_recipe+j];
             auto sum=term(r.first_term);
             if (r.constant!=0.) sum=g.add(g.constant(r.constant),sum);
             for (Index k=1;k<r.term_count;++k) sum=g.add(sum,term(r.first_term+k));
             slots[r.destination]=sum;
+            if (dense_matmul && j%4==3) {
+                boundaries[4]=g.nodes().size();
+                result.schedule_groups.push_back(boundaries);
+            }
         }
     }
     for (Index i=0;i<plan.output_count;++i) {
@@ -152,6 +167,59 @@ ScalarProgram lower_scalar() {
     return result;
 }
 
+// Interleave four adjacent output recipes. Each lane maintains its original
+// internal order; only independent ready nodes with the same operation are
+// emitted together. The bounded group avoids a graph-wide live-value explosion.
+inline std::vector<Index> scalar_schedule(const ScalarProgram& p,bool scheduled) {
+    using Op=ScalarGraph::Op;
+    const auto& nodes=p.graph.nodes();
+    std::vector<Index> order;
+    order.reserve(nodes.size());
+    std::vector<bool> emitted(nodes.size());
+    const auto emit=[&](Index i) { order.push_back(i);emitted[i]=true; };
+    const auto ready=[&](Index i) {
+        const auto& n=nodes[i];
+        if (n.op==Op::input || n.op==Op::constant) return true;
+        if (!emitted[n.a]) return false;
+        return (n.op!=Op::add && n.op!=Op::multiply && n.op!=Op::divide)
+            || emitted[n.b];
+    };
+    Index cursor=0;
+    if (scheduled) for (const auto& group:p.schedule_groups) {
+        if (group[0]<cursor) throw std::logic_error("overlapping scalar schedule groups");
+        while (cursor<group[0]) emit(cursor++);
+        std::array<Index,4> next{group[0],group[1],group[2],group[3]};
+        while (true) {
+            std::array<bool,4> can_emit{};
+            Index first=4;
+            bool pending=false;
+            for (Index lane=0;lane<4;++lane) {
+                if (next[lane]==group[lane+1]) continue;
+                pending=true;
+                if (ready(next[lane])) {
+                    can_emit[lane]=true;
+                    if (first==4) first=lane;
+                }
+            }
+            if (!pending) break;
+            if (first==4) throw std::logic_error("scalar schedule dependency cycle");
+            const auto op=nodes[next[first]].op;
+            for (Index lane=0;lane<4;++lane)
+                if (can_emit[lane] && nodes[next[lane]].op==op) emit(next[lane]++);
+        }
+        cursor=group[4];
+    }
+    while (cursor<nodes.size()) emit(cursor++);
+    if (order.size()!=nodes.size()) throw std::logic_error("incomplete scalar schedule");
+    // Check actual emitted dependencies, not just the group annotations.
+    std::fill(emitted.begin(),emitted.end(),false);
+    for (Index i:order) {
+        if (emitted[i] || !ready(i)) throw std::logic_error("invalid scalar schedule");
+        emitted[i]=true;
+    }
+    return order;
+}
+
 struct ScalarSourceStats {
     Index nodes=0,loads=0,constants=0,arithmetic=0,stores=0;
 };
@@ -159,7 +227,7 @@ struct ScalarSourceStats {
 // Generate ordinary C++ with one const double for each live scalar node,
 // followed by direct unrolled writes (or additions for element assembly).
 inline ScalarSourceStats emit_scalar_cpp(std::ostream& out,const ScalarProgram& p,
-                                        const std::string& name,bool accumulate=false) {
+                                        const std::string& name,bool accumulate=false,bool scheduled=false) {
     using Op=ScalarGraph::Op;
     const auto used=p.graph.live(p.outputs);
     const auto& nodes=p.graph.nodes();
@@ -170,7 +238,7 @@ inline ScalarSourceStats emit_scalar_cpp(std::ostream& out,const ScalarProgram& 
     for (Index i=0;i<p.outputs.size();++i) out<<(p.inputs||i?", ":"")<<"double* out"<<i;
     out<<") {\n";
     out<<std::setprecision(std::numeric_limits<double>::max_digits10)<<std::showpoint;
-    for (Index i=0;i<nodes.size();++i) if (used[i]) {
+    for (Index i:scalar_schedule(p,scheduled)) if (used[i]) {
         const auto& n=nodes[i];
         ++stats.nodes;
         out<<"    const double "<<v(i)<<" = ";

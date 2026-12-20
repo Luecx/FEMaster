@@ -240,8 +240,8 @@ int main(int argc,char** argv) {
         constexpr auto native_name="femaster_reproduced";
 #endif
 #ifdef FEM_FULL_SOLID_SSA
-        constexpr std::array names{native_name,"eigen_fused","expression_unified","expression_ssa"};
-        constexpr std::array<Path,4> paths{native,eigen_fused,unified,ssa};
+        constexpr std::array names{native_name,"eigen_fused","expression_unified","expression_ssa","expression_ssa_scheduled"};
+        constexpr std::array<Path,5> paths{native,eigen_fused,unified,ssa,ssa_scheduled};
 #else
         constexpr std::array names{native_name,"eigen_fused","expression_unified"};
         constexpr std::array<Path,3> paths{native,eigen_fused,unified};
@@ -252,8 +252,8 @@ int main(int argc,char** argv) {
                  <<" unified_recipes="<<numerical_recipes()<<" unified_terms="<<contraction_terms()<<'\n';
 #ifdef FEM_FULL_SOLID_SSA
         std::cout<<"ssa_nodes="<<ssa_nodes()<<" ssa_arithmetic="<<ssa_arithmetic()
-                 <<" ssa_output_additions="<<ssa_stores()<<'\n';
-        double ssa_ip_error=0.;
+                 <<" ssa_output_additions="<<ssa_stores()<<" ssa_schedule_groups="<<ssa_schedule_groups()<<'\n';
+        double ssa_ip_error=0.,scheduled_ip_error=0.;
 #endif
         double ip_error=0.;
         for (const auto& x:c) for (const auto& xi:points) {
@@ -269,11 +269,14 @@ int main(int argc,char** argv) {
 #ifdef FEM_FULL_SOLID_SSA
             ssa_ip(x,xi,out);
             ssa_ip_error=std::max(ssa_ip_error,compare(ref,out));
+            ssa_scheduled_ip(x,xi,out);
+            scheduled_ip_error=std::max(scheduled_ip_error,compare(ref,out));
 #endif
         }
         std::cout<<"PASS IP tangent max_abs_error="<<std::scientific<<ip_error<<'\n';
 #ifdef FEM_FULL_SOLID_SSA
         std::cout<<"PASS SSA IP tangent max_abs_error="<<ssa_ip_error<<'\n';
+        std::cout<<"PASS scheduled SSA IP tangent max_abs_error="<<scheduled_ip_error<<'\n';
 #endif
         for (std::size_t p=0;p<paths.size();++p) {
             double error=0.;
@@ -288,7 +291,7 @@ int main(int argc,char** argv) {
         // non-symmetric material). This catches missing geometric stiffness.
         double directional_error=0.;
 #ifdef FEM_FULL_SOLID_SSA
-        double ssa_directional_error=0.;
+        double ssa_directional_error=0.,scheduled_directional_error=0.;
 #endif
         for (const auto& x:c) {
             constexpr double h=1e-6;
@@ -304,6 +307,10 @@ int main(int argc,char** argv) {
             const Vec24 ssa_analytical=Eigen::Map<const Mat24>(K.data())*v;
             ssa_directional_error=std::max(ssa_directional_error,
                 (numerical-ssa_analytical).norm()/std::max(1.,ssa_analytical.norm()));
+            ssa_scheduled(x,K);
+            const Vec24 scheduled_analytical=Eigen::Map<const Mat24>(K.data())*v;
+            scheduled_directional_error=std::max(scheduled_directional_error,
+                (numerical-scheduled_analytical).norm()/std::max(1.,scheduled_analytical.norm()));
 #endif
         }
         if (!(directional_error<1e-7)) throw std::runtime_error("directional tangent mismatch");
@@ -311,6 +318,8 @@ int main(int argc,char** argv) {
 #ifdef FEM_FULL_SOLID_SSA
         if (!(ssa_directional_error<1e-7)) throw std::runtime_error("SSA directional tangent mismatch");
         std::cout<<"PASS SSA directional tangent relative error="<<ssa_directional_error<<'\n';
+        if (!(scheduled_directional_error<1e-7)) throw std::runtime_error("scheduled SSA directional tangent mismatch");
+        std::cout<<"PASS scheduled SSA directional tangent relative error="<<scheduled_directional_error<<'\n';
 #endif
         if (n==0) return 0; // validation only
         std::array<std::array<double,repeats>,paths.size()> times{};
