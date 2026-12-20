@@ -20,7 +20,8 @@ inline constexpr auto potential_kinematics = [](Graph& g) {
 // Stress and tangent are independent runtime inputs from a potential.
 // The geometric contribution differentiates the already contracted
 // gradient of <S,E>. No six-component displacement Hessian is built.
-inline constexpr auto potential_assembly = [](Graph& g) {
+template<bool Symmetric>
+constexpr auto potential_assembly_graph(Graph& g) {
     auto G=g.variable<8,3>();
     auto F=g.variable<3,3>();
     auto B=g.variable<6,24>();
@@ -34,9 +35,19 @@ inline constexpr auto potential_assembly = [](Graph& g) {
     auto P=pullback(green_lagrange(g,F),F,S);
     auto force=omega*(G*transpose(P));
     auto Kmat=transpose(B)*(C*B);
-    auto K=omega*(Kmat+Kgeo);
-    return outputs(reshape<Shape<24>>(force),transpose(K));
-};
+    if constexpr (Symmetric) {
+        // C is the Hessian of a scalar material potential. This is an
+        // explicit contract of this assembly variant, not a dense-matrix
+        // assumption made by the generic code generator.
+        auto K=symmetric(omega*(symmetric(Kmat)+Kgeo));
+        return outputs(reshape<Shape<24>>(force),transpose(K));
+    } else {
+        auto K=omega*(Kmat+Kgeo);
+        return outputs(reshape<Shape<24>>(force),transpose(K));
+    }
+}
+inline constexpr auto potential_assembly=[](Graph& g) {return potential_assembly_graph<false>(g);};
+inline constexpr auto potential_assembly_symmetric=[](Graph& g) {return potential_assembly_graph<true>(g);};
 
 // An example separately compiled material potential. E, C0 and beta are
 // runtime values; stress and tangent follow from the same scalar energy.

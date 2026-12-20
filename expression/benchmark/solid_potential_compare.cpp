@@ -147,13 +147,18 @@ int main(int argc,char** argv) {
                  <<"elements="<<n<<" cases="<<ncases<<" materials=2 IP/element=8 repeats="<<repeats<<'\n';
         graph_stats();
         double errE=0.,errF=0.,errK=0.,directionF=0.,directionK=0.;
+        double symE=0.,symF=0.,symK=0.,symDirectionF=0.,symDirectionK=0.;
         for (const auto& [c,law,reference]:inputs) {
-            Force refF,f,plusF,minusF;Stiffness refK,K,temp;
+            Force refF,f,plusF,minusF,fs;Stiffness refK,K,temp,Ks;
             const double refE=eigen(c,reference,refF,refK);
             const double E=element(c,law,f,K);
             errE=std::max(errE,error(std::array{refE},std::array{E}));
             errF=std::max(errF,error(refF,f));
             errK=std::max(errK,error(refK,K));
+            const double Es=element_symmetric(c,law,fs,Ks);
+            symE=std::max(symE,error(std::array{refE},std::array{Es}));
+            symF=std::max(symF,error(refF,fs));
+            symK=std::max(symK,error(refK,Ks));
             auto plus=c,minus=c;
             Vec24 v;
             constexpr double h=1e-6;
@@ -164,27 +169,35 @@ int main(int argc,char** argv) {
             const Vec24 numK=(Eigen::Map<const Vec24>(plusF.data())-Eigen::Map<const Vec24>(minusF.data()))/(2*h);
             const Vec24 analyticK=Eigen::Map<const Mat24>(K.data())*v;
             directionK=std::max(directionK,(numK-analyticK).norm()/std::max(1.,analyticK.norm()));
+            const double analyticFs=Eigen::Map<const Vec24>(fs.data()).dot(v);
+            symDirectionF=std::max(symDirectionF,std::abs((ep-em)/(2*h)-analyticFs)/std::max(1.,std::abs(analyticFs)));
+            const Vec24 analyticKs=Eigen::Map<const Mat24>(Ks.data())*v;
+            symDirectionK=std::max(symDirectionK,(numK-analyticKs).norm()/std::max(1.,analyticKs.norm()));
         }
-        if (!(directionF<1e-7 && directionK<1e-7)) throw std::runtime_error("potential derivative mismatch");
+        if (!(directionF<1e-7 && directionK<1e-7 && symDirectionF<1e-7 && symDirectionK<1e-7)) throw std::runtime_error("potential derivative mismatch");
         std::cout<<std::scientific<<"PASS energy/force/tangent max abs error="<<errE<<' '<<errF<<' '<<errK
                  <<"\nPASS energy directional gradient="<<directionF<<" force directional tangent="<<directionK<<'\n';
+        std::cout<<"PASS symmetric energy/force/tangent max abs error="<<symE<<' '<<symF<<' '<<symK
+                 <<"\nPASS symmetric energy directional gradient="<<symDirectionF
+                 <<" force directional tangent="<<symDirectionK<<'\n';
         if (!n) return 0;
-        constexpr std::array<Path,2> paths{eigen,element};
-        constexpr std::array names{"eigen_fused","expression_potential"};
-        std::array<std::array<double,repeats>,2> times{};
+        constexpr std::array<Path,3> paths{eigen,element,element_symmetric};
+        constexpr std::array names{"eigen_fused","expression_potential","expression_potential_symmetric"};
+        std::array<std::array<double,repeats>,paths.size()> times{};
         for (std::size_t r=0;r<repeats;++r) {
-            std::array<double,2> sums{};
-            for (std::size_t j=0;j<2;++j) {
-                const auto p=(j+r)%2;
+            std::array<double,paths.size()> sums{};
+            for (std::size_t j=0;j<paths.size();++j) {
+                const auto p=(j+r)%paths.size();
                 const auto [t,s]=measure(paths[p],inputs,n,p==0);
                 times[p][r]=t;sums[p]=s;
                 std::cout<<std::fixed<<std::setprecision(2)<<"round="<<r+1<<' '<<names[p]<<" ns/element="<<t
                          <<" ns/ip="<<t/8<<" checksum="<<std::setprecision(12)<<s<<'\n';
             }
-            if (!std::isfinite(sums[0]) || !std::isfinite(sums[1]) || std::abs(sums[0]-sums[1])>1e-9*(1.+std::abs(sums[0])))
-                throw std::runtime_error("checksum mismatch");
+            for (double s:sums)
+                if (!std::isfinite(s) || !std::isfinite(sums[0]) || std::abs(sums[0]-s)>1e-9*(1.+std::abs(sums[0])))
+                    throw std::runtime_error("checksum mismatch");
         }
-        for (std::size_t p=0;p<2;++p) {
+        for (std::size_t p=0;p<paths.size();++p) {
             std::sort(times[p].begin(),times[p].end());
             std::cout<<names[p]<<" median ns/element="<<times[p][repeats/2]<<'\n';
         }

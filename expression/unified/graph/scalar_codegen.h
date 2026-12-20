@@ -25,6 +25,7 @@ public:
     struct MatrixProduct {
         Index rows,inner,cols;
         std::vector<Index> left,right;
+        bool upper_triangle=false;
     };
 private:
     std::vector<Node> nodes_;
@@ -56,8 +57,11 @@ public:
         const Index id=matrices_.size();
         const Index count=product.rows*product.cols;
         matrices_.push_back(std::move(product));
-        std::vector<Index> result;
-        for (Index i=0;i<count;++i) result.push_back(make(Op::matrix_entry,id,i));
+        std::vector<Index> result(count,invalid_node);
+        const auto& m=matrices_.back();
+        for (Index i=0;i<m.rows;++i)
+            for (Index j=m.upper_triangle?i:0;j<m.cols;++j)
+                result[i*m.cols+j]=make(Op::matrix_entry,id,i*m.cols+j);
         return result;
     }
 
@@ -161,20 +165,25 @@ ScalarProgram lower_scalar(bool hybrid=false) {
         }
         // A dense primal product is cheaper to execute as a small matrix
         // kernel than as hundreds of individually scheduled scalar sums.
-        // Match every sparse recipe before replacing it: any structural zero,
-        // repeated coefficient product, scale or partial demand falls back.
+        // Match every demanded sparse recipe before replacing it. The dense
+        // full and upper-triangular cases are supported; structural zeros,
+        // merged products, scales and other partial demands fall back.
         if (hybrid && node.op==Operation::matmul && node.axes.rank==0 &&
-            node.left.rank==2 && node.right.rank==2 &&
-            layout.recipe_count==node.shape.size()) {
+            node.left.rank==2 && node.right.rank==2) {
             const Index rows=node.left.dims[0],inner=node.left.dims[1],cols=node.right.dims[1];
-            if (rows*inner*cols>=256 && cols>=4) {
+            // The sparse plan proves which coefficients are demanded. A
+            // symmetric() consumer can request exactly the upper triangle.
+            // No symmetry of arbitrary matrix inputs is inferred here.
+            const bool upper=rows==cols && rows>1 && layout.recipe_count==rows*(rows+1)/2;
+            if ((upper || layout.recipe_count==rows*cols) && rows*inner*cols>=256 && cols>=4) {
                 const auto a=plan.graph.child(id,0),b=plan.graph.child(id,1);
                 const auto entry=[&](NodeId cid,Index j) {
                     return sparse.components[plan.offset[cid]+j];
                 };
                 bool dense=true;
-                for (Index r=0;r<rows && dense;++r) for (Index c=0;c<cols && dense;++c) {
-                    const auto recipe=sparse.recipes[layout.first_recipe+r*cols+c];
+                Index recipe_index=layout.first_recipe;
+                for (Index r=0;r<rows && dense;++r) for (Index c=upper?r:0;c<cols && dense;++c) {
+                    const auto recipe=sparse.recipes[recipe_index++];
                     const auto dst=entry(id,r*cols+c);
                     dense=!dst.fixed() && dst.slot==recipe.destination &&
                           recipe.constant==0. && recipe.term_count==inner;
@@ -191,12 +200,12 @@ ScalarProgram lower_scalar(bool hybrid=false) {
                     }
                 }
                 if (dense) {
-                    ScalarGraph::MatrixProduct product{rows,inner,cols,{},{}};
+                    ScalarGraph::MatrixProduct product{rows,inner,cols,{},{},upper};
                     for (Index j=0;j<rows*inner;++j) product.left.push_back(component(a,j));
                     for (Index j=0;j<inner*cols;++j) product.right.push_back(component(b,j));
                     const auto values=g.matrix_product(std::move(product));
                     for (Index j=0;j<values.size();++j)
-                        slots[entry(id,j).slot]=values[j];
+                        if (values[j]!=invalid_node) slots[entry(id,j).slot]=values[j];
                     continue;
                 }
             }
@@ -307,7 +316,7 @@ inline MatrixEpilogue find_matrix_epilogue(const ScalarProgram& p) {
     const auto& output=p.outputs[0];
     for (Index id=0;id<matrices.size();++id) {
         const auto& m=matrices[id];
-        if (output.size()!=m.rows*m.cols) continue;
+        if (m.upper_triangle || output.size()!=m.rows*m.cols) continue;
         for (bool transpose:{false,true}) {
             MatrixEpilogue result;
             result.matrix=id;
@@ -359,21 +368,35 @@ inline MatrixEpilogue find_matrix_epilogue(const ScalarProgram& p) {
 struct ScalarSourceStats {
     Index nodes=0,loads=0,constants=0,arithmetic=0,stores=0;
     Index matrix_products=0,matrix_arithmetic=0,fused_epilogues=0,epilogue_arithmetic=0;
+    Index triangular_products=0;
 };
 
 // Generate ordinary C++ with one const double for each live scalar node,
 // followed by direct unrolled writes (or additions for element assembly).
 inline ScalarSourceStats emit_scalar_cpp(std::ostream& out,const ScalarProgram& p,
-                                        const std::string& name,bool accumulate=false,bool scheduled=false,bool fuse_output=false) {
+                                        const std::string& name,bool accumulate=false,bool scheduled=false,bool fuse_output=false,
+                                        Index symmetric_output=invalid_node) {
     using Op=ScalarGraph::Op;
     const auto epilogue=fuse_output?find_matrix_epilogue(p):MatrixEpilogue{};
     const bool fused=epilogue.matrix!=invalid_node;
+    Index symmetric_size=0;
+    if (symmetric_output!=invalid_node) {
+        if (fused || symmetric_output>=p.outputs.size())
+            throw std::logic_error("invalid symmetric accumulation output");
+        const auto& output=p.outputs[symmetric_output];
+        while (symmetric_size*symmetric_size<output.size()) ++symmetric_size;
+        if (symmetric_size*symmetric_size!=output.size())
+            throw std::logic_error("symmetric accumulation requires square output");
+        for (Index i=0;i<symmetric_size;++i) for (Index j=0;j<i;++j)
+            if (output[i*symmetric_size+j]!=output[j*symmetric_size+i])
+                throw std::logic_error("symmetric accumulation requires equal output entries");
+    }
     const auto used=p.graph.live(fused?epilogue.roots:p.outputs);
     const auto& nodes=p.graph.nodes();
     ScalarSourceStats stats;
     auto v=[](Index i) { return "v"+std::to_string(i); };
     if (!p.graph.matrices().empty()) out<<R"(
-template<std::size_t Rows, std::size_t Inner, std::size_t Cols>
+template<std::size_t Rows, std::size_t Inner, std::size_t Cols, bool Upper>
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #elif defined(_MSC_VER)
@@ -389,13 +412,14 @@ static void )"<<name<<R"(_dense_product(const double* a,const double* b,double* 
 #endif
     for (std::size_t i=0;i<Rows;++i) {
         auto* row=c+i*Cols;
-        for (std::size_t j=0;j<Cols;++j) row[j]=a[i*Inner]*b[j];
+        const std::size_t first=Upper?i:0;
+        for (std::size_t j=first;j<Cols;++j) row[j]=a[i*Inner]*b[j];
         for (std::size_t k=1;k<Inner;++k) {
             const double x=a[i*Inner+k];
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC ivdep
 #endif
-            for (std::size_t j=0;j<Cols;++j) row[j]+=x*b[k*Cols+j];
+            for (std::size_t j=first;j<Cols;++j) row[j]+=x*b[k*Cols+j];
         }
     }
 }
@@ -449,11 +473,13 @@ static void )"<<name<<R"(_dense_output(const double* a,const double* b,
             array(prefix+"a",m.left);
             array(prefix+"b",m.right);
             out<<"    alignas(64) double "<<prefix<<"["<<m.rows*m.cols<<"];\n"
-               <<"    "<<name<<"_dense_product<"<<m.rows<<", "<<m.inner<<", "<<m.cols<<">("
+               <<"    "<<name<<"_dense_product<"<<m.rows<<", "<<m.inner<<", "<<m.cols<<", "<<(m.upper_triangle?"true":"false")<<">("
                <<prefix<<"a, "<<prefix<<"b, "<<prefix<<");\n";
             emitted_matrices[n.a]=true;
             ++stats.matrix_products;
-            stats.matrix_arithmetic+=m.rows*m.cols*(2*m.inner-1);
+            stats.triangular_products+=Index(m.upper_triangle);
+            const Index entries=m.upper_triangle?m.rows*(m.rows+1)/2:m.rows*m.cols;
+            stats.matrix_arithmetic+=entries*(2*m.inner-1);
         }
         out<<"    const double "<<v(i)<<" = ";
         switch (n.op) {
@@ -507,6 +533,7 @@ static void )"<<name<<R"(_dense_output(const double* a,const double* b,
         stats.epilogue_arithmetic+=rows*cols*(Index(add)+Index(scale));
         stats.stores+=rows*cols;
     } else for (Index i=0;i<p.outputs.size();++i) for (Index j=0;j<p.outputs[i].size();++j) {
+        if (i==symmetric_output && j%symmetric_size<j/symmetric_size) continue;
         out<<"    out"<<i<<"["<<j<<"] "<<(accumulate?"+=":"=")<<" "<<v(p.outputs[i][j])<<";\n";
         ++stats.stores;
     }

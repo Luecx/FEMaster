@@ -238,8 +238,8 @@ with a fully dense symmetric quadratic material term, and compares energy,
 force and tangent against an independent Eigen assembly with hand-derived
 material response. It also checks
 directional derivatives from energy to force and force to tangent.
-The prototype still forms the dense material tangent product and a full
-24 x 24 output; a symmetric triangular dense microkernel is a subsequent optimization.
+The baseline forms the dense material tangent product and a full
+24 x 24 output; a separate symmetric variant is described below.
 The sparse planner already proves that the geometric stiffness has 192
 nonzero entries but only 36 distinct coefficient slots, exactly the
 symmetric 8 x 8 pattern, without an element-specific block operation.
@@ -252,3 +252,25 @@ taskset -c 0 ./build-bench/bin/expression_solid_potential 100000
 Pass 0 for validation only. Generated code is
 `build-bench/solid_potential_generated.cpp`. No changes to the earlier solid
 comparison target or production material interface are required.
+
+
+### Symmetric potential assembly
+
+The same benchmark now compares `expression_potential_symmetric` with
+`expression_potential` and Eigen. The symmetric definition explicitly wraps
+the material product in `symmetric()`; its input tangent must be symmetric
+(as guaranteed for the Hessian of a twice continuously differentiable
+material potential). The hybrid lowerer recognizes the resulting upper
+triangle demand for any square matrix product, verifies every demanded
+recipe, and emits a row-wise triangular kernel with a contiguous column
+loop for SIMD. Other demand patterns retain the previous fallback. This
+does not infer symmetry of arbitrary dense material matrices.
+
+For C3D8 the product C*B remains dense (1,584 arithmetic operations);
+B^T*(C*B) computes 300 rather than 576 coefficients (3,300 instead of
+6,336 arithmetic operations). The output emitter additionally checks
+that mirrored output coefficients share the same SSA value, and updates
+only one triangle for each integration point. The wrapper mirrors the
+completed matrix once, after all eight points. The full dense baseline
+and independent Eigen validation remain available. No change to the
+production element or material API.

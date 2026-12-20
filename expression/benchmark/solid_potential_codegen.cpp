@@ -9,6 +9,7 @@ int main(int argc,char** argv) {
     try {
         const auto kin=lower_scalar<decltype(unified_brick::potential_kinematics)>(true);
         const auto assembly=lower_scalar<decltype(unified_brick::potential_assembly)>(true);
+        const auto symmetric_assembly=lower_scalar<decltype(unified_brick::potential_assembly_symmetric)>(true);
         const auto material=lower_scalar<decltype(unified_brick::nonlinear_material_potential)>();
         // Regression check of the automatically discovered geometric
         // stiffness pattern in the actual assembly graph.
@@ -35,6 +36,9 @@ int main(int argc,char** argv) {
         out<<"#include \"solid_potential.h\"\n#include <cmath>\n#include <iostream>\nnamespace solid_potential {\n";
         const auto k=emit_scalar_cpp(out,kin,"evaluate_kinematics");
         const auto a=emit_scalar_cpp(out,assembly,"evaluate_assembly",true);
+        const auto t=emit_scalar_cpp(out,symmetric_assembly,"evaluate_assembly_symmetric",true,false,false,1);
+        if (t.triangular_products!=1 || t.matrix_products!=2 || t.matrix_arithmetic!=4884)
+            throw std::runtime_error("expected one triangular C3D8 material product");
         const auto m=emit_scalar_cpp(out,material,"evaluate_material_potential");
         out<<R"(
 Response evaluate_material(const Strain& E,const solid_full::Material& C0,double beta) {
@@ -51,6 +55,10 @@ void add(const Case& c,const Kinematics& k,const Response& m,Force& f,Stiffness&
     evaluate_assembly(k.G.data(),k.F.data(),k.B.data(),m.stress.data(),m.tangent.data(),
                       &k.omega,c.u.data(),f.data(),K.data());
 }
+void add_symmetric(const Case& c,const Kinematics& k,const Response& m,Force& f,Stiffness& K) {
+    evaluate_assembly_symmetric(k.G.data(),k.F.data(),k.B.data(),m.stress.data(),m.tangent.data(),
+                                &k.omega,c.u.data(),f.data(),K.data());
+}
 void graph_stats() {
 )";
         out<<"    std::cout << \"kinematics_scalar_arithmetic="<<k.arithmetic
@@ -60,6 +68,11 @@ void graph_stats() {
            <<" assembly_dense_products="<<a.matrix_products
            <<" assembly_matrix_arithmetic="<<a.matrix_arithmetic
            <<" geo_nonzero="<<geo_nonzero<<" geo_distinct="<<geo_distinct<<"\\n\";\n"
+           <<"    std::cout << \"symmetric_assembly_scalar_arithmetic="<<t.arithmetic
+           <<" symmetric_assembly_dense_products="<<t.matrix_products
+           <<" triangular_products="<<t.triangular_products
+           <<" symmetric_assembly_matrix_arithmetic="<<t.matrix_arithmetic
+           <<" symmetric_output_stores="<<t.stores<<"\\n\";\n"
            <<"}\n} // namespace solid_potential\n";
         out.close();
         if (!out) throw std::runtime_error("cannot write source");
