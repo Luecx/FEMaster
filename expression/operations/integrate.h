@@ -1,6 +1,6 @@
 #pragma once
 #include "arithmetic.h"
-#include "at.h"
+#include "slice.h"
 namespace fem::tensor_expression {
 // Fixed quadrature sum over a weight vector; no runtime graph loop.
 template<Expr Weights,class F>

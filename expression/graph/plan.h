@@ -1,6 +1,5 @@
 #pragma once
 #include "../operations/operations.h"
-#include <memory>
 
 namespace fem::tensor_expression::detail {
 
@@ -45,15 +44,6 @@ consteval Plan make_plan() {
     populate_plan(plan,builder,outputs);
     return plan;
 }
-template<class Definition>
-auto make_plan_offline() {
-    auto builder=std::make_unique<Graph>();
-    auto plan=std::make_unique<Plan>();
-    const auto outputs=Definition{}(*builder);
-    populate_plan(*plan,*builder,outputs);
-    return plan;
-}
-
 constexpr Index term_capacity(const Plan& plan) {
     Index count=0;
     for (Index i=0;i<plan.count;++i) {

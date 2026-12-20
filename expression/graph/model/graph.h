@@ -15,7 +15,7 @@ namespace fem::tensor_expression {
  * elimination, creation of inputs and memoized differentiation. Everything
  * that is specific to one operation (validation, simplification, derivative
  * and reverse rules, coefficient structure, lowering) lives in the operation
- * classes of graph/ops. Operations are created through their static make().
+ * classes of operations/. Operations are created through their static make().
  *
  * All storage is fixed size, so a graph can be built and analysed in
  * constant evaluation.
@@ -156,6 +156,6 @@ public:
 // (Bilinear, ScalarFunction, ...), and Clang only evaluates them in constant
 // expressions if their definitions precede the dispatching code
 #include "../../differentiation/adjoints.h"
-#include "../ops/ops.inl"
+#include "../../operations/ops.inl"
 #include "graph.inl"
 #include "../../differentiation/adjoints.inl"

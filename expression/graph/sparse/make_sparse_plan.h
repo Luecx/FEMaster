@@ -2,7 +2,6 @@
 #include "../plan.h"
 #include <bit>
 #include <cstdint>
-#include <vector>
 #include <type_traits>
 #include "sparse_builder.h"
 

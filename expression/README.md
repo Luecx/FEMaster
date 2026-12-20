@@ -1,24 +1,24 @@
 # Tensor expressions
 
-Element formulations are tensor graphs, differentiated symbolically and lowered
-to ordinary C++ ahead of time. Tensor copies and structural zeroes are resolved
-before emission. Small dense contractions remain matrix products; large scalar
-graphs are emitted in bounded blocks. No run-time graph interpreter is needed
-for the generated kernels.
+Element formulations are tensor graphs, differentiated symbolically and
+compiled by the C++ compiler itself: `compile(definition)` builds and analyses
+the graph in constant evaluation and expands the numerical kernel from it.
+Tensor copies and structural zeroes are resolved at compile time. There is no
+code generator and no run-time graph interpreter.
 
 ## Layout
 
 - `core/`: tensor shapes and values.
-- `operations/`: public tensor operations.
+- `operations/`: one class per graph operation together with its typed
+  frontend (see below), plus frontends composed of several nodes.
 - `differentiation/`: derivatives, pullbacks and contracted Hessians.
-- `graph/`: graph representation, sparsity analysis and source generation.
-- `graph/ops/`: one class per graph operation (see below).
-- `compiler/`: in-process compiled evaluation for small graphs and tests.
+- `graph/`: graph representation, execution plan and sparsity analysis.
+- `compiler/`: `compile()` and the `Kernel` that evaluates a graph.
 - `condensation/`: local equilibrium and Schur complements.
 - `elements/solid/`: nonlinear C3D8 kinematics, material potential and assembly.
 - `elements/shell/`: complete MITC4FRT including reference geometry, rotations,
   tying, drilling, integration and optional experimental membrane EAS4.
-- `benchmark/`: stand-alone numerical references and source generators.
+- `benchmark/`: stand-alone Eigen references and timings.
 - `tests/`: tensor operations, differentiation and static condensation.
 
 Include `expression.h` to define expressions. For example:
@@ -35,14 +35,15 @@ auto definition = [](Graph& g) {
 ```
 
 Variables and outputs are ordered by declaration and return order.
-The source compiler automatically chooses scalar blocks or retained contractions.
-For small regression cases, `compile(definition)` also supports binding tensor
-values and evaluating directly in the process.
+`compile(definition)` returns a `Kernel`: bind the inputs (`bind<I>`), call
+`evaluate()`, then read the outputs (`get<I>`, `get_into<I>`, `add_into<I>`).
+Large graphs (the shell) need larger constexpr limits and
+`FEM_EXPRESSION_MAX_NODES`; see `CMakeLists.txt`.
 
 ## Operations
 
 Every graph node holds one operation object, an alternative of
-`OperationVariant` (`graph/ops/ops.h`). The object stores only the parameters
+`OperationVariant` (`operations/ops.h`). The object stores only the parameters
 of the node (e.g. the start of a slice or the derivative axes of a product);
 operands are graph edges and the shape lives in the node. Each class bundles
 everything that is specific to its operation:
@@ -52,7 +53,6 @@ everything that is specific to its operation:
 - `pullback(adjoints, self, bar)`: reverse rule.
 - `width()`: maximum number of terms per coefficient.
 - `sparse(builder, self)`: coefficient structure for the sparse plan.
-- `lower(lowering, self)`: scalar source lowering (default: emit recipes).
 - `evaluate(in, out)`: numerical evaluation of nonlinear primitives.
 
 Dispatch is static (`std::visit`), so graphs are still built and analysed in
@@ -62,15 +62,18 @@ value slots, constant folding) and `ScalarFunction` (chain rule). Missing
 derivative or reverse rules fall back to the defaults of `Operation`, which
 report an error.
 
-A new operation is one header with the class, one `.inl` with its
-definitions, and one entry each in `ops.h` (including `OperationVariant`) and
-`ops.inl`. The public frontends in `operations/` only call `make`.
+Next to each class lives its typed frontend (e.g. `operator+` next to `Add`,
+`sin()` next to `Sin`). Frontends work on `Expression<Shape<...>>`, check
+shapes at compile time and only call `make`. A new operation is one header
+with the class and its frontend, one `.inl` with its definitions, and one
+entry each in `ops.h` (including `OperationVariant`) and `ops.inl`.
 
 ## Build and benchmark
 
-From the repository root with an existing Release configuration:
+From the repository root (the default build type is Release):
 
 ```sh
+cmake -S . -B build-bench
 cmake --build build-bench --target expression_tests expression_solid expression_shell -j8
 ./build-bench/bin/expression_tests
 taskset -c 0 ./build-bench/bin/expression_solid 100000

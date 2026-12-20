@@ -2,8 +2,6 @@
 #include "../plan.h"
 #include <bit>
 #include <cstdint>
-#include <vector>
-#include <type_traits>
 
 namespace fem::tensor_expression::detail {
 

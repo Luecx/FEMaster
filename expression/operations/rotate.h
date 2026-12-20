@@ -3,15 +3,16 @@
 #include "arithmetic.h"
 #include "dot.h"
 #include "cross.h"
-#include "scalar_function.h"
+#include "sinc2.h"
+#include "cosc2.h"
 
 namespace fem::tensor_expression {
 
 template<Expr T, Expr V>
 constexpr auto rotate(T theta, V vector) {
     auto tt = dot(theta,theta);
-    auto a = scalar_function<Sinc2>(tt);
-    auto b = scalar_function<Cosc2>(tt);
+    auto a = Sinc2::expression(tt);
+    auto b = Cosc2::expression(tt);
     auto w = cross(theta,vector);
     return vector + a*w + b*cross(theta,w);
 }

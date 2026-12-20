@@ -1,5 +1,5 @@
 #pragma once
-#include "at.h"
+#include "slice.h"
 namespace fem::tensor_expression {
 template<Index R,Index C,Expr A>
 constexpr auto coefficient(A a) {

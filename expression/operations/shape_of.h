@@ -1,5 +1,6 @@
 #pragma once
-#include "../graph/model/graph.h"
+#include "../graph/shape.h"
+#include <utility>
 
 namespace fem::tensor_expression {
 

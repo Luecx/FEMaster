@@ -110,9 +110,19 @@ class Kernel {
             evaluate_recipes<Id>(std::make_index_sequence<l.recipe_count>{});
     }
 
-    template<Index... I>
-    FEM_TENSOR_EXPRESSION_INLINE void evaluate_all(std::index_sequence<I...>) {
-        (evaluate_node<plan.order[I]>(),...);
+    // Nodes are expanded in blocks: a single fold over thousands of nodes
+    // exceeds the expression nesting limits of the compilers
+    static constexpr Index node_block_size=128;
+
+    template<Index First,Index... I>
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate_nodes(std::index_sequence<I...>) {
+        (evaluate_node<plan.order[First+I]>(),...);
+    }
+
+    template<Index... Blocks>
+    FEM_TENSOR_EXPRESSION_INLINE void evaluate_all(std::index_sequence<Blocks...>) {
+        (evaluate_nodes<Blocks*node_block_size>(std::make_index_sequence<
+            std::min(node_block_size,plan.count-Blocks*node_block_size)>{}),...);
     }
 
     // Dense outputs use static source and destination indices, including
@@ -138,17 +148,24 @@ class Kernel {
         (write_output_block<Add,Id,Block>(destination),...);
     }
 
-    template<bool Add,Index I,Index N>
-    FEM_TENSOR_EXPRESSION_INLINE void output_into(std::array<double,N>& destination) const {
+    // Write (or add) output I into a flat row-major array of its full size
+    template<bool Add,Index I>
+    FEM_TENSOR_EXPRESSION_INLINE void output_into(double* destination) const {
         static_assert(I<plan.output_count);
         constexpr auto id=plan.outputs[I];
-        static_assert(N==plan.graph.nodes[id].shape.size());
+        constexpr Index size=plan.graph.nodes[id].shape.size();
         if (!valid_) throw std::logic_error("evaluate first");
-        constexpr Index blocks=(N+output_block_size-1)/output_block_size;
-        write_output<Add,id>(destination.data(),std::make_index_sequence<blocks>{});
+        constexpr Index blocks=(size+output_block_size-1)/output_block_size;
+        write_output<Add,id>(destination,std::make_index_sequence<blocks>{});
     }
 
+    // Size of output I
+    template<Index I>
+    static constexpr Index output_size=plan.graph.nodes[plan.outputs[I]].shape.size();
+
 public:
+    static constexpr Index inputs=plan.graph.input_count;
+    static constexpr Index outputs=plan.output_count;
     static constexpr Index graph_nodes=plan.count;
     static constexpr Index graph_raw_nodes=plan.graph.node_count;
     static constexpr Index storage_bytes=sparse.slot_count*sizeof(double);
@@ -157,33 +174,49 @@ public:
     static constexpr Index numerical_recipes=sparse.recipe_count;
     static constexpr Index contraction_terms=sparse.term_count;
 
+    // Bind input I from a flat row-major array of its full size
+    template<Index I>
+    void bind(const double* x) {
+        static_assert(I<plan.graph.input_count);
+        constexpr auto id=plan.graph.inputs[I];
+        constexpr auto offset=sparse.components[plan.offset[id]].slot;
+        std::copy_n(x,plan.graph.nodes[id].shape.size(),storage_.data()+offset);
+        bound_[I]=true;valid_=false;
+    }
+
+    // Bind input I from a tensor of matching shape
     template<Index I,class S>
     void bind(const Tensor<S>& x) {
         static_assert(I<plan.graph.input_count);
-        constexpr auto id=plan.graph.inputs[I];
-        static_assert(dimensions<S>()==plan.graph.nodes[id].shape);
-        constexpr auto offset=sparse.components[plan.offset[id]].slot;
-        std::copy_n(x.values.data(),S::size,storage_.data()+offset);
-        bound_[I]=true;valid_=false;
+        static_assert(dimensions<S>()==plan.graph.nodes[plan.graph.inputs[I]].shape);
+        bind<I>(x.values.data());
     }
 
     FEM_TENSOR_EXPRESSION_INLINE void evaluate() {
         for (bool b:bound_) if (!b) throw std::logic_error("unbound tensor input");
-        evaluate_all(std::make_index_sequence<plan.count>{});
+        evaluate_all(std::make_index_sequence<(plan.count+node_block_size-1)/node_block_size>{});
         valid_=true;
     }
 
     // Outputs are always independent, dense tensors. Nothing in the public API
     // depends on the compact internal representation.
+    template<Index I>
+    void get_into(double* destination) const { output_into<false,I>(destination); }
+
     template<Index I,Index N>
     void get_into(std::array<double,N>& destination) const {
-        output_into<false,I>(destination);
+        static_assert(N==output_size<I>);
+        output_into<false,I>(destination.data());
     }
 
     // Assemble an integration-point contribution without a temporary tensor.
+    template<Index I>
+    FEM_TENSOR_EXPRESSION_INLINE void add_into(double* destination) const { output_into<true,I>(destination); }
+
     template<Index I,Index N>
     FEM_TENSOR_EXPRESSION_INLINE void add_into(std::array<double,N>& destination) const {
-        output_into<true,I>(destination);
+        static_assert(N==output_size<I>);
+        output_into<true,I>(destination.data());
     }
 
     template<Index I>

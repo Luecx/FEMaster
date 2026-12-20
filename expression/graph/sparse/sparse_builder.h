@@ -2,9 +2,8 @@
 #include "../plan.h"
 #include <bit>
 #include <cstdint>
-#include <vector>
 #include <type_traits>
-#include "dynamic_sparse_plan.h"
+#include "sparse_plan.h"
 #include "local_sum.h"
 
 namespace fem::tensor_expression::detail {
@@ -12,18 +11,15 @@ namespace fem::tensor_expression::detail {
 template<Index Components,Index Terms,Index Width,Index TableSize>
 class SparseBuilder {
     const Plan& plan_;
-    static constexpr bool dynamic=Components==0;
-    using Storage=std::conditional_t<dynamic,DynamicSparsePlan,SparsePlan<Components,Terms>>;
-    template<class T,Index N> using Buffer=std::conditional_t<dynamic,std::vector<T>,std::array<T,N>>;
-    Storage result_{};
+    SparsePlan<Components,Terms> result_{};
     // Global common-subexpression table. A hit is always verified against
     // all terms; a hash collision cannot merge different values.
-    Buffer<Index,TableSize> table_{};
-    Buffer<Index,Components> producer_{}; // recipe index + 1, or zero
+    std::array<Index,TableSize> table_{};
+    std::array<Index,Components> producer_{}; // recipe index + 1, or zero
 
 public:
     // ---------------------------------------------------------------------
-    // Interface for the sparse hooks of the operations (graph/ops)
+    // Interface for the sparse hooks of the operations (operations/)
     // ---------------------------------------------------------------------
 
     // Logical coefficient and local sum of products
@@ -158,8 +154,7 @@ private:
     // Only demanded coefficients survive. In particular a Hessian represented
     // by its upper triangle never requests the unused lower-triangle values.
     constexpr void remove_unused_slots() {
-        Buffer<unsigned char,Components> live{};
-        if constexpr(dynamic) live.resize(result_.slot_count);
+        std::array<unsigned char,Components> live{};
         const auto mark=[&](Component c) { if (!c.fixed()) live[c.slot]=true; };
         for (Index i=0;i<plan_.output_count;++i) {
             const auto id=plan_.outputs[i];
@@ -192,8 +187,7 @@ private:
                 }
             }
         }
-        Buffer<Index,Components> remap{};
-        if constexpr(dynamic) remap.resize(result_.slot_count);
+        std::array<Index,Components> remap{};
         Index slots=0;
         for (Index i=0;i<result_.slot_count;++i) remap[i]=live[i]?slots++:invalid_node;
         for (auto& c:result_.components) if (!c.fixed()) c.slot=remap[c.slot];
@@ -223,16 +217,7 @@ private:
     }
 
 public:
-    constexpr explicit SparseBuilder(const Plan& p):plan_(p) {
-        if constexpr(dynamic) {
-            if (max_terms_per_entry(p)>Width) throw std::logic_error("dynamic contraction width exceeded");
-            result_.components.resize(p.storage_size);
-            result_.recipes.resize(p.storage_size);
-            result_.terms.resize(term_capacity(p));
-            producer_.resize(p.storage_size);
-            table_.resize(2*p.storage_size+1);
-        }
-    }
+    constexpr explicit SparseBuilder(const Plan& p):plan_(p) {}
     constexpr SparseBuilder(const Plan& p,const SparsePlan<Components,Terms>& raw):plan_(p),result_(raw) {}
     constexpr auto build() {
         for (Index i=0;i<plan_.count;++i) build_node(plan_.order[i]);
@@ -241,11 +226,6 @@ public:
     constexpr auto prune() {
         remove_unused_slots();
         return result_;
-    }
-    auto build_and_prune() requires(dynamic) {
-        for (Index i=0;i<plan_.count;++i) build_node(plan_.order[i]);
-        remove_unused_slots();
-        return std::move(result_);
     }
 };
 

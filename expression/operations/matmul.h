@@ -1,9 +1,30 @@
 #pragma once
-#include "../graph/model/graph.h"
-#include "product.h"
+#include "bilinear.h"
 
 namespace fem::tensor_expression {
 
-template<Expr A, Expr B> constexpr auto matmul(A a, B b) { return product<Matmul>(a,b); }
+/**
+ * @brief Matrix-matrix or matrix-vector product.
+ */
+struct Matmul : Bilinear<Matmul> {
+    constexpr bool operator==(const Matmul&) const = default;
+
+    // (m, n) x (n) -> (m), (m, n) x (n, p) -> (m, p)
+    static constexpr Dimensions shape(Dimensions left, Dimensions right);
+
+    // c_rc = sum_k a_rk * b_kc
+    template<class Visit>
+    static constexpr void terms(const Dimensions& left, const Dimensions& right, Index i, Visit visit);
+
+    // Inner dimension n terms per coefficient
+    constexpr Index width() const { return left.dims[1]; }
+
+    // abar += bar b^T (outer product for a vector b), bbar += a^T bar
+    constexpr void adjoint(Adjoints& adjoints, NodeId self, NodeId bar) const;
+};
+
+// Frontend: matrix-matrix or matrix-vector product
+template<Expr A, Expr B>
+constexpr auto matmul(A a, B b) { return Matmul::expression(a, b); }
 
 } // namespace fem::tensor_expression

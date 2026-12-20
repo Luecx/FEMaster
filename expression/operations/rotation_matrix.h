@@ -1,7 +1,7 @@
 #pragma once
 #include "rotate.h"
 #include "row.h"
-#include "transpose.h"
+#include "swap_axes.h"
 #include "stack.h"
 namespace fem::tensor_expression {
 template<Expr A>

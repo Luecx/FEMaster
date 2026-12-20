@@ -2,8 +2,6 @@
 #include "../plan.h"
 #include <bit>
 #include <cstdint>
-#include <vector>
-#include <type_traits>
 #include "component.h"
 #include "term.h"
 #include "recipe.h"

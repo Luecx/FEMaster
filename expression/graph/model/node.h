@@ -1,5 +1,5 @@
 #pragma once
-#include "../ops/ops.h"
+#include "../../operations/ops.h"
 #include "../shape.h"
 #include <cstdint>
 #include <utility>
