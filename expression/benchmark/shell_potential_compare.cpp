@@ -1,0 +1,291 @@
+#include "shell_potential.h"
+#include <Eigen/Dense>
+#include <array>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+
+namespace shell_potential {
+template<int M,int N> using Mat=Eigen::Matrix<double,M,N,Eigen::RowMajor>;
+template<int M> using Vec=Eigen::Matrix<double,M,1>;
+using V3=Vec<3>;using V4=Vec<4>;using V8=Vec<8>;using V24=Vec<24>;
+using M3=Mat<3,3>;using M8=Mat<8,8>;using M24=Mat<24,24>;
+using Bmat=Mat<8,24>;using Y8=Mat<8,3>;
+constexpr double signs[4][2]={{-1,-1},{1,-1},{1,1},{-1,1}};
+constexpr double gauss=0.5773502691896257645;
+constexpr int count=16,repeats=7;
+struct Point {
+    V4 n,nr,ns,na,nb;
+    M3 basis;
+    M8 local,deskew;
+    V8 E0;
+    double r,s,w;
+};
+struct Case {
+    Mat<4,3> X,D;V24 q;M8 C;
+    std::array<Point,8> points; // first four IP, last four tying
+};
+void shapes(double r,double s,V4& n,V4& nr,V4& ns) {
+    for(int a=0;a<4;++a) {
+        n(a)=0.25*(1+r*signs[a][0])*(1+s*signs[a][1]);
+        nr(a)=0.25*signs[a][0]*(1+s*signs[a][1]);
+        ns(a)=0.25*signs[a][1]*(1+r*signs[a][0]);
+    }
+}
+// Independent homogeneous quadratic strain forms, as in the previous
+// structured FRT benchmark. Used only by the Eigen reference path.
+std::array<M8,8> forms(const Point& p) {
+    V8 xr=V8::Zero(),xs=xr,dr=xr,ds=xr,dv=xr;
+    xr.head<4>()=p.nr;xs.head<4>()=p.ns;
+    dr.tail<4>()=p.nr;ds.tail<4>()=p.ns;dv.tail<4>()=p.n;
+    auto sym=[](const V8& a,const V8& b)->M8{return a*b.transpose()+b*a.transpose();};
+    return {xr*xr.transpose(),xs*xs.transpose(),sym(xr,xs),sym(xr,dr),
+            sym(xs,ds),sym(xr,ds)+sym(xs,dr),sym(xr,dv),sym(xs,dv)};
+}
+V8 raw_value(const Y8& y,const Point& p) {
+    const V3 xr=y.topRows<4>().transpose()*p.nr,xs=y.topRows<4>().transpose()*p.ns;
+    const V3 dr=y.bottomRows<4>().transpose()*p.nr,ds=y.bottomRows<4>().transpose()*p.ns,dv=y.bottomRows<4>().transpose()*p.n;
+    V8 e;e<<0.5*xr.squaredNorm(),0.5*xs.squaredNorm(),xr.dot(xs),xr.dot(dr),xs.dot(ds),
+            xr.dot(ds)+xs.dot(dr),xr.dot(dv),xs.dot(dv);return e;
+}
+Point make_point(const Case& c,double r,double s) {
+    Point p;p.r=r;p.s=s;shapes(r,s,p.n,p.nr,p.ns);
+    const V3 xr=c.X.transpose()*p.nr,xs=c.X.transpose()*p.ns;
+    const V3 normal=xr.cross(xs);p.w=normal.norm();
+    p.basis.col(0)=xr.normalized();p.basis.col(2)=normal/p.w;
+    p.basis.col(1)=p.basis.col(2).cross(p.basis.col(0)).normalized();
+    p.basis.col(0)=p.basis.col(1).cross(p.basis.col(2)).normalized();
+    Mat<2,2> J;J.row(0)=xr.transpose()*p.basis.leftCols<2>();J.row(1)=xs.transpose()*p.basis.leftCols<2>();
+    const Mat<2,2> V=J.inverse();
+    p.na=V(0,0)*p.nr+V(0,1)*p.ns;p.nb=V(1,0)*p.nr+V(1,1)*p.ns;
+    const double a=V(0,0),b=V(0,1),d=V(1,0),e=V(1,1);
+    M3 P;P<<a*a,b*b,a*b,d*d,e*e,d*e,2*a*d,2*b*e,a*e+b*d;
+    p.local.setZero();p.local.block<3,3>(0,0)=P;p.local.block<3,3>(3,3)=P;p.local.block<2,2>(6,6)=V;
+    const V3 D=p.basis.transpose()*c.D.transpose()*p.n;
+    Mat<2,3> coupling;coupling<<2*D(0),0,D(1),0,2*D(1),D(0);
+    p.deskew.setIdentity();p.deskew.block<2,3>(6,0)=-J*coupling*P/D(2);
+    p.deskew.block<2,2>(6,6)=Mat<2,2>::Identity()/D(2);
+    Y8 y;y.topRows<4>()=c.X;y.bottomRows<4>()=c.D;
+    p.E0=raw_value(y,p);
+    return p;
+}
+Case make_case(int i) {
+    Case c;for(int a=0;a<4;++a) {
+        const double r=signs[a][0],s=signs[a][1];
+        c.X.row(a)<<1.1*r+0.12*s+0.025*i*r*s,0.85*s+0.04*r,0.035*(i%4)*r*s;
+    }
+    for(int a=0;a<4;++a) {
+        V4 n,nr,ns;shapes(signs[a][0],signs[a][1],n,nr,ns);
+        const V3 xr=c.X.transpose()*nr,xs=c.X.transpose()*ns;
+        c.D.row(a)=xr.cross(xs).normalized().transpose();
+    }
+    const double coords[8][2]={{-gauss,-gauss},{gauss,-gauss},{gauss,gauss},{-gauss,gauss},
+                               {0,-1},{0,1},{-1,0},{1,0}};
+    for(int a=0;a<8;++a)c.points[a]=make_point(c,coords[a][0],coords[a][1]);
+    M8 L=M8::Identity();for(int a=0;a<8;++a){
+        L(a,a)=0.7+0.12*a;for(int b=0;b<a;++b)L(a,b)=0.035*std::sin(a+2*b+0.1*i);
+    } c.C=L*L.transpose();
+    for(int a=0;a<4;++a)for(int d=0;d<6;++d) {
+        const double amplitude=i==0?0.:i==1?1e-8:i==2?1e-4:i==3?0.01:i==15?1.2:0.08+0.035*i;
+        c.q(6*a+d)=amplitude*std::sin(0.7*i+1.3*a+0.9*d)*(d<3?0.35:1.);
+    }
+    if(i==4) {
+        V3 theta;theta<<0.32,-0.47,0.28;
+        const double angle=theta.norm();
+        const M3 R=Eigen::AngleAxisd(angle,theta/angle).toRotationMatrix();
+        for(int a=0;a<4;++a) {
+            c.q.segment<3>(6*a)=(R-M3::Identity())*c.X.row(a).transpose()+V3::Constant(0.13);
+            c.q.segment<3>(6*a+3)=theta;
+        }
+    }
+    return c;
+}
+struct Rotation {
+    M3 R; std::array<double,27> d; std::array<double,81> dd;
+    M3 first(int k)const {
+        M3 m;for(int i=0;i<9;++i)m.data()[i]=d[3*i+k];return m;
+    }
+    M3 second(int k,int l)const {
+        M3 m;for(int i=0;i<9;++i)m.data()[i]=dd[9*i+3*k+l];return m;
+    }
+};
+template<int M> struct FieldMap {
+    Mat<M,3> y;
+    std::array<M3,M> J;
+    std::array<V3,M> reference;
+    const std::array<Rotation,4>& rotations;
+    FieldMap(const Case& c,const V24& q,const std::array<Rotation,4>& r):rotations(r) {
+        for(int a=0;a<4;++a) {y.row(a)=c.X.row(a)+q.segment<3>(6*a).transpose();J[a].setIdentity();}
+    }
+    void rotated(int i,const V3& v) {
+        reference[i]=v;const auto& r=rotations[i%4];y.row(i)=(r.R*v).transpose();
+        for(int k=0;k<3;++k)J[i].col(k)=r.first(k)*v;
+    }
+    static int base(int i){return 6*(i%4)+(i<4?0:3);}
+    template<int N> Mat<N,24> map_B(const Mat<N,M*3>& B) const {
+        Mat<N,24> out=Mat<N,24>::Zero();
+        for(int i=0;i<M;++i)out.template block<N,3>(0,base(i)).noalias()+=B.template block<N,3>(0,3*i)*J[i];
+        return out;
+    }
+    V24 gradient(const Mat<M,3>& v) const {
+        V24 out=V24::Zero();
+        for(int i=0;i<M;++i)out.segment<3>(base(i)).noalias()+=J[i].transpose()*v.row(i).transpose();
+        return out;
+    }
+    // Exact second-order pullback through independent nodal SO(3) fields.
+    void hessian(const Mat<M,M>& H,const Mat<M,3>& grad,M24& K,double scale=1.) const {
+        for(int i=0;i<M;++i)for(int j=0;j<M;++j) {
+            const double w=scale*H(i,j);if(w==0.)continue;
+            auto block=K.block<3,3>(base(i),base(j));
+            if(i<4 && j<4)block.diagonal().array()+=w;
+            else if(i<4)block.noalias()+=w*J[j];
+            else if(j<4)block.noalias()+=w*J[i].transpose();
+            else block.noalias()+=w*J[i].transpose()*J[j];
+        }
+        for(int i=4;i<M;++i)for(int a=0;a<3;++a)for(int b=0;b<3;++b)
+            K(base(i)+a,base(i)+b)+=scale*grad.row(i).dot((rotations[i%4].second(a,b)*reference[i]).transpose());
+    }
+};
+Mat<12,12> drill_form(const Point& p) {
+    Mat<12,12> H=Mat<12,12>::Zero();
+    H.block<4,4>(0,4)=0.5*p.nb*p.n.transpose();
+    H.block<4,4>(0,8)=-0.5*p.na*p.n.transpose();
+    H.block<4,4>(4,0)=H.block<4,4>(0,4).transpose();
+    H.block<4,4>(8,0)=H.block<4,4>(0,8).transpose();
+    return H;
+}
+struct Result {
+    std::array<V8,4> E;std::array<Bmat,4> B;
+    V24 f;M24 K;double energy;
+};
+template<bool Generated>
+void evaluate(const Case& c,const V24& q,Result& out) {
+    out.f.setZero();out.K.setZero();out.energy=0.;
+    std::array<Rotation,4> rotations;
+    for(int a=0;a<4;++a)rotation(q.data()+6*a+3,rotations[a].R.data(),rotations[a].d.data(),rotations[a].dd.data());
+    FieldMap<8> map(c,q,rotations);for(int a=0;a<4;++a)map.rotated(4+a,c.D.row(a).transpose());
+    std::array<V8,8> raw,weights;std::array<Bmat,8> B;
+    for(int p=0;p<8;++p) {
+        const auto& pt=c.points[p];weights[p].setZero();
+        if constexpr(Generated) compatible(map.y.data(),pt.nr.data(),pt.ns.data(),pt.n.data(),raw[p].data(),B[p].data());
+        else {
+            const auto H=forms(pt);
+            for(int j=0;j<8;++j){
+                const Y8 g=H[j]*map.y;raw[p](j)=0.5*(g.array()*map.y.array()).sum();
+                B[p].row(j)=Eigen::Map<const Eigen::Matrix<double,1,24>>(g.data());
+            }
+        }
+        raw[p]-=pt.E0;
+        if(p>=4) {raw[p]=(pt.deskew*raw[p]).eval();B[p]=(pt.deskew*B[p]).eval();}
+    }
+    M24 material=M24::Zero(),geo=M24::Zero(),drillK=M24::Zero();
+    for(int ip=0;ip<4;++ip) {
+        const auto& p=c.points[ip];auto E=raw[ip];Bmat b=B[ip];
+        const double t[4]={0.5*(1-p.s),0.5*(1+p.s),0.5*(1-p.r),0.5*(1+p.r)};
+        E(6)=t[0]*raw[4](6)+t[1]*raw[5](6);E(7)=t[2]*raw[6](7)+t[3]*raw[7](7);
+        b.row(6)=t[0]*B[4].row(6)+t[1]*B[5].row(6);
+        b.row(7)=t[2]*B[6].row(7)+t[3]*B[7].row(7);
+        out.E[ip]=p.local*E;out.B[ip]=map.map_B<8>((p.local*b).eval());
+        V8 S;double psi;
+        if constexpr(Generated) {
+            section(out.E[ip].data(),c.C.data(),&psi,S.data());
+            assembly(out.B[ip].data(),c.C.data(),S.data(),p.w,out.f.data(),material.data());
+        } else {
+            S=c.C*out.E[ip];psi=0.5*out.E[ip].dot(S);
+            out.f.noalias()+=p.w*out.B[ip].transpose()*S;
+            material.noalias()+=p.w*out.B[ip].transpose()*c.C*out.B[ip];
+        }
+        out.energy+=p.w*psi;
+        const V8 weight=p.w*p.local.transpose()*S;
+        weights[ip].head<6>()=weight.head<6>();
+        for(int j=0;j<4;++j) {
+            V8 tie=V8::Zero();tie(j<2?6:7)=t[j]*weight(j<2?6:7);
+            weights[4+j].noalias()+=c.points[4+j].deskew.transpose()*tie;
+        }
+        FieldMap<12> dm(c,q,rotations);
+        for(int a=0;a<4;++a){dm.rotated(4+a,p.basis.col(0));dm.rotated(8+a,p.basis.col(1));}
+        Mat<12,12> H;Mat<12,3> gradient;double gamma;
+        if constexpr(Generated) {
+            drilling(dm.y.data(),p.na.data(),p.nb.data(),p.n.data(),&gamma,gradient.data());
+            drilling_hessian(p.na.data(),p.nb.data(),p.n.data(),H.data());
+        } else {
+            H=drill_form(p);gradient=H*dm.y;gamma=0.5*(gradient.array()*dm.y.array()).sum();
+        }
+        const double kd=p.w*1e-5*std::abs(c.C(2,2));const V24 Bd=dm.gradient(gradient);
+        out.energy+=0.5*kd*gamma*gamma;out.f.noalias()+=kd*gamma*Bd;
+        drillK.noalias()+=kd*Bd*Bd.transpose();dm.hessian(H,gradient,drillK,kd*gamma);
+    }
+    M8 total=M8::Zero();
+    for(int p=0;p<8;++p) {
+        const auto& pt=c.points[p];
+        if constexpr(Generated) {
+            M8 H;geometric(pt.nr.data(),pt.ns.data(),pt.n.data(),weights[p].data(),H.data());total+=H;
+        } else {
+            const auto H=forms(pt);for(int j=0;j<8;++j)total.noalias()+=weights[p](j)*H[j];
+        }
+    }
+    map.hessian(total,(total*map.y).eval(),geo);
+    if constexpr(Generated) for(int i=0;i<24;++i)for(int j=0;j<i;++j)material(i,j)=material(j,i);
+    out.K=material+geo+drillK;
+}
+template<class A,class B> double check(const A& a,const B& b) {
+    const double err=(a-b).cwiseAbs().maxCoeff();
+    if(!a.allFinite()||!b.allFinite()||err>2e-10*(1.+a.cwiseAbs().maxCoeff()))throw std::runtime_error("shell result mismatch: "+std::to_string(err));
+    return err;
+}
+using Path=void(*)(const Case&,const V24&,Result&);
+std::pair<double,double> measure(Path path,const std::array<Case,count>& cases,std::size_t n) {
+    Result out;for(int i=0;i<128;++i)path(cases[i%count],cases[i%count].q,out);
+    double sum=0.;const auto start=std::chrono::steady_clock::now();
+    for(std::size_t i=0;i<n;++i){
+        const auto& c=cases[i%count];path(c,c.q,out);
+#if defined(__GNUC__) || defined(__clang__)
+        asm volatile("" : : "g"(&out) : "memory");
+#endif
+        sum+=out.energy+out.E[i%4](i%8)+out.B[i%4](i%8,i%24)+out.f(i%24)+out.K(i%24,(i/24)%24);
+    }
+    return {std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-start).count()/double(n),sum};
+}
+}
+int main(int argc,char** argv){
+    using namespace shell_potential;
+    try{
+        const std::size_t n=argc==2?std::stoull(argv[1]):100000;
+        Eigen::setNbThreads(1);
+        std::array<Case,count> cases;for(int i=0;i<count;++i)cases[i]=make_case(i);
+        std::cout<<"MITC4FRT shell potential benchmark FP64 single thread\n"
+                 <<"elements="<<n<<" cases="<<count<<" IP/element=4 tying=4 repeats="<<repeats<<"\n";
+        double ee=0.,eb=0.,ef=0.,ek=0.,ep=0.,fdF=0.,fdK=0.;
+        for(const auto& c:cases){
+            Result a,b,plus,minus;evaluate<false>(c,c.q,a);evaluate<true>(c,c.q,b);
+            for(int ip=0;ip<4;++ip){ee=std::max(ee,check(a.E[ip],b.E[ip]));eb=std::max(eb,check(a.B[ip],b.B[ip]));}
+            ef=std::max(ef,check(a.f,b.f));ek=std::max(ek,check(a.K,b.K));
+            ep=std::max(ep,std::abs(a.energy-b.energy));
+            if(ep>1e-10*(1.+std::abs(a.energy)))throw std::runtime_error("energy mismatch");
+            V24 v;for(int i=0;i<24;++i)v(i)=std::sin(0.7*i+0.4);v.normalize();
+            constexpr double h=1e-6;
+            evaluate<false>(c,c.q+h*v,plus);evaluate<false>(c,c.q-h*v,minus);
+            fdF=std::max(fdF,std::abs((plus.energy-minus.energy)/(2*h)-b.f.dot(v))/(1.+std::abs(b.f.dot(v))));
+            fdK=std::max(fdK,((plus.f-minus.f)/(2*h)-b.K*v).norm()/(1.+(b.K*v).norm()));
+        }
+        if(!(fdF<2e-7 && fdK<2e-7))throw std::runtime_error("shell directional derivative mismatch");
+        std::cout<<std::scientific<<"PASS E/B/energy/force/K max abs: "<<ee<<" "<<eb<<" "<<ep<<" "<<ef<<" "<<ek
+                 <<"\nPASS energy directional gradient="<<fdF<<" force directional tangent="<<fdK<<"\n";
+        if(!n)return 0;
+        constexpr std::array<Path,2> paths{evaluate<false>,evaluate<true>};
+        constexpr std::array names{"eigen_quadratic","expression_shell_potential"};
+        std::array<std::array<double,repeats>,2> times{};
+        for(int r=0;r<repeats;++r){
+            std::array<double,2> sums{};
+            for(int j=0;j<2;++j){int p=(r+j)%2;auto [time,sum]=measure(paths[p],cases,n);times[p][r]=time;sums[p]=sum;
+                std::cout<<std::fixed<<std::setprecision(2)<<"round="<<r+1<<" "<<names[p]<<" ns/element="<<time<<" ns/ip="<<time/4<<" checksum="<<std::setprecision(12)<<sum<<"\n";
+            }
+            if(!std::isfinite(sums[0])||!std::isfinite(sums[1])||std::abs(sums[0]-sums[1])>1e-9*(1.+std::abs(sums[0])))
+                throw std::runtime_error("checksum mismatch");
+        }
+        for(int p=0;p<2;++p){std::sort(times[p].begin(),times[p].end());std::cout<<names[p]<<" median ns/element="<<times[p][repeats/2]<<"\n";}
+    }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
+}

@@ -16,7 +16,7 @@ namespace fem::tensor_expression::detail {
 // Hybrid mode retains proven dense matrix products as separate kernels.
 class ScalarGraph {
 public:
-    enum class Op { input, constant, add, multiply, divide, negate, sin, cos, exp, sqrt, matrix_entry };
+    enum class Op { input, constant, add, multiply, divide, negate, sin, cos, exp, sqrt, sinc2, cosc2, matrix_entry };
     struct Node {
         Op op;
         Index a,b;
@@ -159,6 +159,8 @@ ScalarProgram lower_scalar(bool hybrid=false) {
                 case Operation::cos: slots[out]=g.make(Op::cos,a);break;
                 case Operation::exp: slots[out]=g.make(Op::exp,a);break;
                 case Operation::sqrt: slots[out]=g.make(Op::sqrt,a);break;
+                case Operation::sinc2: slots[out]=g.make(Op::sinc2,a,node.p);break;
+                case Operation::cosc2: slots[out]=g.make(Op::cosc2,a,node.p);break;
                 default: throw std::logic_error("scalar source lowering: unsupported primitive");
                 }
             }
@@ -494,6 +496,9 @@ static void )"<<name<<R"(_dense_output(const double* a,const double* b,
         case Op::cos: out<<"std::cos("<<v(n.a)<<")";++stats.arithmetic;break;
         case Op::exp: out<<"std::exp("<<v(n.a)<<")";++stats.arithmetic;break;
         case Op::sqrt: out<<"std::sqrt("<<v(n.a)<<")";++stats.arithmetic;break;
+        case Op::sinc2: case Op::cosc2:
+            out<<"fem::tensor_expression::rodrigues_coefficient<"<<(n.op==Op::sinc2?"true":"false")
+               <<", "<<n.b<<">("<<v(n.a)<<")";++stats.arithmetic;break;
         }
         out<<";\n";
     }

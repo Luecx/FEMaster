@@ -274,3 +274,34 @@ only one triangle for each integration point. The wrapper mirrors the
 completed matrix once, after all eight points. The full dense baseline
 and independent Eigen validation remain available. No change to the
 production element or material API.
+
+## MITC4FRT shell potential benchmark
+
+```sh
+cmake -S . -B build-bench
+cmake --build build-bench --target expression_shell_potential -j8
+taskset -c 0 ./build-bench/bin/expression_shell_potential 100000
+```
+
+Standalone FP64 benchmark of the finite-rotation four-node shell with four
+integration points, four tying points, warped reference geometry, and the
+same dense symmetric linear section and drilling potential as the previous
+FRT benchmark. It uses separately generated tensor kernels for local SO(3)
+rotation (including first and second derivatives), compatible strains,
+contracted geometric Hessians, drilling, section response and triangular
+material assembly. The runtime part reuses the nodal rotations over all points,
+applies the MITC/deskew and local reference mappings and their transposes,
+and pulls Cartesian Hessians back through independent nodal rotation fields.
+The geometric Hessian is represented by 8x8 coefficients instead of a
+full strain-component Hessian. Drilling uses 12x12 Cartesian coefficients.
+
+The comparison is an independent Eigen quadratic-form implementation of the
+same strain and drilling expressions, sharing reference geometry and the
+local SO(3) map with the generated path. It is not a call to the production
+FEMaster element. Both paths compute the full energy, four strains and B
+matrices, force and tangent. Directional finite differences independently
+verify the two potential derivatives, including finite rotations.
+Reference point data (including strain offsets) are initialized outside
+the timed loop, as with the native shell. No element-level geometric
+Hessian cache is stored. The existing native and structured shell
+benchmarks remain unchanged. Pass 0 for validation only.
