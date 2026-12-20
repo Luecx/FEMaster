@@ -41,14 +41,7 @@
  * @return Zero on successful completion and one after argument, documentation,
  *         input-file or parser errors.
  */
-namespace fem::benchmark { int solid_expression(int argc, char** argv); int shell_expression(int argc, char** argv); }
-
 int main(int argc, char** argv) {
-    // Experimental branch: no input deck means run the solid microbenchmark.
-    if (argc == 1 || std::string(argv[1]) == "--benchmark-solid")
-        return fem::benchmark::solid_expression(argc, argv);
-    if (std::string(argv[1]) == "--benchmark-shell")
-        return fem::benchmark::shell_expression(argc, argv);
     auto timer = fem::Timer();
     timer.start();
 
