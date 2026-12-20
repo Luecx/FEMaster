@@ -146,3 +146,26 @@ against a finite-difference derivative of the independently assembled force.
 No temperature, material-state history, virtual material dispatch, global
 scatter or element-level object traversal is included. This is a numerical
 tangent benchmark, not a full solver operation.
+
+
+## Experimental flat scalar source backend
+
+```sh
+cmake -S . -B build-bench
+cmake --build build-bench --target expression_solid_full_ssa -j8
+taskset -c 0 ./build-bench/bin/expression_solid_full_ssa 100000
+```
+
+This adds `expression_ssa` to the same full-element tangent comparison.
+The build-time generator takes the same optimized tensor plan, lowers each
+multiplication, addition, negation, division and supported scalar primitive
+to an individual scalar node, applies primitive common-subexpression
+elimination and prunes dead nodes. It writes one ordinary C++ local variable
+per live node and explicit output additions to
+`build-bench/solid_full_generated.cpp`. The numerical routine contains no
+expression templates, runtime graph, index tables or intermediate storage
+array. The eight integration points are still accumulated in a loop.
+
+The source backend supports the C3D8 arithmetic, inverse, determinant and basic
+transcendental primitives; Rodrigues primitives are not implemented yet.
+It is an optional benchmark, not a change to the existing compile() API.

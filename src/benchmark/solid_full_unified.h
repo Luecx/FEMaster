@@ -26,6 +26,13 @@ inline constexpr auto points = [] {
 
 void unified(const Case&,Stiffness&);
 void unified_ip(const Case&,const std::array<double,3>&,Stiffness&);
+// Experimental source-generated backend, only linked by the SSA target.
+void ssa(const Case&,Stiffness&);
+void ssa_ip(const Case&,const std::array<double,3>&,Stiffness&);
+std::size_t ssa_nodes();
+std::size_t ssa_arithmetic();
+std::size_t ssa_stores();
+
 std::size_t graph_nodes();
 std::size_t storage_bytes();
 std::size_t numerical_recipes();

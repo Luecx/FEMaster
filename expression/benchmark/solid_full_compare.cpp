@@ -239,12 +239,22 @@ int main(int argc,char** argv) {
 #else
         constexpr auto native_name="femaster_reproduced";
 #endif
+#ifdef FEM_FULL_SOLID_SSA
+        constexpr std::array names{native_name,"eigen_fused","expression_unified","expression_ssa"};
+        constexpr std::array<Path,4> paths{native,eigen_fused,unified,ssa};
+#else
         constexpr std::array names{native_name,"eigen_fused","expression_unified"};
         constexpr std::array<Path,3> paths{native,eigen_fused,unified};
+#endif
         std::cout<<"C3D8 full-element Green-Lagrange tangent FP64 single thread\n"
                  <<"elements="<<n<<" cases="<<ncases<<" IP/element=8 repeats="<<repeats
                  <<" dense_C_entries=36 unified_nodes="<<graph_nodes()<<" unified_bytes="<<storage_bytes()
                  <<" unified_recipes="<<numerical_recipes()<<" unified_terms="<<contraction_terms()<<'\n';
+#ifdef FEM_FULL_SOLID_SSA
+        std::cout<<"ssa_nodes="<<ssa_nodes()<<" ssa_arithmetic="<<ssa_arithmetic()
+                 <<" ssa_output_additions="<<ssa_stores()<<'\n';
+        double ssa_ip_error=0.;
+#endif
         double ip_error=0.;
         for (const auto& x:c) for (const auto& xi:points) {
             Stiffness ref,out;
@@ -256,8 +266,15 @@ int main(int argc,char** argv) {
             Eigen::Map<Mat24>(ref.data())=K;
             unified_ip(x,xi,out);
             ip_error=std::max(ip_error,compare(ref,out));
+#ifdef FEM_FULL_SOLID_SSA
+            ssa_ip(x,xi,out);
+            ssa_ip_error=std::max(ssa_ip_error,compare(ref,out));
+#endif
         }
         std::cout<<"PASS IP tangent max_abs_error="<<std::scientific<<ip_error<<'\n';
+#ifdef FEM_FULL_SOLID_SSA
+        std::cout<<"PASS SSA IP tangent max_abs_error="<<ssa_ip_error<<'\n';
+#endif
         for (std::size_t p=0;p<paths.size();++p) {
             double error=0.;
             for (const auto& x:c) {
@@ -270,6 +287,9 @@ int main(int argc,char** argv) {
         // Independent directional check of the force derivative (including a
         // non-symmetric material). This catches missing geometric stiffness.
         double directional_error=0.;
+#ifdef FEM_FULL_SOLID_SSA
+        double ssa_directional_error=0.;
+#endif
         for (const auto& x:c) {
             constexpr double h=1e-6;
             Vec24 v;
@@ -279,9 +299,19 @@ int main(int argc,char** argv) {
             const Vec24 numerical=(internal_force(plus)-internal_force(minus))/(2*h);
             const Vec24 analytical=Eigen::Map<const Mat24>(K.data())*v;
             directional_error=std::max(directional_error,(numerical-analytical).norm()/std::max(1.,analytical.norm()));
+#ifdef FEM_FULL_SOLID_SSA
+            ssa(x,K);
+            const Vec24 ssa_analytical=Eigen::Map<const Mat24>(K.data())*v;
+            ssa_directional_error=std::max(ssa_directional_error,
+                (numerical-ssa_analytical).norm()/std::max(1.,ssa_analytical.norm()));
+#endif
         }
         if (!(directional_error<1e-7)) throw std::runtime_error("directional tangent mismatch");
         std::cout<<"PASS directional tangent relative error="<<directional_error<<'\n';
+#ifdef FEM_FULL_SOLID_SSA
+        if (!(ssa_directional_error<1e-7)) throw std::runtime_error("SSA directional tangent mismatch");
+        std::cout<<"PASS SSA directional tangent relative error="<<ssa_directional_error<<'\n';
+#endif
         if (n==0) return 0; // validation only
         std::array<std::array<double,repeats>,paths.size()> times{};
         for (std::size_t r=0;r<repeats;++r) {
