@@ -35,7 +35,7 @@ namespace fem { namespace loadcase {
  * @brief Integrates linear structural dynamics with implicit Newmark stepping.
  *
  * The current ModelData supplies supports, initial state and external loads
- * when run() starts. Amplitude-independent spatial bases are numerical fields
+ * when execute() starts. Amplitude-independent spatial bases are numerical fields
  * derived for this solve; they retain no condition definitions or selections.
  * Newmark parameters, damping, time interval and output cadence belong to the
  * analysis. Direct history and named groups remain owned by ModelData, while
@@ -78,8 +78,13 @@ struct Transient : public LoadCase {
     std::string damping_file;    ///< write "_C.mtx" (reduced)
 
 
-    // Analysis identity and execution
+    // Analysis identity
     std::string type_name() const override { return "LINEARTRANSIENT"; }
-    void run() override;
+
+protected:
+    // Lifecycle hooks
+    void validate() const override;
+    void prepare ()       override;
+    void execute ()       override;
 };
 }} // namespace fem::loadcase

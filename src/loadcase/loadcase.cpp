@@ -1,9 +1,10 @@
 /**
  * @file loadcase.cpp
- * @brief Implements the base load-case utilities.
+ * @brief Implements the common load-case lifecycle and base utilities.
  *
- * Provides diagnostic helpers that report the assembled constraints for a
- * particular load case.
+ * Runs the shared validate / prepare / execute / finish sequence around the
+ * step-local element caches and provides diagnostic helpers that report the
+ * assembled constraints for a particular load case.
  *
  * @see src/loadcase/loadcase.h
  * @see src/model/constraint_groups.h
@@ -14,9 +15,63 @@
 #include "loadcase.h"
 
 #include "../constraints/constraint_groups.h"
+#include "../core/config.h"
+#include "../core/logging.h"
 
 namespace fem {
 namespace loadcase {
+
+/**
+ * @brief Executes the common analysis lifecycle.
+ *
+ * The sequence is
+ *
+ *     validate -> prepare -> assign_sections -> step_begin -> execute -> step_end
+ *
+ * A datacheck stops after validation and never initializes element caches.
+ *
+ * finish() runs after prepare() on every path, so analysis-specific state set
+ * up in prepare() is released even if a later stage throws. step_end() is
+ * paired with a successful step_begin(); a failing step_begin() releases its
+ * partially initialized caches itself. This is resource cleanup, not a
+ * rollback of the physical analysis state.
+ */
+void LoadCase::run() {
+    // Validate the analysis settings, also for a datacheck
+    validate();
+    if (global_config.datacheck_only) return;
+
+    // Prepare, initialize the step and run the numerical procedure
+    bool step_active = false;
+    try {
+        prepare();
+        model->assign_sections();
+        model->step_begin();
+        step_active = true;
+        execute();
+    } catch (...) {
+        finish();
+        if (step_active) model->step_end();
+        throw;
+    }
+
+    // Release analysis-specific state and the element caches
+    finish();
+    model->step_end();
+}
+
+/**
+ * @brief Logs the banner that opens the output of an analysis.
+ *
+ * @param title Analysis name printed between the separator lines.
+ */
+void LoadCase::print_banner(const std::string& title) const {
+    logging::info(true, "");
+    logging::info(true, "===============================================================================================");
+    logging::info(true, title);
+    logging::info(true, "===============================================================================================");
+    logging::info(true, "");
+}
 
 /**
  * Prepares the starting configuration of the current analysis.

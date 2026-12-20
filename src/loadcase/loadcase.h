@@ -38,7 +38,7 @@ namespace loadcase {
  * The identifier and dependency pointers are therefore not yet bound on a
  * freshly constructed concrete load case and become valid before any setting
  * command can observe it. Derived classes provide the canonical input-deck type
- * name and implement the actual analysis in @ref run.
+ * name and implement the analysis through the lifecycle hooks called by @ref run.
  *
  * The reader resolves direct and collector input into the step target state.
  * Solvers evaluate initial and target contributions without mutating definitions.
@@ -78,9 +78,9 @@ struct LoadCase : public Castable {
     // Construction and destruction
     virtual ~LoadCase() = default;
 
-    // Concrete analysis identity and execution
+    // Concrete analysis identity and execution of the common lifecycle
     virtual std::string type_name() const = 0;
-    virtual void run() = 0;
+    void                run();
 
     // Prepare persistent state and store a converged static configuration
     void prepare_state() const;
@@ -99,6 +99,18 @@ struct LoadCase : public Castable {
     Index get_id() const { return id; }
 
 protected:
+    // Lifecycle hooks called by run(). validate() also runs for a datacheck.
+    // prepare() runs before sections and element caches are initialized,
+    // execute() contains the numerical procedure and finish() releases
+    // analysis-specific state, also when prepare() or execute() throws.
+    virtual void validate() const = 0;
+    virtual void prepare ()       {}
+    virtual void execute ()       = 0;
+    virtual void finish  ()       noexcept {}
+
+    // Log the analysis banner
+    void print_banner(const std::string& title) const;
+
     // Log the equation origins and sizes collected from the current model state
     void report_constraint_groups(const constraint::ConstraintGroups& groups) const;
 };

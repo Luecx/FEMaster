@@ -37,9 +37,15 @@ struct LinearStaticTopo : public LinearStatic {
 
 public:
 
-    // Analysis identity and execution
+    // Analysis identity
     std::string type_name() const override { return "LINEARSTATICTOPO"; }
-    void run() override;
+
+protected:
+    // Lifecycle hooks
+    void validate() const override;
+    void prepare ()       override;
+    void execute ()       override;
+    void finish  ()       noexcept override;
 };
 } // namespace loadcase
 } // namespace fem
