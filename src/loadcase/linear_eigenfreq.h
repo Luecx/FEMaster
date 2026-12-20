@@ -31,7 +31,7 @@ namespace loadcase {
  * implementing a run function for solving the eigenvalue problem.
  *
  * The reduced eigenproblem (T^T K T) phi = lambda (T^T M T) phi uses the
- * supports and model kinematic constraints currently active when run() begins.
+ * supports and model kinematic constraints currently active when execute() begins.
  * Eigenvalue count/range, solver choices and mode output belong to the analysis;
  * condition history and condition activation belong to ModelData. External load
  * history remains stored in the model and is not used as an eigenproblem RHS.
@@ -54,9 +54,14 @@ struct LinearEigenfrequency : public LoadCase {
 
 
 public:
-    // Analysis identity and execution
+    // Analysis identity
     std::string type_name() const override { return "EIGENFREQ"; }
-    void run() override;
+
+protected:
+    // Lifecycle hooks
+    void validate() const override;
+    void prepare ()       override;
+    void execute ()       override;
 };
 } // namespace loadcase
 } // namespace fem

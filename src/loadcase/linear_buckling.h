@@ -38,7 +38,7 @@ namespace fem { namespace loadcase {
 /**
  * @brief Executes linear eigenvalue buckling about the current model preload.
  *
- * run() solves the constrained static preload from current ModelData conditions
+ * execute() solves the constrained static preload from current ModelData conditions
  * and collector-derived activations, recovers stresses and assembles geometric stiffness.
  * The homogeneous reduced eigenproblem K phi = lambda (-K_g) phi then returns
  * the requested buckling factors and modes. This object retains eigenvalue,
@@ -67,8 +67,13 @@ struct LinearBuckling : public LoadCase {
     solver::SolverMethod method = solver::DIRECT;
 
 
-    // Analysis identity and execution
+    // Analysis identity
     std::string type_name() const override { return "LINEARBUCKLING"; }
-    void run() override;
+
+protected:
+    // Lifecycle hooks
+    void validate() const override;
+    void prepare ()       override;
+    void execute ()       override;
 };
 }} // namespace fem::loadcase

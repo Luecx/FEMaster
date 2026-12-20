@@ -53,12 +53,12 @@
  */
 
 #include "linear_eigenfreq.h"
-#include "../core/config.h"
 
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include "../core/logging.h"
@@ -68,6 +68,7 @@
 #include "../constraints/types/equation.h"
 
 #include "../mattools/eigenvalue_estimates.h"
+#include "tools/constraint_builder.h"
 
 using fem::constraint::ConstraintTransformer;
 
@@ -295,6 +296,32 @@ static void write_results(std::vector<ModalMode>& modes,
 }
 
 /**
+ * @brief Validates the constraint method of the modal analysis.
+ *
+ * The eigenproblem is solved in the reduced space of the constraint
+ * transformer, so only null-space and elimination constraints are supported.
+ */
+void LinearEigenfrequency::validate() const {
+    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
+        "LinearEigenfrequency: only NULLSPACE and ELIMINATION constraints are supported");
+}
+
+/**
+ * @brief Applies default outputs and logs the analysis banner.
+ */
+void LinearEigenfrequency::prepare() {
+    // Apply step-specific defaults only when no output variables were requested
+    if (output.empty()) {
+        using io::writer::OutputField;
+        output.request({
+            {OutputField::MODE_SHAPE, model::FieldDomain::NODE}
+        });
+    }
+
+    print_banner("LINEAR EIGENFREQUENCY ANALYSIS");
+}
+
+/**
  * @brief Execute the modal analysis as described in the file header.
  *
  * Logging
@@ -306,33 +333,7 @@ static void write_results(std::vector<ModalMode>& modes,
  * collector-activated conditions from ModelData. The analysis owns eigenvalue and solver
  * settings only; condition definitions and collector identifiers are not retained.
  */
-void LinearEigenfrequency::run() {
-    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
-        "LinearEigenfrequency: only NULLSPACE and ELIMINATION constraints are supported");
-
-    if (global_config.datacheck_only) {
-        return;
-    }
-
-    // Apply step-specific defaults only when no output variables were requested
-    if (output.empty()) {
-        using io::writer::OutputField;
-        output.request({
-            {OutputField::MODE_SHAPE, model::FieldDomain::NODE}
-        });
-    }
-
-    // Banner
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR EIGENFREQUENCY ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
-
-    // (0) Sections/materials
-    model->assign_sections();
-    model->step_begin();
-
+void LinearEigenfrequency::execute() {
     // (1) Unconstrained system DOF indices (node x 6 -> active dof id or -1)
     auto system_dofs = Timer::measure(
         [&]() { return model->build_structural_dofs(); },
@@ -360,36 +361,8 @@ void LinearEigenfrequency::run() {
     );
 
     // (4) Assemble constraints and build the null-space transformation
-    //     Wrapped for timing and to keep the logging style uniform with LinearStatic.
-    auto CT = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options copt;
-            copt.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,          // system DOF map (node,dof) -> global id or -1
-                K.rows(),             // n (active DOFs)
-                copt
-            );
-        },
-        "building constraint transformer"
-    );
-
-    // Diagnostics for the constraint transformer
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)     : ", CT->report().equations);
-    logging::info(true, "n (cols of C)     : ", CT->report().dofs);
-    logging::info(true, "rank(C)           : ", CT->rank());
-    logging::info(true, "method            : ", CT->method_name());
-    logging::info(true, "solver unknowns   : ", CT->unknowns());
-    logging::info(true, "homogeneous       : ", CT->homogeneous() ? "true" : "false");
-    logging::info(true, "feasible          : ", CT->feasible() ? "true" : "false");
-    if (!CT->feasible()) {
-        logging::info(true, "residual ||C u - d|| : ", CT->report().residual_norm);
-    }
-    logging::down();
+    tools::ConstraintBuilder constraints(system_dofs, std::move(equations));
+    auto CT = constraints.build(K.rows(), constraint_method);
 
     // (5) Reduced operators A = T^T K T, Mr = T^T M T
     // Note: These assemble explicit matrices (direct solver friendly).
@@ -497,6 +470,5 @@ void LinearEigenfrequency::run() {
     write_results(modes, output, writer, id, model);
 
     logging::info(true, "Eigenfrequency analysis completed.");
-    model->step_end();
 }
 }} // namespace fem::loadcase

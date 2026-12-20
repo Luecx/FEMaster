@@ -67,9 +67,14 @@ struct LinearStatic : public LoadCase {
     bool rebalance_loads                      = false;
 
 
-    // Analysis identity and execution
+    // Analysis identity
     std::string type_name() const override { return "LINEARSTATIC"; }
-    void run() override;
+
+protected:
+    // Lifecycle hooks
+    void validate() const override;
+    void prepare ()       override;
+    void execute ()       override;
 };
 
 } // namespace loadcase

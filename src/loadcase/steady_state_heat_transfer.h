@@ -41,9 +41,14 @@ struct SteadyStateHeatTransfer : LoadCase {
     Precision step_period = Precision(1);
 
 
-    // Analysis identity and execution
+    // Analysis identity
     std::string type_name() const override { return "STEADYHEATTRANSFER"; }
-    void run() override;
+
+protected:
+    // Lifecycle hooks
+    void validate() const override;
+    void prepare ()       override;
+    void execute ()       override;
 };
 
 } // namespace fem::loadcase

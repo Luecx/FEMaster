@@ -35,7 +35,6 @@
  */
 
 #include "linear_harmonic.h"
-#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../core/logging.h"
@@ -46,6 +45,7 @@
 #include "../math/pi.h"
 #include "../model/model.h"
 #include "../solve/eigval/solve_eigval.h"
+#include "tools/constraint_builder.h"
 
 #include <Eigen/LU>
 #include <Eigen/QR>
@@ -213,6 +213,47 @@ DynamicVector build_block_rhs(const DynamicVector& real, const DynamicVector& im
 } // anonymous namespace
 
 /**
+ * @brief Validates the excitation frequencies, constraint method and solver.
+ *
+ * Frequencies must be finite and non-negative. The sweep is solved in the
+ * reduced space with a direct solver, so Lagrange constraints and indirect
+ * solvers are not supported.
+ */
+void LinearHarmonic::validate() const {
+    // Validate the requested analysis procedure and excitation frequencies
+    logging::error(!frequencies.empty(),
+        "LinearHarmonic: no frequencies defined");
+    logging::error(std::all_of(frequencies.begin(), frequencies.end(), [](Precision frequency) {
+            return std::isfinite(frequency) && frequency >= 0.0;
+        }),
+        "LinearHarmonic: frequencies must be finite and non-negative");
+    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
+        "LinearHarmonic: only NULLSPACE and ELIMINATION constraints are supported");
+    logging::error(method == solver::DIRECT,
+        "LinearHarmonic: only DIRECT solver method is currently supported");
+}
+
+/**
+ * @brief Applies default outputs and logs the analysis banner.
+ */
+void LinearHarmonic::prepare() {
+    // Apply step-specific defaults only when no output variables were requested
+    if (output.empty()) {
+        using io::writer::OutputField;
+        output.request({
+            {OutputField::DISPLACEMENT_REAL, model::FieldDomain::NODE},
+            {OutputField::DISPLACEMENT_IMAG, model::FieldDomain::NODE},
+            {OutputField::STRESS_REAL      , model::FieldDomain::NODE},
+            {OutputField::STRESS_IMAG      , model::FieldDomain::NODE},
+            {OutputField::STRAIN_REAL      , model::FieldDomain::NODE},
+            {OutputField::STRAIN_IMAG      , model::FieldDomain::NODE}
+        });
+    }
+
+    print_banner("LINEAR HARMONIC RESPONSE ANALYSIS");
+}
+
+/**
  * Solves the frequency-domain response for every requested excitation frequency.
  *
  * The structural stiffness and lumped mass are assembled once and transformed
@@ -239,46 +280,7 @@ DynamicVector build_block_rhs(const DynamicVector& real, const DynamicVector& im
  * @note The Ritz solution is an approximation of the full harmonic response.
  *       If the modal basis is empty, the existing direct solver is used.
  */
-void LinearHarmonic::run() {
-    // Validate the requested analysis procedure and excitation frequencies
-    logging::error(!frequencies.empty(),
-        "LinearHarmonic: no frequencies defined");
-    logging::error(std::all_of(frequencies.begin(), frequencies.end(), [](Precision frequency) {
-            return std::isfinite(frequency) && frequency >= 0.0;
-        }),
-        "LinearHarmonic: frequencies must be finite and non-negative");
-    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
-        "LinearHarmonic: only NULLSPACE and ELIMINATION constraints are supported");
-    logging::error(method == solver::DIRECT,
-        "LinearHarmonic: only DIRECT solver method is currently supported");
-
-    if (global_config.datacheck_only) {
-        return;
-    }
-
-    // Apply step-specific defaults only when no output variables were requested
-    if (output.empty()) {
-        using io::writer::OutputField;
-        output.request({
-            {OutputField::DISPLACEMENT_REAL, model::FieldDomain::NODE},
-            {OutputField::DISPLACEMENT_IMAG, model::FieldDomain::NODE},
-            {OutputField::STRESS_REAL      , model::FieldDomain::NODE},
-            {OutputField::STRESS_IMAG      , model::FieldDomain::NODE},
-            {OutputField::STRAIN_REAL      , model::FieldDomain::NODE},
-            {OutputField::STRAIN_IMAG      , model::FieldDomain::NODE}
-        });
-    }
-
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR HARMONIC RESPONSE ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
-
-    // Initialize structural sections and the state used by the harmonic step
-    model->assign_sections();
-    model->step_begin();
-
+void LinearHarmonic::execute() {
     // Enumerate active structural DOFs and collect their support equations
     auto system_dofs = Timer::measure(
         [&]() { return model->build_structural_dofs(); },
@@ -289,7 +291,7 @@ void LinearHarmonic::run() {
         "building constraints");
 
     report_constraint_groups(groups);
-    auto equations = groups.flatten();
+    tools::ConstraintBuilder constraints(system_dofs, groups.flatten());
 
     // Assemble the real stiffness and mass in the original active DOF space
     auto K = Timer::measure(
@@ -301,14 +303,7 @@ void LinearHarmonic::run() {
         "constructing mass matrix M");
 
     // Construct the homogeneous null-space mapping from reduced to active DOFs
-    auto transformer = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options options;
-            options.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations, system_dofs, K.rows(), options);
-        },
-        "building constraint transformer");
+    auto transformer = constraints.build(K.rows(), constraint_method);
 
     logging::error(transformer->homogeneous(),
         "LinearHarmonic: harmonic constraints must be homogeneous");
@@ -609,9 +604,7 @@ void LinearHarmonic::run() {
     sweep_timer.stop();
     logging::info(true, "Harmonic frequency sweep elapsed: ", sweep_timer.elapsed(), " ms");
 
-    // Finish the structural step after all frequencies have been written
     logging::info(true, "");
-    model->step_end();
 }
 
 } // namespace loadcase

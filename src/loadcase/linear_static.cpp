@@ -14,7 +14,6 @@
  */
 
 #include "linear_static.h"
-#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/rbm.h"
@@ -26,6 +25,7 @@
 #include "../model/model.h"
 #include "../solve/eigval/solve_eigval.h"
 #include "../io/writer/write_mtx.h"
+#include "tools/constraint_builder.h"
 #include "tools/inertia_relief.h"
 #include "tools/rebalance_loads.h"
 
@@ -40,6 +40,68 @@ namespace fem {
 namespace loadcase {
 
 using constraint::ConstraintTransformer;
+
+/**
+ * @brief Validates the static, perturbation and free-body settings.
+ *
+ * Perturbations require a direct solver and support neither contact tangents
+ * nor free-body methods. Inertia relief and load rebalancing require that no
+ * structural support is active in the step.
+ */
+void LinearStatic::validate() const {
+    // error checks if we are in a perturbation analysis
+    logging::error(!perturbation || model->_data->contacts.empty(),
+        "LINEARSTATIC PERTURBATION: contact tangent is not supported");
+    logging::error(!perturbation || (!inertia_relief && !rebalance_loads),
+        "LINEARSTATIC PERTURBATION: inertia relief and rebalancing are not supported");
+    logging::error(!perturbation || method == solver::DIRECT,
+        "LINEARSTATIC PERTURBATION: a DIRECT solver is required for general tangents");
+    logging::error(constraint_method != Method::Lagrange || method != solver::INDIRECT,
+        "LAGRANGE constraints require a DIRECT solver");
+    logging::error(!inertia_relief || (model->_data->elem_sets.has("EALL") && model->_data->elem_sets.get("EALL") != nullptr),
+        "InertiaRelief: EALL element set is not available");
+    logging::error(!inertia_relief || target_conditions.get(bc::SUPPORT).empty(),
+       "InertiaRelief: requires no active structural supports. "
+       "Clear direct SUPPORT history and remove active support collector definitions.");
+    logging::error(!rebalance_loads || target_conditions.get(bc::SUPPORT).empty(),
+        "Rebalancing Loads: requires no active structural supports. "
+        "Clear direct SUPPORT history and deselect non-empty support collectors.");
+}
+
+/**
+ * @brief Applies default outputs and resets the geometry of ordinary statics.
+ *
+ * Ordinary linear statics never continues a deformed tangent, so positions
+ * are reset to the reference configuration before sections are assigned.
+ * Perturbations retain the prestressed configuration unmodified.
+ */
+void LinearStatic::prepare() {
+    // Apply step-specific defaults only when no output variables were requested
+    if (output.empty()) {
+        using io::writer::OutputField;
+        output.request({
+            {OutputField::DISPLACEMENT   , model::FieldDomain::NODE},
+            {OutputField::STRAIN         , model::FieldDomain::NODE},
+            {OutputField::STRESS         , model::FieldDomain::NODE},
+            {OutputField::STRESS_TOP     , model::FieldDomain::NODE},
+            {OutputField::STRESS_BOT     , model::FieldDomain::NODE},
+            {OutputField::EXTERNAL_FORCES, model::FieldDomain::NODE},
+            {OutputField::REACTION_FORCES, model::FieldDomain::NODE},
+            {OutputField::SECTION_FORCES , model::FieldDomain::ELEMENT_NODAL},
+            {OutputField::SECTION_MOMENTS, model::FieldDomain::ELEMENT_NODAL},
+            {OutputField::SHEAR_FLOW     , model::FieldDomain::ELEMENT_NODAL}
+        });
+    }
+
+    print_banner("LINEAR STATIC ANALYSIS");
+
+    // Ordinary linear statics never continues a deformed tangent: the
+    // reference configuration is its geometry throughout assembly.
+    // Perturbations retain the prestressed configuration unmodified.
+    if (!perturbation) {
+        *model->_data->positions = *model->_data->positions_reference;
+    }
+}
 
 /**
  * Executes constrained linear equilibrium against the current model state.
@@ -60,63 +122,7 @@ using constraint::ConstraintTransformer;
  * The analysis evaluates its step-owned initial and target conditions without
  * mutating the physical definitions.
  */
-void LinearStatic::run() {
-    // error checks if we are in a perturbation analysis
-    logging::error(!perturbation || model->_data->contacts.empty(),
-        "LINEARSTATIC PERTURBATION: contact tangent is not supported");
-    logging::error(!perturbation || (!inertia_relief && !rebalance_loads),
-        "LINEARSTATIC PERTURBATION: inertia relief and rebalancing are not supported");
-    logging::error(!perturbation || method == solver::DIRECT,
-        "LINEARSTATIC PERTURBATION: a DIRECT solver is required for general tangents");
-    logging::error(constraint_method != Method::Lagrange || method != solver::INDIRECT,
-        "LAGRANGE constraints require a DIRECT solver");
-    logging::error(!inertia_relief || (model->_data->elem_sets.has("EALL") && model->_data->elem_sets.get("EALL") != nullptr),
-        "InertiaRelief: EALL element set is not available");
-    logging::error(!inertia_relief || target_conditions.get(bc::SUPPORT).empty(),
-       "InertiaRelief: requires no active structural supports. "
-       "Clear direct SUPPORT history and remove active support collector definitions.");
-    logging::error(!rebalance_loads || target_conditions.get(bc::SUPPORT).empty(),
-        "Rebalancing Loads: requires no active structural supports. "
-        "Clear direct SUPPORT history and deselect non-empty support collectors.");
-
-    if (global_config.datacheck_only) {
-        return;
-    }
-
-    // Apply step-specific defaults only when no output variables were requested
-    if (output.empty()) {
-        using io::writer::OutputField;
-        output.request({
-            {OutputField::DISPLACEMENT   , model::FieldDomain::NODE},
-            {OutputField::STRAIN         , model::FieldDomain::NODE},
-            {OutputField::STRESS         , model::FieldDomain::NODE},
-            {OutputField::STRESS_TOP     , model::FieldDomain::NODE},
-            {OutputField::STRESS_BOT     , model::FieldDomain::NODE},
-            {OutputField::EXTERNAL_FORCES, model::FieldDomain::NODE},
-            {OutputField::REACTION_FORCES, model::FieldDomain::NODE},
-            {OutputField::SECTION_FORCES , model::FieldDomain::ELEMENT_NODAL},
-            {OutputField::SECTION_MOMENTS, model::FieldDomain::ELEMENT_NODAL},
-            {OutputField::SHEAR_FLOW     , model::FieldDomain::ELEMENT_NODAL}
-        });
-    }
-
-    logging::info(true, "");
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR STATIC ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
-
-    // Ordinary linear statics never continues a deformed tangent: the
-    // reference configuration is its geometry throughout assembly.
-    // Perturbations retain the prestressed configuration unmodified.
-    if (!perturbation) {
-        *model->_data->positions = *model->_data->positions_reference;
-    }
-
-    model->assign_sections();
-    model->step_begin();
-
+void LinearStatic::execute() {
     // Structural temperatures are prescribed fields, not thermal constraints.
     // The solver evaluates thermal forces at the step's target temperature.
     model::Field* target_temperature = model->_data->temperature_target
@@ -156,7 +162,7 @@ void LinearStatic::run() {
 
     // report if required by the user and turn into equations
     report_constraint_groups(groups);
-    auto equations = groups.flatten();
+    tools::ConstraintBuilder constraints(system_dofs, groups.flatten());
 
     // The total displacement is solved from the reference in ordinary statics.
     // Only perturbations use the committed configuration as tangent base.
@@ -177,17 +183,7 @@ void LinearStatic::run() {
         }
 
         // Incremental boundary condition: C du = d - C u0.
-        const Precision tolerance = constraint::NullSpaceOptions{}.feasibility_tolerance;
-        for (auto& equation : equations) {
-            Precision scale = std::abs(equation.rhs);
-            for (const auto& entry : equation.entries) {
-                const Precision term =
-                    entry.coeff * base_displacement(entry.node_id, entry.dof);
-                equation.rhs -= term;
-                scale += std::abs(term);
-            }
-            if (std::abs(equation.rhs) <= tolerance * scale) equation.rhs = Precision(0);
-        }
+        constraints.offset(base_displacement);
     }
 
     model::Field reference_internal = model->_data->create_field_(
@@ -250,30 +246,7 @@ void LinearStatic::run() {
             ? solver::DirectSolverMatrixType::General
             : solver::DirectSolverMatrixType::SPD;
 
-    auto transformer = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options options;
-            options.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,
-                K.rows(),
-                options);
-        },
-        "building constraint transformer");
-
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)        : ", transformer->report().equations);
-    logging::info(true, "n (cols of C)        : ", transformer->report().dofs);
-    logging::info(true, "rank(C)              : ", transformer->rank_known () ? std::to_string(transformer->rank()) : "not computed");
-    logging::info(true, "method               : ", transformer->method_name());
-    logging::info(true, "solver unknowns      : ", transformer->unknowns   ());
-    logging::info(true, "homogeneous          : ", transformer->homogeneous() ? "true" : "false");
-    logging::info(true, "feasible             : ", transformer->feasible   () ? "true" : "false");
-    logging::info(true, "residual ||C u - d|| : ", transformer->feasible   () ? "within tolerance" : std::to_string(transformer->report().residual_norm));
-    logging::down();
+    auto transformer = constraints.build(K.rows(), constraint_method);
 
     // Remove the temporary inertia-relief RBM after constraint collection
     if (inertia_relief)
@@ -370,7 +343,6 @@ void LinearStatic::run() {
         commit_state(global_disp_mat);
         committed_structural_load = std::make_shared<model::Field>(global_load_mat);
     }
-    model->step_end();
 }
 
 } // namespace loadcase

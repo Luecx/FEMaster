@@ -14,7 +14,6 @@
  */
 
 #include "linear_static_topo.h"
-#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/equation.h"
@@ -24,6 +23,7 @@
 #include "../mattools/all_finite.h"
 #include "../mattools/mask_field.h"
 #include "../solve/eigval/solve_eigval.h"
+#include "tools/constraint_builder.h"
 #include "tools/inertia_relief.h"
 #include "tools/rebalance_loads.h"
 
@@ -35,19 +35,12 @@ using fem::constraint::ConstraintTransformer;
 namespace fem { namespace loadcase {
 
 /**
- * Executes density/orientation-dependent equilibrium for current model conditions.
+ * @brief Validates the topology fields, free-body settings and solver combination.
  *
- * Topology parameters establish element stiffness scaling and material bases.
- * Current direct conditions and collector-activated conditions supply the structural RHS
- * and prescribed components. Free-body balancing validates actual support state
- * and may temporarily add an RBM for inertia relief during constraint collection.
- *
- * The reduced linear solve uses the scaled stiffness operator. Global recovery
- * supplies displacement, stress, strain and topology sensitivities for requested
- * output. Temporary model field handles and element caches are restored after
- * writing; persistent condition history remains owned by ModelData.
+ * Inertia relief and load rebalancing require that no structural support is
+ * active. Lagrange constraints cannot be combined with an indirect solver.
  */
-void LinearStaticTopo::run() {
+void LinearStaticTopo::validate() const {
     logging::error(density != nullptr,
         "LinearStaticTopo: density field not initialized");
 
@@ -88,21 +81,19 @@ void LinearStaticTopo::run() {
             "ELIMINATION| GPU       | Yes          | Yes\n"
             "ELIMINATION| GPU cuDSS | Yes          | Yes");
     }
+}
 
-    if (global_config.datacheck_only) {
-        return;
-    }
+/**
+ * @brief Binds the penalized stiffness scale and material orientation.
+ *
+ * Each element stiffness is scaled by rho^p (SIMP). Elements with a nonfinite
+ * density keep the default scale. Both fields must be bound before the element
+ * caches are initialized and are released again in finish().
+ */
+void LinearStaticTopo::prepare() {
+    print_banner("LINEAR STATIC TOPO");
 
-    logging::info(true, "");
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR STATIC TOPO");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
-
-    // Prepare section assignments and analysis-local element state
-    model->assign_sections();
-
+    // Penalized element stiffness scale rho^p
     model::Field::Ptr stiffness = model->_data->create_field("TOPO_DENSITY_STIFFNESS", model::FieldDomain::ELEMENT, 1, false, false);
 
     for (Index i = 0; i < stiffness->rows; ++i) {
@@ -111,10 +102,36 @@ void LinearStaticTopo::run() {
         }
     }
 
+    // Bind the topology fields for element evaluation
     model->_data->element_stiffness_scale = stiffness;
     model->_data->material_orientation    = orientation;
-    model->step_begin();
+}
 
+/**
+ * @brief Releases the topology fields bound in prepare().
+ *
+ * Runs also when the analysis fails, so later steps never see a stale
+ * stiffness scale or orientation.
+ */
+void LinearStaticTopo::finish() noexcept {
+    model->_data->element_stiffness_scale = nullptr;
+    model->_data->material_orientation    = nullptr;
+}
+
+/**
+ * Executes density/orientation-dependent equilibrium for current model conditions.
+ *
+ * Topology parameters establish element stiffness scaling and material bases.
+ * Current direct conditions and collector-activated conditions supply the structural RHS
+ * and prescribed components. Free-body balancing validates actual support state
+ * and may temporarily add an RBM for inertia relief during constraint collection.
+ *
+ * The reduced linear solve uses the scaled stiffness operator. Global recovery
+ * supplies displacement, stress, strain and topology sensitivities for requested
+ * output. Temporary model field handles and element caches are restored after
+ * writing; persistent condition history remains owned by ModelData.
+ */
+void LinearStaticTopo::execute() {
     // Enumerate the current structural system in global generalized coordinates
     auto system_dofs = Timer::measure(
         [&]() { return model->build_structural_dofs(); },
@@ -156,7 +173,7 @@ void LinearStaticTopo::run() {
         "building constraints"
     );
     report_constraint_groups(groups);
-    auto equations = groups.flatten();
+    tools::ConstraintBuilder constraints(system_dofs, groups.flatten());
 
     auto K = Timer::measure(
         [&]() { return model->build_stiffness_matrix(system_dofs); },
@@ -190,36 +207,7 @@ void LinearStaticTopo::run() {
             ? solver::DirectSolverMatrixType::General
             : solver::DirectSolverMatrixType::SPD;
 
-    auto CT = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options copt;
-            copt.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,
-                K.rows(),
-                copt
-            );
-        },
-        "building constraint transformer"
-    );
-
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)        : ", CT->report().equations);
-    logging::info(true, "n (cols of C)        : ", CT->report().dofs);
-    if (CT->rank_known()) {
-        logging::info(true, "rank(C)              : ", CT->rank());
-    } else {
-        logging::info(true, "rank(C)              : not computed");
-    }
-    logging::info(true, "method               : ", CT->method_name());
-    logging::info(true, "solver unknowns      : ", CT->unknowns());
-    logging::info(true, "homogeneous          : ", CT->homogeneous() ? "true" : "false");
-    logging::info(true, "feasible             : ", CT->feasible() ? "true" : "false");
-    logging::info(!CT->feasible(), "residual ||C u - d|| : ", CT->report().residual_norm);
-    logging::down();
+    auto CT = constraints.build(K.rows(), constraint_method);
 
     if (inertia_relief) {
         logging::error(!model->_data->rbms.empty(),
@@ -339,10 +327,6 @@ void LinearStaticTopo::run() {
 
     // The final topology-static equilibrium is a physical static state.
     commit_state(global_disp_mat);
-
-    model->_data->element_stiffness_scale = nullptr;
-    model->_data->material_orientation    = nullptr;
-    model->step_end();
 }
 
 }} // namespace fem::loadcase

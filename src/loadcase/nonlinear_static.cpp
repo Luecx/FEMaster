@@ -25,7 +25,6 @@
  */
 
 #include "nonlinear_static.h"
-#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../core/logging.h"
@@ -35,6 +34,7 @@
 #include "../solve/get_solver_name.h"
 #include "../io/writer/write_mtx.h"
 #include "tools/arc_length_control.h"
+#include "tools/constraint_builder.h"
 #include "tools/load_control.h"
 #include "tools/nonlinear_state_manager.h"
 #include "tools/regularise_stiffness.h"
@@ -114,24 +114,14 @@ Precision calculate_relative_force_residual(
 } // namespace
 
 /**
- * Follows nonlinear equilibrium using current model loads and prescriptions.
+ * @brief Validates the increment, convergence and solver settings.
  *
- * The load case owns its initial and target external conditions.
- * Each trial evaluates condition-defined interpolation at its actual load
- * factor; affine prescribed displacements retain their existing constraints.
- * Incremental load control or arc-length control solves the reduced residual
- * using updated structural tangents and the established contact contributions.
- * Follower loads and structural-coupling redistribution contribute their
- * analytic load tangent df/du, which is subtracted from the structural tangent
- * and selects the general direct solver because it is not symmetrized.
- *
- * Trial material state is separate from condition history and is accepted only
- * with a converged increment. Global fields and requested output are recovered
- * for accepted states, then temporary geometry/state handles and element caches
- * are restored according to the existing nonlinear lifecycle. The analysis
- * retains solver and path settings, never a copy of condition definitions.
+ * The step period, increment bounds and growth/cutback factors must describe
+ * a valid adaptive incrementation. Only null-space and elimination
+ * constraints with a direct solver are supported, and both the current and
+ * the reference positions must be available.
  */
-void NonlinearStatic::run() {
+void NonlinearStatic::validate() const {
     logging::error(step_period > Precision(0) && std::isfinite(step_period),
         "NONLINEARSTATIC requires a positive finite STEP PERIOD");
     logging::error(max_increments > 0,
@@ -169,11 +159,12 @@ void NonlinearStatic::run() {
         "NonlinearStatic: positions field not initialized");
     logging::error(model->_data->positions_reference != nullptr,
         "NonlinearStatic: positions_reference field not initialized");
+}
 
-    if (global_config.datacheck_only) {
-        return;
-    }
-
+/**
+ * @brief Enables nonlinear output and applies default outputs.
+ */
+void NonlinearStatic::prepare() {
     output.set_nonlinear(true);
     // Apply step-specific defaults only when no output variables were requested
     if (output.empty()) {
@@ -192,13 +183,28 @@ void NonlinearStatic::run() {
         });
     }
 
-    logging::info(true, "");
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "NONLINEAR STATIC ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
+    print_banner("NONLINEAR STATIC ANALYSIS");
+}
 
+/**
+ * Follows nonlinear equilibrium using current model loads and prescriptions.
+ *
+ * The load case owns its initial and target external conditions.
+ * Each trial evaluates condition-defined interpolation at its actual load
+ * factor; affine prescribed displacements retain their existing constraints.
+ * Incremental load control or arc-length control solves the reduced residual
+ * using updated structural tangents and the established contact contributions.
+ * Follower loads and structural-coupling redistribution contribute their
+ * analytic load tangent df/du, which is subtracted from the structural tangent
+ * and selects the general direct solver because it is not symmetrized.
+ *
+ * Trial material state is separate from condition history and is accepted only
+ * with a converged increment. Global fields and requested output are recovered
+ * for accepted states, then temporary geometry/state handles and element caches
+ * are restored according to the existing nonlinear lifecycle. The analysis
+ * retains solver and path settings, never a copy of condition definitions.
+ */
+void NonlinearStatic::execute() {
     const model::Field reference_positions = *model->_data->positions_reference;
 
     // Recover the total displacement carried over from the previous step.
@@ -209,9 +215,6 @@ void NonlinearStatic::run() {
             initial_displacement(node, dof) -= reference_positions(node, dof);
         }
     }
-
-    model->assign_sections();
-    model->step_begin();
 
     tools::NonlinearStateManager nonlinear_state(*model);
 
@@ -294,23 +297,12 @@ void NonlinearStatic::run() {
     );
 
     report_constraint_groups(groups);
-    auto equations = groups.flatten();
 
     // Express constraints relative to the carried-over total displacement:
-    // C (u - u_initial) = d - C u_initial. Suppress roundoff from near-exact
-    // cancellation so an already satisfied Riks constraint stays homogeneous.
-    const Precision rhs_tolerance = constraint::NullSpaceOptions{}.feasibility_tolerance;
-    for (auto& equation : equations) {
-        Precision rhs_scale = std::abs(equation.rhs);
-        for (const auto& entry : equation.entries) {
-            const Precision term = entry.coeff * initial_displacement(entry.node_id, entry.dof);
-            equation.rhs -= term;
-            rhs_scale += std::abs(term);
-        }
-        if (std::abs(equation.rhs) <= rhs_tolerance * rhs_scale) {
-            equation.rhs = Precision(0);
-        }
-    }
+    // C (u - u_initial) = d - C u_initial. An already satisfied Riks
+    // constraint stays homogeneous.
+    tools::ConstraintBuilder constraints(system_dofs, groups.flatten());
+    constraints.offset(initial_displacement);
 
     const Index n_active   = system_dofs.size();
 
@@ -338,33 +330,7 @@ void NonlinearStatic::run() {
         }
     }
 
-    auto transformer = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options options;
-            options.method = constraint_method;
-
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,
-                n_active,
-                options
-            );
-        },
-        "building constraint transformer"
-    );
-
-    logging::info(true                    , "");
-    logging::info(true                    , "Constraint summary");
-    logging::up();
-    logging::info(true                    , "m (rows of C)     : "   , transformer->report().equations);
-    logging::info(true                    , "n (cols of C)     : "   , transformer->report().dofs);
-    logging::info(true                    , "rank(C)           : "   , transformer->rank());
-    logging::info(true                    , "method            : "   , transformer->method_name());
-    logging::info(true                    , "solver unknowns   : "   , transformer->unknowns());
-    logging::info(true                    , "homogeneous       : "   , transformer->homogeneous() ? "true" : "false");
-    logging::info(true                    , "feasible          : "   , transformer->feasible()    ? "true" : "false");
-    logging::info(!transformer->feasible(), "residual ||C u - d|| : ", transformer->report().residual_norm);
-    logging::down();
+    auto transformer = constraints.build(n_active, constraint_method);
 
     DynamicVector       q_total      = DynamicVector::Zero(transformer->unknowns());
     const DynamicVector u_initial    = system_dofs.reduce(initial_displacement);
@@ -1137,7 +1103,6 @@ void NonlinearStatic::run() {
 
     // Commit the converged total configuration for the next RESUME step.
     commit_state(displacement);
-    model->step_end();
 }
 
 } // namespace loadcase

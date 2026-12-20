@@ -41,7 +41,7 @@ enum class NonlinearControl {
  * analyses, where the structural state is updated incrementally after each
  * converged load step.
  *
- * run() evaluates active ModelData loads at each trial load factor, using
+ * execute() evaluates active ModelData loads at each trial load factor, using
  * condition-defined start/target histories and the physical amplitude time. The object retains only
  * solver, increment, convergence, path-control and output settings. Condition
  * history is distinct from material trial/committed state and is never copied
@@ -196,9 +196,14 @@ struct NonlinearStatic : public LoadCase {
     Precision zero_stiffness_regularization_alpha = Precision(1e-4);
 
 
-    // Analysis identity and execution
+    // Analysis identity
     std::string type_name() const override { return "NONLINEARSTATIC"; }
-    void run() override;
+
+protected:
+    // Lifecycle hooks
+    void validate() const override;
+    void prepare ()       override;
+    void execute ()       override;
 };
 
 } // namespace loadcase

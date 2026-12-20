@@ -68,9 +68,14 @@ struct LinearHarmonic : public LoadCase {
 
     void set_damping(const tools::RayleighDamping& value) { damping = value; }
 
-    // Analysis identity and execution
+    // Analysis identity
     std::string type_name() const override { return "LINEARHARMONIC"; }
-    void run() override;
+
+protected:
+    // Lifecycle hooks
+    void validate() const override;
+    void prepare ()       override;
+    void execute ()       override;
 };
 
 } // namespace loadcase

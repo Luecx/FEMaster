@@ -15,10 +15,10 @@
  */
 
 #include "steady_state_heat_transfer.h"
+#include "tools/constraint_builder.h"
 #include "tools/newton_solver.h"
 
 #include "../bc/thermal/radiation.h"
-#include "../core/config.h"
 #include "../core/logging.h"
 #include "../core/timer.h"
 #include "../mattools/all_finite.h"
@@ -39,6 +39,35 @@ namespace fem::loadcase {
 using constraint::ConstraintTransformer;
 
 /**
+ * @brief Validates the step type and the solver/constraint combination.
+ *
+ * Steady-state heat transfer is never a perturbation, and Lagrange
+ * constraints require a direct solver.
+ */
+void SteadyStateHeatTransfer::validate() const {
+    logging::error(!perturbation,
+        "STEADYHEATTRANSFER does not support perturbation steps");
+    logging::error(constraint_method != Method::Lagrange || method != solver::INDIRECT,
+        "LAGRANGE constraints require a DIRECT solver");
+}
+
+/**
+ * @brief Applies default outputs and logs the analysis banner.
+ */
+void SteadyStateHeatTransfer::prepare() {
+    // Apply step-specific defaults only when no output variables were requested
+    if (output.empty()) {
+        using io::writer::OutputField;
+        output.request({
+            {OutputField::TEMPERATURE, model::FieldDomain::NODE},
+            {OutputField::HEAT_FLUX  , model::FieldDomain::NODE}
+        });
+    }
+
+    print_banner("STEADY-STATE HEAT TRANSFER");
+}
+
+/**
  * Solves the end-of-step stationary balance (K_cond + K_film) T = q.
  *
  * One temperature DOF is numbered for each node participating in a thermal
@@ -51,35 +80,7 @@ using constraint::ConstraintTransformer;
  * Only the end of the step is evaluated: Abaqus steady-state increment controls
  * are accepted by the reader but do not cause intermediate thermal solves.
  */
-void SteadyStateHeatTransfer::run() {
-    logging::error(!perturbation,
-        "STEADYHEATTRANSFER does not support perturbation steps");
-    logging::error(constraint_method != Method::Lagrange || method != solver::INDIRECT,
-        "LAGRANGE constraints require a DIRECT solver");
-
-    if (global_config.datacheck_only) {
-        return;
-    }
-
-    // Apply step-specific defaults only when no output variables were requested
-    if (output.empty()) {
-        using io::writer::OutputField;
-        output.request({
-            {OutputField::TEMPERATURE, model::FieldDomain::NODE},
-            {OutputField::HEAT_FLUX  , model::FieldDomain::NODE}
-        });
-    }
-
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "STEADY-STATE HEAT TRANSFER");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
-
-    // Bind sections before integrating conductivity and surface operators
-    model->assign_sections();
-    model->step_begin();
-
+void SteadyStateHeatTransfer::execute() {
     // One active scalar equation per node connected to a thermal element
     const model::SystemDofs dofs = Timer::measure(
         [&]() { return model->build_thermal_dofs(); },
@@ -105,7 +106,7 @@ void SteadyStateHeatTransfer::run() {
     const DynamicVector f = dofs.reduce(loads);
 
     // Prescribed absolute temperatures constrain the scalar thermal unknowns
-    const auto equations = Timer::measure(
+    auto equations = Timer::measure(
         [&]() { return model->collect_thermal_constraints(target_conditions); },
         "collecting prescribed temperatures");
 
@@ -123,27 +124,12 @@ void SteadyStateHeatTransfer::run() {
 
     // The augmented Jacobian must stay consistent with the nonlinear residual,
     // so no temperature-dependent penalty enters C T = d under radiation
-    auto transformer = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options options;
-            options.method = constraint_method;
-            if (!radiation.empty()) options.lagrange_regularization = 0;
-            return std::make_unique<ConstraintTransformer>(equations, dofs, n_dofs, options);
-        },
-        "building constraint transformer");
+    ConstraintTransformer::Options options;
+    options.method = constraint_method;
+    if (!radiation.empty()) options.lagrange_regularization = 0;
 
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)        : ", transformer->report().equations);
-    logging::info(true, "n (cols of C)        : ", transformer->report().dofs);
-    logging::info(true, "rank(C)              : ", transformer->rank_known () ? std::to_string(transformer->rank()) : "not computed");
-    logging::info(true, "method               : ", transformer->method_name());
-    logging::info(true, "solver unknowns      : ", transformer->unknowns   ());
-    logging::info(true, "homogeneous          : ", transformer->homogeneous() ? "true" : "false");
-    logging::info(true, "feasible             : ", transformer->feasible   () ? "true" : "false");
-    logging::info(true, "residual ||C u - d|| : ", transformer->feasible   () ? "within tolerance" : std::to_string(transformer->report().residual_norm));
-    logging::down();
+    tools::ConstraintBuilder constraints(dofs, std::move(equations));
+    auto transformer = constraints.build(n_dofs, options);
 
     // Lagrange multipliers make the system indefinite
     const auto matrix_type = constraint_method == Method::Lagrange
@@ -384,7 +370,6 @@ void SteadyStateHeatTransfer::run() {
     output.write_frame(*writer, model->_data.get());
 
     transformer->post_check_static(check_matrix, check_rhs, q);
-    model->step_end();
 }
 
 } // namespace fem::loadcase

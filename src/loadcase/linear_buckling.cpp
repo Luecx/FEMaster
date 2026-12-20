@@ -45,7 +45,6 @@
  */
 
 #include "linear_buckling.h"
-#include "../core/config.h"
 
 #include "../constraints/transformer/constraint_transformer.h"
 #include "../constraints/types/equation.h"
@@ -53,10 +52,12 @@
 #include "../mattools/eigenvalue_estimates.h"
 #include "../solve/eigval/solve_eigval.h"
 #include "../io/writer/write_mtx.h"
+#include "tools/constraint_builder.h"
 
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <utility>
 
 namespace fem { namespace loadcase {
 
@@ -103,6 +104,32 @@ static void print_buckling_summary(const std::vector<BucklingMode>& modes,
 }
 
 /**
+ * @brief Validates the constraint method of the buckling analysis.
+ *
+ * The eigenproblem is solved in the reduced space of the constraint
+ * transformer, so only null-space and elimination constraints are supported.
+ */
+void LinearBuckling::validate() const {
+    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
+        "LinearBuckling: only NULLSPACE and ELIMINATION constraints are supported");
+}
+
+/**
+ * @brief Applies default outputs and logs the analysis banner.
+ */
+void LinearBuckling::prepare() {
+    // Apply step-specific defaults only when no output variables were requested
+    if (output.empty()) {
+        using io::writer::OutputField;
+        output.request({
+            {OutputField::BUCKLING_MODE, model::FieldDomain::NODE}
+        });
+    }
+
+    print_banner("LINEAR BUCKLING ANALYSIS");
+}
+
+/**
  * @brief Execute the linear buckling analysis.
  *
  * Implementation notes
@@ -118,33 +145,7 @@ static void print_buckling_summary(const std::vector<BucklingMode>& modes,
  * The static preload likewise uses current structural load history before
  * stress recovery and geometric-stiffness assembly for the eigenproblem.
  */
-void LinearBuckling::run() {
-    logging::error(constraint_method != ConstraintTransformer::Method::Lagrange,
-        "LinearBuckling: only NULLSPACE and ELIMINATION constraints are supported");
-
-    if (global_config.datacheck_only) {
-        return;
-    }
-
-    // Apply step-specific defaults only when no output variables were requested
-    if (output.empty()) {
-        using io::writer::OutputField;
-        output.request({
-            {OutputField::BUCKLING_MODE, model::FieldDomain::NODE}
-        });
-    }
-
-    // Banner
-    logging::info(true, "");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "LINEAR BUCKLING ANALYSIS");
-    logging::info(true, "===============================================================================================");
-    logging::info(true, "");
-
-    // (0) Sections/materials
-    model->assign_sections();
-    model->step_begin();
-
+void LinearBuckling::execute() {
     // (1) Unconstrained DOF index (node x 6 -> active dof id or -1)
     auto system_dofs = Timer::measure(
         [&]() { return model->build_structural_dofs(); },
@@ -206,35 +207,8 @@ void LinearBuckling::run() {
     auto f = f_external - f_reference;
 
     // (6) Assemble constraints and build the null-space transformation
-    auto CT = Timer::measure(
-        [&]() {
-            ConstraintTransformer::Options copt;
-            copt.method = constraint_method;
-            return std::make_unique<ConstraintTransformer>(
-                equations,
-                system_dofs,          // system DOF map
-                K.rows(),             // n (active DOFs)
-                copt
-            );
-        },
-        "building constraint transformer"
-    );
-
-    // Diagnostics for the constraint transformer
-    logging::info(true, "");
-    logging::info(true, "Constraint summary");
-    logging::up();
-    logging::info(true, "m (rows of C)     : ", CT->report().equations);
-    logging::info(true, "n (cols of C)     : ", CT->report().dofs);
-    logging::info(true, "rank(C)           : ", CT->rank());
-    logging::info(true, "method            : ", CT->method_name());
-    logging::info(true, "solver unknowns   : ", CT->unknowns());
-    logging::info(true, "homogeneous       : ", CT->homogeneous() ? "true" : "false");
-    logging::info(true, "feasible          : ", CT->feasible() ? "true" : "false");
-    if (!CT->feasible()) {
-        logging::info(true, "residual ||C u - d|| : ", CT->report().residual_norm);
-    }
-    logging::down();
+    tools::ConstraintBuilder constraints(system_dofs, std::move(equations));
+    auto CT = constraints.build(K.rows(), constraint_method);
 
     // (7) Pre-buckling static solve in reduced space
     //     We form A and b explicitly (direct-solver friendly), then solve for q_pre.
@@ -387,6 +361,5 @@ void LinearBuckling::run() {
         io::writer::write_mtx(geom_file + "_B.mtx", B  , 0, 17);
     }
     logging::info(true, "Buckling analysis completed.");
-    model->step_end();
 }
 }} // namespace fem::loadcase
