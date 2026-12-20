@@ -180,5 +180,26 @@ int main() {
              <<" recipes="<<decltype(brick)::numerical_recipes<<" terms="<<decltype(brick)::contraction_terms<<" detJ="<<detJ<<" error B="<<errB<<" error G="<<errG<<"\n";
     if(errB>1e-8||errG>1e-8||std::abs(detJ-1)>1e-12)return 7;
 
+    // Compare reverse contractions against the original forward derivatives.
+    auto kp=compile([](Graph& g) {
+        auto q=g.variable<2,2>();
+        auto seed=g.variable<2>();
+        auto b=block_row(q,transpose(q));
+        auto f=stack(dot(b,b),at<1>(q)*at<2>(q));
+        auto scalar=dot(seed,f);
+        return outputs(pullback(f,q,seed),derivative(scalar,q),
+                       contracted_hessian(f,q,seed),hessian(scalar,q));
+    });
+    kp.bind<0>(Tensor<Shape<2,2>>{{0.3,-0.6,1.3,0.9}});
+    kp.bind<1>(Tensor<Shape<2>>{{0.7,-0.4}});
+    kp.evaluate();
+    err=0.;
+    const auto p0=kp.get<0>(),p1=kp.get<1>();
+    const auto p2=kp.get<2>(),p3=kp.get<3>();
+    for (Index i=0;i<4;++i) err=std::max(err,std::abs(p0[i]-p1[i]));
+    for (Index i=0;i<16;++i) err=std::max(err,std::abs(p2[i]-p3[i]));
+    std::cout<<"contracted derivative error="<<err<<"\n";
+    if (err>1e-12) return 8;
+
     std::cout<<"PASS unified tensor expression tests\n";
 }

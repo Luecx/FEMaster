@@ -1,5 +1,6 @@
 #pragma once
 #include "graph.h"
+#include "pullback.h"
 #include <concepts>
 
 namespace fem::tensor_expression {
@@ -169,6 +170,23 @@ constexpr auto derivative(F f, V v) {
     auto& g = common_graph(f,v);
     using S = append_shape<typename F::shape,typename V::shape>;
     return Expression<S>{&g,g.differentiate(f.id,v.id)};
+}
+
+template<Expr F, Expr V, Expr S>
+constexpr auto pullback(F f,V v,S seed) {
+    static_assert(std::same_as<typename F::shape,typename S::shape>);
+    auto& g=common_graph(f,v,seed);
+    return Expression<typename V::shape>{&g,pullback_id(g,f.id,v.id,seed.id)};
+}
+
+// Hessian of <seed, f(v)> with seed treated as a fixed input. Differentiate
+// the already contracted gradient, not the full component Hessian of f.
+template<Expr F, Expr V, Expr S>
+constexpr auto contracted_hessian(F f,V v,S seed) {
+    auto& g=common_graph(f,v,seed);
+    if (g.node(seed.id).dependencies & g.node(v.id).dependencies)
+        throw std::logic_error("contracted Hessian requires an independent seed");
+    return symmetric(reshape<Shape<V::size,V::size>>(derivative(pullback(f,v,seed),v)));
 }
 
 template<Expr F, Expr V>

@@ -642,6 +642,23 @@ target_compile_definitions(expression_solid_full_ssa PRIVATE FEM_FULL_SOLID_SSA 
     $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
     $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
 
+# Split kinematic and assembly kernels with a runtime nonlinear material law.
+add_executable(expression_solid_potential_codegen EXCLUDE_FROM_ALL expression/benchmark/solid_potential_codegen.cpp)
+target_compile_features(expression_solid_potential_codegen PRIVATE cxx_std_20)
+set(_solid_potential_cpp "${CMAKE_CURRENT_BINARY_DIR}/solid_potential_generated.cpp")
+add_custom_command(OUTPUT "${_solid_potential_cpp}"
+    COMMAND $<TARGET_FILE:expression_solid_potential_codegen> "${_solid_potential_cpp}"
+    DEPENDS expression_solid_potential_codegen
+    VERBATIM)
+add_executable(expression_solid_potential EXCLUDE_FROM_ALL
+    expression/benchmark/solid_potential_compare.cpp "${_solid_potential_cpp}")
+target_compile_features(expression_solid_potential PRIVATE cxx_std_20)
+target_include_directories(expression_solid_potential PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/expression/benchmark")
+target_link_libraries(expression_solid_potential PRIVATE Eigen3::Eigen)
+target_compile_definitions(expression_solid_potential PRIVATE EIGEN_DONT_PARALLELIZE
+    $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
+
 # Optional comparison against the real C3D8 kinematic methods. This target
 # requires the FEMaster core, unlike expression_solid_full.
 if(FEMASTER_DOUBLE_PRECISION)
@@ -657,7 +674,7 @@ endif()
 
 # Structural coefficient analysis is linear in the local tensor contractions,
 # but compiler constexpr budgets vary. These flags apply only to the new graph.
-set(_unified_sources src/benchmark/solid_unified.cpp src/benchmark/solid_full_unified.cpp expression/unified/test.cpp expression/benchmark/solid_full_codegen.cpp)
+set(_unified_sources src/benchmark/solid_unified.cpp src/benchmark/solid_full_unified.cpp expression/unified/test.cpp expression/benchmark/solid_full_codegen.cpp expression/benchmark/solid_potential_codegen.cpp)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set_property(SOURCE ${_unified_sources} APPEND PROPERTY COMPILE_OPTIONS -fconstexpr-ops-limit=200000000)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")

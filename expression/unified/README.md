@@ -210,3 +210,45 @@ extra additions for regular SIMD memory access. No full terminal product
 buffer or per-coefficient scalar output store is emitted. Other output
 patterns fall back to the existing hybrid path; the C3D8 benchmark asserts
 that its expected terminal fusion was found.
+
+## Contracted pullbacks and runtime nonlinear material
+
+`pullback(f,u,seed)` returns the vector-Jacobian product with the shape of u.
+It propagates tensor adjoints only along paths depending on u, instead of
+constructing the Jacobian of f. `contracted_hessian(f,u,seed)` requires an
+independent seed and differentiates that contracted gradient. It is the
+Hessian of the scalar contraction with fixed seed. Missing reverse rules
+explicitly fail (not all operations or derivative-contraction nodes are
+supported yet); existing forward differentiation stays unchanged.
+
+`hex8_potential.h` demonstrates the split with two generated kernels:
+
+* Kinematics computes strain E, gradient G, deformation gradient F, B and
+  quadrature factor once.
+* A runtime material callback evaluates energy density, stress and tangent.
+  The example callback itself is generated from a separate scalar material
+  potential using the same pullback and contracted Hessian rules.
+* Assembly computes the force from the pullback of strain with respect to F,
+  and the geometric stiffness from the contracted strain Hessian with respect
+  to u at fixed stress. This does not construct the full 6 x 24 x 24 strain
+  Hessian. The dense material products still use the hybrid kernel backend.
+
+The benchmark uses two runtime-selectable quartic hyperelastic potentials
+with a fully dense symmetric quadratic material term, and compares energy,
+force and tangent against an independent Eigen assembly with hand-derived
+material response. It also checks
+directional derivatives from energy to force and force to tangent.
+The prototype still forms the dense material tangent product and a full
+24 x 24 output; a symmetric triangular dense microkernel is a subsequent optimization.
+The sparse planner already proves that the geometric stiffness has 192
+nonzero entries but only 36 distinct coefficient slots, exactly the
+symmetric 8 x 8 pattern, without an element-specific block operation.
+
+```sh
+cmake -S . -B build-bench
+cmake --build build-bench --target expression_solid_potential -j8
+taskset -c 0 ./build-bench/bin/expression_solid_potential 100000
+```
+Pass 0 for validation only. Generated code is
+`build-bench/solid_potential_generated.cpp`. No changes to the earlier solid
+comparison target or production material interface are required.
