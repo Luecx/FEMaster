@@ -194,3 +194,19 @@ workspace is introduced. This is a conservative experimental threshold, not
 an architecture-specific cost model; matrix dot product summation order may
 differ from scalar SSA. The benchmark reports scalar and matrix arithmetic
 separately and independently validates this path.
+
+The additional `expression_ssa_hybrid_fused` benchmark emits
+`build-bench/solid_full_hybrid_fused.cpp`. It recognizes a single terminal
+dense product, optionally plus a coefficient-wise expression and multiplied
+by one common scalar, with either normal or transposed output. It fuses only
+if the dense product is not needed by those other expressions. The generic
+output microkernel computes one row at a time, applies the epilogue and writes
+directly to the destination (or accumulates, as in the element benchmark).
+For a transposed output the operands are transposed and swapped first, so
+the kernel writes consecutive destination coefficients without transposing a
+full product. The optional addition is currently a dense aligned local
+array, even when some entries are structural zeros; this deliberately trades
+extra additions for regular SIMD memory access. No full terminal product
+buffer or per-coefficient scalar output store is emitted. Other output
+patterns fall back to the existing hybrid path; the C3D8 benchmark asserts
+that its expected terminal fusion was found.

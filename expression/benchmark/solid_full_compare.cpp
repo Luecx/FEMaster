@@ -240,8 +240,8 @@ int main(int argc,char** argv) {
         constexpr auto native_name="femaster_reproduced";
 #endif
 #ifdef FEM_FULL_SOLID_SSA
-        constexpr std::array names{native_name,"eigen_fused","expression_unified","expression_ssa","expression_ssa_scheduled","expression_ssa_hybrid"};
-        constexpr std::array<Path,6> paths{native,eigen_fused,unified,ssa,ssa_scheduled,ssa_hybrid};
+        constexpr std::array names{native_name,"eigen_fused","expression_unified","expression_ssa","expression_ssa_scheduled","expression_ssa_hybrid","expression_ssa_hybrid_fused"};
+        constexpr std::array<Path,7> paths{native,eigen_fused,unified,ssa,ssa_scheduled,ssa_hybrid,ssa_hybrid_fused};
 #else
         constexpr std::array names{native_name,"eigen_fused","expression_unified"};
         constexpr std::array<Path,3> paths{native,eigen_fused,unified};
@@ -255,7 +255,9 @@ int main(int argc,char** argv) {
                  <<" ssa_output_additions="<<ssa_stores()<<" ssa_schedule_groups="<<ssa_schedule_groups()<<'\n';
         std::cout<<"hybrid_products="<<hybrid_products()<<" hybrid_scalar_arithmetic="<<hybrid_scalar_arithmetic()
                  <<" hybrid_matrix_arithmetic="<<hybrid_matrix_arithmetic()<<'\n';
-        double ssa_ip_error=0.,scheduled_ip_error=0.,hybrid_ip_error=0.;
+        std::cout<<"fused_epilogues="<<fused_epilogues()<<" fused_scalar_arithmetic="<<fused_scalar_arithmetic()
+                 <<" fused_epilogue_arithmetic="<<fused_epilogue_arithmetic()<<'\n';
+        double ssa_ip_error=0.,scheduled_ip_error=0.,hybrid_ip_error=0.,fused_ip_error=0.;
 #endif
         double ip_error=0.;
         for (const auto& x:c) for (const auto& xi:points) {
@@ -275,6 +277,8 @@ int main(int argc,char** argv) {
             scheduled_ip_error=std::max(scheduled_ip_error,compare(ref,out));
             ssa_hybrid_ip(x,xi,out);
             hybrid_ip_error=std::max(hybrid_ip_error,compare(ref,out));
+            ssa_hybrid_fused_ip(x,xi,out);
+            fused_ip_error=std::max(fused_ip_error,compare(ref,out));
 #endif
         }
         std::cout<<"PASS IP tangent max_abs_error="<<std::scientific<<ip_error<<'\n';
@@ -282,6 +286,7 @@ int main(int argc,char** argv) {
         std::cout<<"PASS SSA IP tangent max_abs_error="<<ssa_ip_error<<'\n';
         std::cout<<"PASS scheduled SSA IP tangent max_abs_error="<<scheduled_ip_error<<'\n';
         std::cout<<"PASS hybrid SSA IP tangent max_abs_error="<<hybrid_ip_error<<'\n';
+        std::cout<<"PASS fused hybrid SSA IP tangent max_abs_error="<<fused_ip_error<<'\n';
 #endif
         for (std::size_t p=0;p<paths.size();++p) {
             double error=0.;
@@ -296,7 +301,7 @@ int main(int argc,char** argv) {
         // non-symmetric material). This catches missing geometric stiffness.
         double directional_error=0.;
 #ifdef FEM_FULL_SOLID_SSA
-        double ssa_directional_error=0.,scheduled_directional_error=0.,hybrid_directional_error=0.;
+        double ssa_directional_error=0.,scheduled_directional_error=0.,hybrid_directional_error=0.,fused_directional_error=0.;
 #endif
         for (const auto& x:c) {
             constexpr double h=1e-6;
@@ -320,6 +325,10 @@ int main(int argc,char** argv) {
             const Vec24 hybrid_analytical=Eigen::Map<const Mat24>(K.data())*v;
             hybrid_directional_error=std::max(hybrid_directional_error,
                 (numerical-hybrid_analytical).norm()/std::max(1.,hybrid_analytical.norm()));
+            ssa_hybrid_fused(x,K);
+            const Vec24 fused_analytical=Eigen::Map<const Mat24>(K.data())*v;
+            fused_directional_error=std::max(fused_directional_error,
+                (numerical-fused_analytical).norm()/std::max(1.,fused_analytical.norm()));
 #endif
         }
         if (!(directional_error<1e-7)) throw std::runtime_error("directional tangent mismatch");
@@ -331,6 +340,8 @@ int main(int argc,char** argv) {
         std::cout<<"PASS scheduled SSA directional tangent relative error="<<scheduled_directional_error<<'\n';
         if (!(hybrid_directional_error<1e-7)) throw std::runtime_error("hybrid SSA directional tangent mismatch");
         std::cout<<"PASS hybrid SSA directional tangent relative error="<<hybrid_directional_error<<'\n';
+        if (!(fused_directional_error<1e-7)) throw std::runtime_error("fused hybrid SSA directional tangent mismatch");
+        std::cout<<"PASS fused hybrid SSA directional tangent relative error="<<fused_directional_error<<'\n';
 #endif
         if (n==0) return 0; // validation only
         std::array<std::array<double,repeats>,paths.size()> times{};

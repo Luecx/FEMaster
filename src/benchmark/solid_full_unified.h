@@ -40,6 +40,11 @@ void ssa_hybrid_ip(const Case&,const std::array<double,3>&,Stiffness&);
 std::size_t hybrid_products();
 std::size_t hybrid_scalar_arithmetic();
 std::size_t hybrid_matrix_arithmetic();
+void ssa_hybrid_fused(const Case&,Stiffness&);
+void ssa_hybrid_fused_ip(const Case&,const std::array<double,3>&,Stiffness&);
+std::size_t fused_epilogues();
+std::size_t fused_scalar_arithmetic();
+std::size_t fused_epilogue_arithmetic();
 
 std::size_t graph_nodes();
 std::size_t storage_bytes();

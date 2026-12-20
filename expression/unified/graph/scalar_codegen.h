@@ -289,17 +289,86 @@ inline std::vector<Index> scalar_schedule(const ScalarProgram& p,bool scheduled)
     return order;
 }
 
+// Recognize a terminal dense product with optional per-entry additions
+// and one shared scalar factor. The output may be transposed. Nothing may
+// consume the product elsewhere, so it need not have a full result buffer.
+struct MatrixEpilogue {
+    Index matrix=invalid_node,scale=invalid_node;
+    bool transpose=false;
+    std::vector<Index> extra;
+    std::vector<std::vector<Index>> roots;
+};
+
+inline MatrixEpilogue find_matrix_epilogue(const ScalarProgram& p) {
+    using Op=ScalarGraph::Op;
+    if (p.outputs.size()!=1) return {};
+    const auto& nodes=p.graph.nodes();
+    const auto& matrices=p.graph.matrices();
+    const auto& output=p.outputs[0];
+    for (Index id=0;id<matrices.size();++id) {
+        const auto& m=matrices[id];
+        if (output.size()!=m.rows*m.cols) continue;
+        for (bool transpose:{false,true}) {
+            MatrixEpilogue result;
+            result.matrix=id;
+            result.transpose=transpose;
+            result.extra.resize(output.size(),invalid_node);
+            bool match=true;
+            for (Index i=0;i<output.size() && match;++i) {
+                const Index entry=transpose?(i%m.rows)*m.cols+i/m.rows:i;
+                const auto is_entry=[&](Index n) {
+                    const auto& a=nodes[n];
+                    return a.op==Op::matrix_entry && a.a==id && a.b==entry;
+                };
+                const auto match_sum=[&](Index n,Index& extra) {
+                    if (is_entry(n)) return true;
+                    const auto& a=nodes[n];
+                    if (a.op!=Op::add) return false;
+                    if (is_entry(a.a)) { extra=a.b;return true; }
+                    if (is_entry(a.b)) { extra=a.a;return true; }
+                    return false;
+                };
+                Index scale=invalid_node;
+                auto& extra=result.extra[i];
+                const auto& n=nodes[output[i]];
+                if (!match_sum(output[i],extra)) {
+                    if (n.op!=Op::multiply) { match=false;break; }
+                    if (match_sum(n.a,extra)) scale=n.b;
+                    else if (match_sum(n.b,extra)) scale=n.a;
+                    else { match=false;break; }
+                }
+                if (i==0) result.scale=scale;
+                else if (scale!=result.scale) match=false;
+            }
+            if (!match) continue;
+            auto& roots=result.roots.emplace_back();
+            roots.insert(roots.end(),m.left.begin(),m.left.end());
+            roots.insert(roots.end(),m.right.begin(),m.right.end());
+            if (result.scale!=invalid_node) roots.push_back(result.scale);
+            for (auto v:result.extra) if (v!=invalid_node) roots.push_back(v);
+            const auto used=p.graph.live(result.roots);
+            bool shared=false;
+            for (Index i=0;i<nodes.size();++i)
+                if (used[i] && nodes[i].op==Op::matrix_entry && nodes[i].a==id) shared=true;
+            if (!shared) return result;
+        }
+    }
+    return {};
+}
+
 struct ScalarSourceStats {
     Index nodes=0,loads=0,constants=0,arithmetic=0,stores=0;
-    Index matrix_products=0,matrix_arithmetic=0;
+    Index matrix_products=0,matrix_arithmetic=0,fused_epilogues=0,epilogue_arithmetic=0;
 };
 
 // Generate ordinary C++ with one const double for each live scalar node,
 // followed by direct unrolled writes (or additions for element assembly).
 inline ScalarSourceStats emit_scalar_cpp(std::ostream& out,const ScalarProgram& p,
-                                        const std::string& name,bool accumulate=false,bool scheduled=false) {
+                                        const std::string& name,bool accumulate=false,bool scheduled=false,bool fuse_output=false) {
     using Op=ScalarGraph::Op;
-    const auto used=p.graph.live(p.outputs);
+    const auto epilogue=fuse_output?find_matrix_epilogue(p):MatrixEpilogue{};
+    const bool fused=epilogue.matrix!=invalid_node;
+    const auto used=p.graph.live(fused?epilogue.roots:p.outputs);
     const auto& nodes=p.graph.nodes();
     ScalarSourceStats stats;
     auto v=[](Index i) { return "v"+std::to_string(i); };
@@ -327,6 +396,35 @@ static void )"<<name<<R"(_dense_product(const double* a,const double* b,double* 
 #pragma GCC ivdep
 #endif
             for (std::size_t j=0;j<Cols;++j) row[j]+=x*b[k*Cols+j];
+        }
+    }
+}
+)";
+    if (fused) out<<R"(
+template<std::size_t Rows, std::size_t Inner, std::size_t Cols,
+         bool Add, bool Scale, bool Accumulate>
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+static void )"<<name<<R"(_dense_output(const double* a,const double* b,
+                          const double* extra,double scale,double* out) {
+    for (std::size_t i=0;i<Rows;++i) {
+        alignas(64) double row[Cols];
+        for (std::size_t j=0;j<Cols;++j) row[j]=a[i*Inner]*b[j];
+        for (std::size_t k=1;k<Inner;++k) {
+            const double x=a[i*Inner+k];
+            for (std::size_t j=0;j<Cols;++j) row[j]+=x*b[k*Cols+j];
+        }
+        // Only a row of the dense product exists at any time. The final
+        // scalar factor and optional addition are evaluated in output order.
+        for (std::size_t j=0;j<Cols;++j) {
+            double value=row[j];
+            if constexpr (Add) value+=extra[i*Cols+j];
+            if constexpr (Scale) value*=scale;
+            if constexpr (Accumulate) out[i*Cols+j]+=value;
+            else out[i*Cols+j]=value;
         }
     }
 }
@@ -373,7 +471,42 @@ static void )"<<name<<R"(_dense_product(const double* a,const double* b,double* 
         }
         out<<";\n";
     }
-    for (Index i=0;i<p.outputs.size();++i) for (Index j=0;j<p.outputs[i].size();++j) {
+    if (fused) {
+        const auto& m=p.graph.matrices()[epilogue.matrix];
+        Index rows=m.rows,cols=m.cols;
+        auto left=m.left,right=m.right;
+        if (epilogue.transpose) {
+            // (A B)^T = B^T A^T: write the destination in contiguous order
+            // without materializing either product or a result transpose.
+            rows=m.cols;cols=m.rows;
+            left.resize(rows*m.inner);right.resize(m.inner*cols);
+            for (Index i=0;i<rows;++i) for (Index j=0;j<m.inner;++j)
+                left[i*m.inner+j]=m.right[j*m.cols+i];
+            for (Index i=0;i<m.inner;++i) for (Index j=0;j<cols;++j)
+                right[i*cols+j]=m.left[j*m.inner+i];
+        }
+        const auto array=[&](const std::string& label,const std::vector<Index>& values) {
+            out<<"    alignas(64) const double "<<label<<"[] = {";
+            for (Index j=0;j<values.size();++j)
+                out<<(j?", ":"")<<(values[j]==invalid_node?"0.0":v(values[j]));
+            out<<"};\n";
+        };
+        array("final_a",left);
+        array("final_b",right);
+        const bool add=std::any_of(epilogue.extra.begin(),epilogue.extra.end(),
+                                   [](Index i) { return i!=invalid_node; });
+        const bool scale=epilogue.scale!=invalid_node;
+        if (add) array("final_extra",epilogue.extra);
+        out<<"    "<<name<<"_dense_output<"<<rows<<", "<<m.inner<<", "<<cols
+           <<", "<<(add?"true":"false")<<", "<<(scale?"true":"false")
+           <<", "<<(accumulate?"true":"false")<<">(final_a, final_b, "
+           <<(add?"final_extra":"nullptr")<<", "<<(scale?v(epilogue.scale):"1.0")<<", out0);\n";
+        ++stats.matrix_products;
+        ++stats.fused_epilogues;
+        stats.matrix_arithmetic+=rows*cols*(2*m.inner-1);
+        stats.epilogue_arithmetic+=rows*cols*(Index(add)+Index(scale));
+        stats.stores+=rows*cols;
+    } else for (Index i=0;i<p.outputs.size();++i) for (Index j=0;j<p.outputs[i].size();++j) {
         out<<"    out"<<i<<"["<<j<<"] "<<(accumulate?"+=":"=")<<" "<<v(p.outputs[i][j])<<";\n";
         ++stats.stores;
     }
