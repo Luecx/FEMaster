@@ -12,18 +12,23 @@
 namespace fem::tensor_expression::detail {
 
 // Experimental source backend. Each primitive is a single SSA node;
-// recipes and tensor storage are used only during lowering, never in the
-// generated numerical function.
+// recipes and tensor storage are used only during lowering in flat mode.
+// Hybrid mode retains proven dense matrix products as separate kernels.
 class ScalarGraph {
 public:
-    enum class Op { input, constant, add, multiply, divide, negate, sin, cos, exp, sqrt };
+    enum class Op { input, constant, add, multiply, divide, negate, sin, cos, exp, sqrt, matrix_entry };
     struct Node {
         Op op;
         Index a,b;
         double value;
     };
+    struct MatrixProduct {
+        Index rows,inner,cols;
+        std::vector<Index> left,right;
+    };
 private:
     std::vector<Node> nodes_;
+    std::vector<MatrixProduct> matrices_;
     std::map<std::tuple<Op,Index,Index,std::uint64_t>,Index> unique_;
 public:
     Index make(Op op,Index a=0,Index b=0,double value=0.) {
@@ -45,6 +50,16 @@ public:
         return mul(constant(s),a);
     }
     const auto& nodes() const { return nodes_; }
+    const auto& matrices() const { return matrices_; }
+
+    std::vector<Index> matrix_product(MatrixProduct product) {
+        const Index id=matrices_.size();
+        const Index count=product.rows*product.cols;
+        matrices_.push_back(std::move(product));
+        std::vector<Index> result;
+        for (Index i=0;i<count;++i) result.push_back(make(Op::matrix_entry,id,i));
+        return result;
+    }
 
     // Only demanded nodes appear in the generated function.
     std::vector<bool> live(const std::vector<std::vector<Index>>& outputs) const {
@@ -53,6 +68,12 @@ public:
         for (Index i=nodes_.size();i-- > 0;) if (used[i]) {
             const auto& n=nodes_[i];
             if (n.op==Op::input || n.op==Op::constant) continue;
+            if (n.op==Op::matrix_entry) {
+                const auto& m=matrices_[n.a];
+                for (auto v:m.left) used[v]=true;
+                for (auto v:m.right) used[v]=true;
+                continue;
+            }
             used[n.a]=true;
             if (n.op==Op::add || n.op==Op::multiply || n.op==Op::divide)
                 used[n.b]=true;
@@ -74,7 +95,7 @@ struct ScalarProgram {
 // into separate nodes and apply global primitive CSE. No algebraic expansion
 // or reassociation of the existing summation order is needed.
 template<class Definition>
-ScalarProgram lower_scalar() {
+ScalarProgram lower_scalar(bool hybrid=false) {
     static constexpr auto plan=make_plan<Definition>();
     static constexpr auto sparse=make_sparse_plan<Definition>();
     ScalarProgram result;
@@ -138,6 +159,48 @@ ScalarProgram lower_scalar() {
                 }
             }
         }
+        // A dense primal product is cheaper to execute as a small matrix
+        // kernel than as hundreds of individually scheduled scalar sums.
+        // Match every sparse recipe before replacing it: any structural zero,
+        // repeated coefficient product, scale or partial demand falls back.
+        if (hybrid && node.op==Operation::matmul && node.axes.rank==0 &&
+            node.left.rank==2 && node.right.rank==2 &&
+            layout.recipe_count==node.shape.size()) {
+            const Index rows=node.left.dims[0],inner=node.left.dims[1],cols=node.right.dims[1];
+            if (rows*inner*cols>=256 && cols>=4) {
+                const auto a=plan.graph.child(id,0),b=plan.graph.child(id,1);
+                const auto entry=[&](NodeId cid,Index j) {
+                    return sparse.components[plan.offset[cid]+j];
+                };
+                bool dense=true;
+                for (Index r=0;r<rows && dense;++r) for (Index c=0;c<cols && dense;++c) {
+                    const auto recipe=sparse.recipes[layout.first_recipe+r*cols+c];
+                    const auto dst=entry(id,r*cols+c);
+                    dense=!dst.fixed() && dst.slot==recipe.destination &&
+                          recipe.constant==0. && recipe.term_count==inner;
+                    for (Index k=0;k<inner && dense;++k) {
+                        auto x=entry(a,r*inner+k),y=entry(b,k*cols+c);
+                        if (x.fixed() || y.fixed()) { dense=false;break; }
+                        if (x.slot>y.slot) std::swap(x,y);
+                        bool found=false;
+                        for (Index t=0;t<recipe.term_count;++t) {
+                            const auto term=sparse.terms[recipe.first_term+t];
+                            found|=term.a==x.slot && term.b==y.slot && term.scale==1.;
+                        }
+                        dense&=found;
+                    }
+                }
+                if (dense) {
+                    ScalarGraph::MatrixProduct product{rows,inner,cols,{},{}};
+                    for (Index j=0;j<rows*inner;++j) product.left.push_back(component(a,j));
+                    for (Index j=0;j<inner*cols;++j) product.right.push_back(component(b,j));
+                    const auto values=g.matrix_product(std::move(product));
+                    for (Index j=0;j<values.size();++j)
+                        slots[entry(id,j).slot]=values[j];
+                    continue;
+                }
+            }
+        }
         // Only fully populated primal matrix products with neighboring
         // coefficients in the same row. Do not mix sparse derivative recipes.
         const bool dense_matmul=node.op==Operation::matmul &&
@@ -180,6 +243,12 @@ inline std::vector<Index> scalar_schedule(const ScalarProgram& p,bool scheduled)
     const auto ready=[&](Index i) {
         const auto& n=nodes[i];
         if (n.op==Op::input || n.op==Op::constant) return true;
+        if (n.op==Op::matrix_entry) {
+            const auto& m=p.graph.matrices()[n.a];
+            for (auto v:m.left) if (!emitted[v]) return false;
+            for (auto v:m.right) if (!emitted[v]) return false;
+            return true;
+        }
         if (!emitted[n.a]) return false;
         return (n.op!=Op::add && n.op!=Op::multiply && n.op!=Op::divide)
             || emitted[n.b];
@@ -222,6 +291,7 @@ inline std::vector<Index> scalar_schedule(const ScalarProgram& p,bool scheduled)
 
 struct ScalarSourceStats {
     Index nodes=0,loads=0,constants=0,arithmetic=0,stores=0;
+    Index matrix_products=0,matrix_arithmetic=0;
 };
 
 // Generate ordinary C++ with one const double for each live scalar node,
@@ -233,16 +303,63 @@ inline ScalarSourceStats emit_scalar_cpp(std::ostream& out,const ScalarProgram& 
     const auto& nodes=p.graph.nodes();
     ScalarSourceStats stats;
     auto v=[](Index i) { return "v"+std::to_string(i); };
+    if (!p.graph.matrices().empty()) out<<R"(
+template<std::size_t Rows, std::size_t Inner, std::size_t Cols>
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+static void )"<<name<<R"(_dense_product(const double* a,const double* b,double* c) {
+    // All three arrays are distinct and 64-byte aligned. The SIMD
+    // dimension is the contiguous column index, never an integration point.
+#if defined(__GNUC__) || defined(__clang__)
+    a=static_cast<const double*>(__builtin_assume_aligned(a,64));
+    b=static_cast<const double*>(__builtin_assume_aligned(b,64));
+    c=static_cast<double*>(__builtin_assume_aligned(c,64));
+#endif
+    for (std::size_t i=0;i<Rows;++i) {
+        auto* row=c+i*Cols;
+        for (std::size_t j=0;j<Cols;++j) row[j]=a[i*Inner]*b[j];
+        for (std::size_t k=1;k<Inner;++k) {
+            const double x=a[i*Inner+k];
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC ivdep
+#endif
+            for (std::size_t j=0;j<Cols;++j) row[j]+=x*b[k*Cols+j];
+        }
+    }
+}
+)";
     out<<"static void "<<name<<"(";
     for (Index i=0;i<p.inputs;++i) out<<(i?", ":"")<<"const double* in"<<i;
     for (Index i=0;i<p.outputs.size();++i) out<<(p.inputs||i?", ":"")<<"double* out"<<i;
     out<<") {\n";
     out<<std::setprecision(std::numeric_limits<double>::max_digits10)<<std::showpoint;
+    std::vector<bool> emitted_matrices(p.graph.matrices().size());
     for (Index i:scalar_schedule(p,scheduled)) if (used[i]) {
         const auto& n=nodes[i];
         ++stats.nodes;
+        if (n.op==Op::matrix_entry && !emitted_matrices[n.a]) {
+            const auto& m=p.graph.matrices()[n.a];
+            const auto prefix="m"+std::to_string(n.a);
+            const auto array=[&](const std::string& name,const std::vector<Index>& values) {
+                out<<"    alignas(64) const double "<<name<<"[] = {";
+                for (Index j=0;j<values.size();++j) out<<(j?", ":"")<<v(values[j]);
+                out<<"};\n";
+            };
+            array(prefix+"a",m.left);
+            array(prefix+"b",m.right);
+            out<<"    alignas(64) double "<<prefix<<"["<<m.rows*m.cols<<"];\n"
+               <<"    "<<name<<"_dense_product<"<<m.rows<<", "<<m.inner<<", "<<m.cols<<">("
+               <<prefix<<"a, "<<prefix<<"b, "<<prefix<<");\n";
+            emitted_matrices[n.a]=true;
+            ++stats.matrix_products;
+            stats.matrix_arithmetic+=m.rows*m.cols*(2*m.inner-1);
+        }
         out<<"    const double "<<v(i)<<" = ";
         switch (n.op) {
+        case Op::matrix_entry: out<<"m"<<n.a<<"["<<n.b<<"]";break;
         case Op::input: out<<"in"<<n.a<<"["<<n.b<<"]";++stats.loads;break;
         case Op::constant: out<<n.value;++stats.constants;break;
         case Op::add: out<<v(n.a)<<" + "<<v(n.b);++stats.arithmetic;break;

@@ -35,6 +35,11 @@ std::size_t ssa_stores();
 void ssa_scheduled(const Case&,Stiffness&);
 void ssa_scheduled_ip(const Case&,const std::array<double,3>&,Stiffness&);
 std::size_t ssa_schedule_groups();
+void ssa_hybrid(const Case&,Stiffness&);
+void ssa_hybrid_ip(const Case&,const std::array<double,3>&,Stiffness&);
+std::size_t hybrid_products();
+std::size_t hybrid_scalar_arithmetic();
+std::size_t hybrid_matrix_arithmetic();
 
 std::size_t graph_nodes();
 std::size_t storage_bytes();

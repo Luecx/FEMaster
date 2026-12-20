@@ -618,10 +618,16 @@ add_custom_command(OUTPUT "${_solid_ssa_scheduled_cpp}"
     COMMAND $<TARGET_FILE:expression_solid_full_codegen> "${_solid_ssa_scheduled_cpp}" --scheduled
     DEPENDS expression_solid_full_codegen
     VERBATIM)
+set(_solid_ssa_hybrid_cpp "${CMAKE_CURRENT_BINARY_DIR}/solid_full_hybrid.cpp")
+add_custom_command(OUTPUT "${_solid_ssa_hybrid_cpp}"
+    COMMAND $<TARGET_FILE:expression_solid_full_codegen> "${_solid_ssa_hybrid_cpp}" --hybrid
+    DEPENDS expression_solid_full_codegen
+    VERBATIM)
 add_executable(expression_solid_full_ssa EXCLUDE_FROM_ALL
     expression/benchmark/solid_full_compare.cpp
     "${_solid_ssa_cpp}"
     "${_solid_ssa_scheduled_cpp}"
+    "${_solid_ssa_hybrid_cpp}"
     $<TARGET_OBJECTS:expression_solid_full_kernel>)
 target_compile_features(expression_solid_full_ssa PRIVATE cxx_std_20)
 target_include_directories(expression_solid_full_ssa PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark")

@@ -179,3 +179,18 @@ arithmetic dependencies and each dot product's summation order. Sparse
 derivative contractions remain unchanged. This is a scheduling experiment
 for automatic SLP vectorization, with no explicit SIMD or new numerical
 algorithm. Both source variants are checked independently.
+
+The target additionally compares `expression_ssa_hybrid` (generated source:
+`build-bench/solid_full_hybrid.cpp`). The hybrid source backend retains a
+primal matrix product only when it has at least 256 scalar multiplications,
+at least four columns, and **every** coefficient recipe matches a full dense
+dot product without fixed coefficients, merged terms or partial demand.
+Everything else uses the existing sparse scalar SSA lowering. In C3D8 the
+two selected products are C*B (6x6 times 6x24) and B^T*(C*B) (24x6 times 6x24).
+The emitted fixed-size row-major matrix kernels operate on aligned local
+arrays, vectorizing across contiguous columns within one integration point.
+No IP batching, material symmetry assumption, runtime graph or external
+workspace is introduced. This is a conservative experimental threshold, not
+an architecture-specific cost model; matrix dot product summation order may
+differ from scalar SSA. The benchmark reports scalar and matrix arithmetic
+separately and independently validates this path.
