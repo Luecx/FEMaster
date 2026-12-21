@@ -95,29 +95,13 @@ void Model::initialize_material_state(Field& state) const {
         // Resolve each element-local integration/material point to its global
         // row. The section decides which material owns every material point.
         for (Index mp = 0; mp < element->num_mp_per_ip(); ++mp) {
-            const auto material = element->_section->material_at(mp);
-            if (!material || !material->has_elasticity()) {
-                continue;
-            }
-
-            const auto& elasticity = material->elasticity();
-            const Index state_size = elasticity->state_size();
-            if (state_size == 0) {
-                continue;
-            }
-
-            logging::error(state_size <= state.components,
-                "Material state size ", state_size,
-                " exceeds field width ", state.components,
-                " for element ", element->label());
-
             for (Index ip = 0; ip < element->num_ip(); ++ip) {
                 const Index row = element->mp_index(ip, mp);
                 logging::error(row >= 0 && row < state.rows,
                     "Material point row ", row,
                     " is out of range for element ", element->label());
 
-                elasticity->initialize_state(state.data() + row * state.components);
+                element->_section->initialize_material_state(mp, state.data() + row * state.components);
             }
         }
     }

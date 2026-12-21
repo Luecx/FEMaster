@@ -21,7 +21,6 @@
 #include "../../continuum/strain/strain_green_lagrange.h"
 #include "../../continuum/stress/stress_cauchy.h"
 #include "../../core/logging.h"
-#include "../../material/isotropic_j2_elasticity.h"
 #include "../../math/extrapolate.h"
 #include "../../math/vec_util.h"
 
@@ -38,23 +37,17 @@ Precision FRTShell<N>::thermal_strain_at(
     Precision    r,
     Precision    s
 ) const {
-    // Sections guarantee one common expansion law for all material points.
-    const auto material = this->get_section()->material_at(0);
-    if (!temperature_field || !material || !material->has_thermal_expansion()) {
-        return Precision(0);
-    }
+    if (!temperature_field) return Precision(0);
 
-    const Precision zero  = material->get_thermal_zero_temperature();
-    const Precision alpha = material->get_thermal_expansion();
-    const VecN shape      = shape_function(r, s);
-
-    Precision free_strain = Precision(0);
+    // temperature interpolated at (r, s)
+    const VecN shape       = shape_function(r, s);
+    Precision  temperature = Precision(0);
     for (Index node = 0; node < num_nodes; ++node) {
-        const Precision temperature = (*temperature_field)(this->node_ids[node], 0);
-        free_strain += shape(node) * alpha * (temperature - zero);
+        temperature += shape(node) * (*temperature_field)(this->node_ids[node], 0);
     }
 
-    return free_strain;
+    // sections guarantee one common expansion law for all material points
+    return this->get_section()->thermal_strain(temperature);
 }
 
 /**
@@ -504,13 +497,7 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
     const Index         material_points = this->num_mp_per_ip();
 
     // Layered sections may combine J2 and elastic material points.
-    bool has_j2 = false;
-    for (Index mp = 0; mp < material_points; ++mp) {
-        const auto mp_material = section->material_at(mp);
-        has_j2 |= mp_material && mp_material->has_elasticity()
-               && mp_material->elasticity()->template as<material::IsotropicJ2Elasticity>() != nullptr;
-    }
-    if (!has_j2) return false;
+    if (!section->has_plasticity()) return false;
 
     const RowMatrix ip_rst    = this->stress_strain_ip_rst();
     RowMatrix ip_peeq         = RowMatrix::Zero(ip_rst.rows(), 1);
@@ -518,21 +505,15 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
     // A virgin J2 shell has zero accumulated plastic strain before nonlinear
     // state storage has been expanded to the constitutive state width.
     const auto& state = this->_model_data->material_state_old;
-    if (state) {
+    if (state && state->components >= section->material_state_size()) {
         // Reduce the through-thickness history to its maximum at each in-plane IP.
         for (Index ip = 0; ip < ip_rst.rows(); ++ip) {
             Precision maximum = Precision(0);
 
             for (Index mp = 0; mp < material_points; ++mp) {
-                const auto mp_material = section->material_at(mp);
-                const auto* j2 = mp_material && mp_material->has_elasticity()
-                    ? mp_material->elasticity()->template as<material::IsotropicJ2Elasticity>()
-                    : nullptr;
-                if (!j2 || state->components < j2->state_size()) continue;
-
-                const Index state_row = this->mp_index(ip, mp);
+                const Index      state_row = this->mp_index(ip, mp);
                 const Precision* old_state = &(*state)(state_row, 0);
-                maximum = std::max(maximum, j2->equivalent_plastic_strain(old_state));
+                maximum = std::max(maximum, section->equivalent_plastic_strain(mp, old_state));
             }
 
             ip_peeq(ip, 0) = maximum;

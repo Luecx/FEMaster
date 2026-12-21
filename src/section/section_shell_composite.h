@@ -91,10 +91,11 @@ struct CompositeShellSection : ShellSection {
                              const Mat3&               rotation,
                              const Vec3&               translation) const override;
 
-    // Layer-wise material point lookup, state width and thickness-averaged density
-    [[nodiscard]] material::Material::Ptr material_at(Index mp) const override;
-    [[nodiscard]] Index                   material_state_size() const override;
-    [[nodiscard]] Precision               density() const override;
+    // Largest state width of all layers, plastic history in any layer and
+    // thickness-averaged density
+    [[nodiscard]] Index     material_state_size() const override;
+    [[nodiscard]] bool      has_plasticity     () const override;
+    [[nodiscard]] Precision density            () const override;
 
     // Sum of the Simpson points of all layers
     [[nodiscard]] Index num_mp_per_ip() const override { return num_mp_; }
@@ -103,6 +104,9 @@ struct CompositeShellSection : ShellSection {
 
 private:
     Index num_mp_ = 0;
+
+    // Material of the layer containing the material point mp
+    [[nodiscard]] material::Material::Ptr material_at(Index mp) const override;
 };
 
 } // namespace fem

@@ -52,12 +52,20 @@ struct Section : public fem::Printable, public Castable, public Indexable<Sectio
     // virtual destructor for deletion through the base pointer
     virtual ~Section() = default;
 
-    // Material evaluated at the element-local material point mp of every
-    // integration point. Single-material sections use material_ everywhere.
-    virtual material::Material::Ptr material_at(Index mp) const {
-        (void) mp;
-        return material_;
-    }
+    // Writes the reference constitutive state of material point mp into state.
+    // Material points without history leave the state untouched.
+    virtual void initialize_material_state(Index mp, Precision* state) const;
+
+    // Accumulated equivalent plastic strain stored in the state of material
+    // point mp. Zero for material points without plastic history.
+    virtual Precision equivalent_plastic_strain(Index mp, const Precision* state) const;
+
+    // True if any material point of the section stores plastic history
+    virtual bool has_plasticity() const;
+
+    // Free thermal strain alpha * (T - T0) at temperature T. Zero without thermal
+    // expansion. Sections with several materials must share one expansion law.
+    virtual Precision thermal_strain(Precision temperature) const;
 
     // Largest constitutive state width required by any material point of this
     // section. Sizes the model-wide ELEMENT_MP state field.
@@ -83,6 +91,11 @@ struct Section : public fem::Printable, public Castable, public Indexable<Sectio
     // Builds a compact one-line summary for short output and debugging. Contains
     // the section type, material, region and type-specific properties.
     std::string str() const override = 0;
+
+protected:
+    // Material owning the element-local material point mp. Single-material
+    // sections use material_ everywhere, layered sections resolve the layer.
+    virtual material::Material::Ptr material_at(Index mp) const;
 };
 
 } // namespace fem

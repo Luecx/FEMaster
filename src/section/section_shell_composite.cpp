@@ -22,6 +22,7 @@
 #include "../continuum/strain/strain_green_lagrange.h"
 #include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
+#include "../material/isotropic_j2_elasticity.h"
 
 #include <Eigen/LU>
 
@@ -304,6 +305,15 @@ CauchyStress CompositeShellSection::recover_stress(
     return CauchyStress(sigma).transformed(Mat3::Identity(), output_basis_global);
 }
 
+/**
+ * @brief Returns the material of the layer containing one material point.
+ *
+ * Material points are enumerated layer by layer from the bottom surface, so the
+ * layer is found by accumulating the point counts of all layers below.
+ *
+ * @param mp Element-local material point index.
+ * @return material::Material::Ptr Layer material, nullptr if mp is out of range.
+ */
 material::Material::Ptr CompositeShellSection::material_at(Index mp) const {
     Index first_mp = 0;
     for (const Layer& layer : layers_) {
@@ -324,6 +334,20 @@ Index CompositeShellSection::material_state_size() const {
         maximum_size = std::max(maximum_size, layer.material->elasticity()->state_size());
     }
     return maximum_size;
+}
+
+/**
+ * @brief Checks whether any layer stores plastic history.
+ *
+ * Layers may combine J2 and elastic materials, so every layer is checked.
+ *
+ * @return bool True if at least one layer uses J2 plasticity.
+ */
+bool CompositeShellSection::has_plasticity() const {
+    for (const Layer& layer : layers_) {
+        if (layer.material->elasticity()->as<material::IsotropicJ2Elasticity>()) return true;
+    }
+    return false;
 }
 
 /**
