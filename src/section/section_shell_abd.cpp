@@ -127,24 +127,12 @@ void ABDShellSection::evaluate(
     (void) new_material_state;
     (void) material_state_stride;
 
-    // Without an orientation the prescribed matrices already act in the
-    // geometric shell basis. Otherwise construct the projected section basis.
-    const Mat3 section_basis_global = orientation_
-        ? stress_basis(position_reference, shell_basis_global)
-        : shell_basis_global;
-
-    // Express the section in-plane axes in geometric shell coordinates:
-    //
-    //     R = Q_shell^T Q_section.
-    //
-    // This rotation maps generalized shell-basis strain components into the
-    // section basis used by the prescribed stiffness matrices.
-    const Mat2 section_axes_in_shell =
-        shell_basis_global.template block<3, 2>(0, 0).transpose()
-        * section_basis_global.template block<3, 2>(0, 0);
+    // Rotation from the geometric shell axes into the section axes of the
+    // prescribed stiffness matrices; identity without an orientation
+    const Mat2 shell_to_section = section_rotation(position_reference, shell_basis_global);
 
     const Mat8 strain_shell_to_section =
-        ShellGeneralizedStrain::transformation(section_axes_in_shell);
+        ShellGeneralizedStrain::transformation(shell_to_section);
 
     const ShellGeneralizedStrain strain_section(
         strain_shell_to_section * strain_shell.values()
@@ -175,7 +163,7 @@ void ABDShellSection::evaluate(
 
     // Physical resultants use a stress-type component transformation. The
     // transpose expresses the geometric shell axes in section coordinates.
-    const Mat2 shell_axes_in_section = section_axes_in_shell.transpose();
+    const Mat2 shell_axes_in_section = shell_to_section.transpose();
     const Mat8 resultants_section_to_shell =
         ShellStressResultants::transformation(shell_axes_in_section);
 

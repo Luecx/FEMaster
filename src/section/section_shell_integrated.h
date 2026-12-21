@@ -79,6 +79,7 @@ struct IntegratedShellSection : ShellSection {
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_shell,
+        Precision                     thermal_strain,
         const Precision*              old_material_state,
         Index                         material_state_stride
     ) const override;

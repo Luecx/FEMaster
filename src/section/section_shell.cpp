@@ -128,6 +128,54 @@ Mat3 ShellSection::stress_basis(
     return basis;
 }
 
+/**
+ * @brief Returns the in-plane rotation from the geometric shell axes to the section axes.
+ *
+ * Every shell element supplies its strain in the orthonormal geometric shell
+ * basis Q_shell = [g1, g2, n], which follows the element parametrization and
+ * therefore differs from element to element. Material laws, prescribed ABD
+ * matrices and layer angles are defined in the section basis
+ * Q_section = [s1, s2, n] instead. Both bases share the shell normal n, so they
+ * differ only by a rotation about n.
+ *
+ * The rotation is expressed by the in-plane blocks of both bases,
+ *
+ *     R = Q_shell[:, 0:2]^T Q_section[:, 0:2],    R_ij = g_i . s_j.
+ *
+ * Column j of R holds the section axis s_j in shell coordinates. Passed to
+ * ShellGeneralizedStrain::transformation(R) or transformed(R), it maps
+ * generalized strain components from shell into section axes; R^T maps
+ * resultants and tangents back. Since both blocks are orthonormal and share
+ * the normal, R is a proper 2x2 rotation, R^T R = I and det R = 1.
+ *
+ * Without an orientation the section basis is the shell basis itself and R is
+ * the identity. stress_basis() is not used in that case, because it returns
+ * the global Cartesian basis for stress output, not the shell basis.
+ *
+ * Composite sections append the ply rotation on the right, R * R_ply, to reach
+ * the axes of an individual layer.
+ *
+ * @param position_reference Physical reference position of the shell point.
+ * @param shell_basis_global Orthonormal geometric shell basis in global coordinates.
+ * @return In-plane rotation R from shell to section axes.
+ */
+Mat2 ShellSection::section_rotation(
+    const Vec3& position_reference,
+    const Mat3& shell_basis_global
+) const {
+    // Without an orientation the section axes are the geometric shell axes
+    if (!orientation_) {
+        return Mat2::Identity();
+    }
+
+    // Projected orientation axes completed with the shell normal
+    const Mat3 section_basis_global = stress_basis(position_reference, shell_basis_global);
+
+    // R_ij = g_i . s_j from the in-plane blocks of both bases
+    return shell_basis_global.template block<3, 2>(0, 0).transpose()
+         * section_basis_global.template block<3, 2>(0, 0);
+}
+
 void ShellSection::info() {
     // All concrete sections share these model associations and orientation data.
     logging::info(true, "ShellSection:");
@@ -153,23 +201,28 @@ std::string ShellSection::str() const {
 }
 
 /**
- * @brief Returns the reference thickness as the current shell thickness.
+ * @brief Returns the thermally expanded reference thickness as the current shell thickness.
  *
  * Sections without a through-thickness material law, such as the ABD section,
- * provide no constitutive thickness strain. Their thickness therefore remains
- * the reference value for every deformation state.
+ * provide no mechanical thickness strain. Only the isotropic free thermal
+ * expansion changes their thickness. With the thermal Green-Lagrange strain
+ * E_th = eps_th I, the free normal stretch is
+ *
+ *     lambda_th = sqrt(1 + 2 eps_th).
  *
  * @param position_reference    Physical reference position of the shell point.
  * @param shell_basis_global    Geometric shell basis in global coordinates.
  * @param strain_shell          Mechanical generalized strain in the geometric shell basis.
+ * @param thermal_strain        Isotropic free thermal strain alpha * (T - T0).
  * @param old_material_state    First committed through-thickness state row.
  * @param material_state_stride Scalar distance between consecutive state rows.
- * @return Reference shell thickness.
+ * @return Thermally expanded reference shell thickness.
  */
 Precision ShellSection::current_thickness(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_shell,
+    Precision                     thermal_strain,
     const Precision*              old_material_state,
     Index                         material_state_stride
 ) const {
@@ -179,7 +232,8 @@ Precision ShellSection::current_thickness(
     (void) old_material_state;
     (void) material_state_stride;
 
-    return thickness_;
+    // Free normal stretch of the isotropic thermal expansion
+    return thickness_ * std::sqrt(Precision(1) + Precision(2) * thermal_strain);
 }
 
 /**
@@ -197,22 +251,36 @@ Precision ShellSection::current_thickness(
  * Unlike the fibre stretch sqrt(C33), this measure excludes the tilt caused by
  * transverse shear and equals the normal thickness of the deformed layer.
  *
- * @param elasticity Elastic law of the material point.
- * @param strain     Green-Lagrange strain in material axes; E_zz is a start value.
- * @param old_state  Committed material-point history row.
+ * The material law only sees the mechanical strain. Shell elements remove the
+ * isotropic free thermal strain eps_th I additively from the Green-Lagrange
+ * strain, so the total strain that defines the metric is
+ *
+ *     E = E_mech + eps_th I,
+ *
+ * which includes the free thermal expansion of the thickness. A freely
+ * expanding point with E_mech = 0 thus yields lambda_n = sqrt(1 + 2 eps_th).
+ *
+ * @param elasticity     Elastic law of the material point.
+ * @param strain         Mechanical Green-Lagrange strain in material axes; E_zz is a start value.
+ * @param thermal_strain Isotropic free thermal strain alpha * (T - T0).
+ * @param old_state      Committed material-point history row.
  * @return Current normal stretch lambda_n.
  */
 Precision ShellSection::normal_stretch(
     const material::Elasticity& elasticity,
     const GreenLagrangeStrain&  strain,
+    Precision                   thermal_strain,
     const Precision*            old_state
 ) {
-    // Solve S33 = 0 for the thickness strain without writing history
+    // Solve S33 = 0 for the mechanical thickness strain without writing history
     PK2Stress                 stress;
     const GreenLagrangeStrain solved = elasticity.evaluate_plane_stress(strain, old_state, nullptr, stress);
 
+    // Total strain with the isotropic free thermal expansion
+    const GreenLagrangeStrain total(Mat3(solved.tensor() + thermal_strain * Mat3::Identity()));
+
     // Normal component of the inverse metric, (C^-1)_33 = N . C^-1 N
-    const Precision inverse_normal = solved.right_cauchy_green().inverse()(2, 2);
+    const Precision inverse_normal = total.right_cauchy_green().inverse()(2, 2);
 
     logging::error(inverse_normal > Precision(0) && std::isfinite(inverse_normal),
         "ShellSection: invalid metric during thickness recovery");

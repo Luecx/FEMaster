@@ -557,7 +557,8 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
  *
  *     epsilon_mech = epsilon(q) - epsilon_th(T).
  *
- * The free thermal expansion of the thickness is therefore not included.
+ * The free thermal strain is passed separately, so the section adds the free
+ * thermal expansion of the thickness back to the solved mechanical response.
  * Extrapolation to the nodes is performed by the model with the shared
  * in-plane recovery operator.
  *
@@ -589,8 +590,10 @@ void FRTShell<N>::compute_thickness(
         const ReferencePoint& point = points[ip];
 
         // Remove the free thermal strain to obtain the mechanical strain
+        const Precision thermal_strain = thermal_strain_at(temperature, point.r, point.s);
+
         Vec8 strain = data.ip_strain[ip];
-        strain -= thermal_generalized_strain(point, thermal_strain_at(temperature, point.r, point.s));
+        strain -= thermal_generalized_strain(point, thermal_strain);
 
         const Precision* old_state = &(*state)(this->mp_index(ip, 0), 0);
 
@@ -598,6 +601,7 @@ void FRTShell<N>::compute_thickness(
             reference_position(point.r, point.s),
             point.basis,
             ShellGeneralizedStrain(strain),
+            thermal_strain,
             old_state,
             state->components
         );
