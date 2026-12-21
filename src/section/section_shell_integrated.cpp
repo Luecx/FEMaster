@@ -303,6 +303,62 @@ CauchyStress IntegratedShellSection::recover_stress(
     return CauchyStress(sigma).transformed(Mat3::Identity(), output_basis_global);
 }
 
+/**
+ * Recovers the current normal shell thickness at one shell integration point.
+ *
+ * The mechanical generalized strain is rotated into the material section basis
+ * and reconstructed at the five Simpson points of evaluate(). Each point solves
+ * the plane-stress condition with its committed history and returns its current
+ * normal stretch lambda_n(z). The current thickness is the integral over the
+ * reference thickness,
+ *
+ *     h = int_{-h0/2}^{h0/2} lambda_n(z) dz,
+ *
+ * evaluated with the same composite Simpson rule.
+ *
+ * @param position_reference    Physical reference position of the shell point.
+ * @param shell_basis_global    Geometric shell basis in global coordinates.
+ * @param strain_shell          Mechanical generalized strain in the geometric shell basis.
+ * @param old_material_state    First of the five committed through-thickness state rows.
+ * @param material_state_stride Scalar distance between consecutive state rows.
+ * @return Current normal shell thickness.
+ */
+Precision IntegratedShellSection::current_thickness(
+    const Vec3&                   position_reference,
+    const Mat3&                   shell_basis_global,
+    const ShellGeneralizedStrain& strain_shell,
+    const Precision*              old_material_state,
+    Index                         material_state_stride
+) const {
+    logging::error(material_ && material_->has_elasticity(),
+        "IntegratedShellSection requires a material with elasticity");
+
+    // Material section axes in shell coordinates, as used by evaluate()
+    const Mat3 section_basis_global = orientation_
+        ? stress_basis(position_reference, shell_basis_global)
+        : shell_basis_global;
+
+    const Mat2 section_axes_in_shell =
+        shell_basis_global.template block<3, 2>(0, 0).transpose()
+        * section_basis_global.template block<3, 2>(0, 0);
+
+    const ShellGeneralizedStrain strain_section = strain_shell.transformed(section_axes_in_shell);
+
+    // Integrate the normal stretch over the reference thickness
+    Precision thickness = Precision(0);
+
+    for (Index mp = 0; mp < 5; ++mp) {
+        const Precision z = Precision(0.5) * thickness_ * simpson_points[mp];
+        const Precision w = Precision(0.5) * thickness_ * simpson_weights[mp];
+
+        const Precision* old_state = old_material_state + mp * material_state_stride;
+
+        thickness += w * normal_stretch(*material_->elasticity(), strain_section.at_thickness(z), old_state);
+    }
+
+    return thickness;
+}
+
 // Copies the section for one compiled instance; the copy keeps the section id
 Section::Ptr IntegratedShellSection::instantiate(model::ElementRegion::Ptr region,
                                                  const Mat3&               rotation,

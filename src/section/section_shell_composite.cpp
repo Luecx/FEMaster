@@ -22,6 +22,7 @@
 #include "../continuum/strain/strain_green_lagrange.h"
 #include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
+#include "../material/lamina_elasticity.h"
 
 #include <Eigen/LU>
 
@@ -356,6 +357,88 @@ void CompositeShellSection::info() {
                             ", points=", layer.points,
                             layer.name.empty() ? "" : ", name=", layer.name);
     }
+}
+
+/**
+ * Recovers the current normal shell thickness at one shell integration point.
+ *
+ * Each layer rotates the mechanical generalized strain into its layer axes and
+ * integrates the current normal stretch lambda_n(z) over its reference
+ * thickness with the composite Simpson rule of evaluate(). Every layer point
+ * solves the plane-stress condition with its committed history.
+ *
+ * LAMINA layers carry only a synthetic, uncoupled thickness stiffness. Their
+ * thickness strain is not identified by the material data, so these layers
+ * keep their reference thickness.
+ *
+ * @param position_reference    Physical reference position of the shell point.
+ * @param shell_basis_global    Geometric shell basis in global coordinates.
+ * @param strain_shell          Mechanical generalized strain in the geometric shell basis.
+ * @param old_material_state    First committed through-thickness state row.
+ * @param material_state_stride Scalar distance between consecutive state rows.
+ * @return Current normal shell thickness.
+ */
+Precision CompositeShellSection::current_thickness(
+    const Vec3&                   position_reference,
+    const Mat3&                   shell_basis_global,
+    const ShellGeneralizedStrain& strain_shell,
+    const Precision*              old_material_state,
+    Index                         material_state_stride
+) const {
+    // Section axes in shell coordinates, as used by evaluate()
+    const Mat3 section_basis_global = orientation_
+        ? stress_basis(position_reference, shell_basis_global)
+        : shell_basis_global;
+
+    const Mat2 section_axes_in_shell =
+        shell_basis_global.template block<3, 2>(0, 0).transpose()
+        * section_basis_global.template block<3, 2>(0, 0);
+
+    const Precision degree = Precision(std::acos(-1.0) / 180.0);
+
+    Precision thickness = Precision(0);
+    Precision z_bottom  = Precision(-0.5) * thickness_;
+    Index     mp        = 0;
+
+    for (const Layer& layer : layers_) {
+        const auto& elasticity = *layer.material->elasticity();
+
+        // LAMINA layers keep their reference thickness
+        if (elasticity.as<material::LaminaElasticity>()) {
+            thickness += layer.thickness;
+            z_bottom  += layer.thickness;
+            mp        += layer.points;
+            continue;
+        }
+
+        // Rotate the section axes about the normal into the layer axes
+        const Precision c = std::cos(layer.angle * degree);
+        const Precision s = std::sin(layer.angle * degree);
+
+        Mat2 layer_rotation;
+        layer_rotation << c, -s,
+                          s,  c;
+
+        const ShellGeneralizedStrain strain_layer = strain_shell.transformed(section_axes_in_shell * layer_rotation);
+
+        const Precision dz = layer.thickness / Precision(layer.points - 1);
+
+        for (Index point = 0; point < layer.points; ++point, ++mp) {
+            // Composite Simpson weights 1, 4, 2, ..., 4, 1 times dz/3
+            const Precision z       = z_bottom + Precision(point) * dz;
+            const bool      end     = point == 0 || point == layer.points - 1;
+            const Precision simpson = end ? Precision(1) : (point % 2 == 1 ? Precision(4) : Precision(2));
+            const Precision w       = simpson * dz / Precision(3);
+
+            const Precision* old_state = old_material_state + mp * material_state_stride;
+
+            thickness += w * normal_stretch(elasticity, strain_layer.at_thickness(z), old_state);
+        }
+
+        z_bottom += layer.thickness;
+    }
+
+    return thickness;
 }
 
 // Copies the section for one compiled instance; the copy keeps the section id

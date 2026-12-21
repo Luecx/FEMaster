@@ -157,6 +157,63 @@ Field Model::compute_peeq_nodal() {
 }
 
 /**
+ * Recovers the current shell thickness at the integration points and projects
+ * it to the requested output domain.
+ *
+ * Shell formulations evaluate the thickness at their in-plane integration
+ * points from the exact state given by displacement and temperature and the
+ * committed material history. The IP field is then extrapolated and averaged
+ * with the same element operators as stress. Non-shell elements leave their
+ * rows undefined (NaN) and do not dilute nodal averages.
+ *
+ * @param displacement Global nodal displacement field of the evaluated state.
+ * @param temperature  Optional nodal temperature field of the evaluated state.
+ * @param domain       Output domain of the returned field.
+ * @return Scalar shell thickness field in the requested domain.
+ */
+Field Model::compute_thickness(
+    const Field& displacement,
+    const Field* temperature,
+    FieldDomain  domain
+) {
+    const Index element_count = static_cast<Index>(_data->elements.size());
+
+    // Allocate undefined IP storage; non-shell elements remain NaN
+    Field thickness = _data->create_field_("ELEMENT_IP_SHELL_THICKNESS", FieldDomain::ELEMENT_IP, 1);
+
+    // Recover IP values into each element's disjoint local row range
+    parallel::for_index(element_count, global_config.max_threads,
+        [&](Index elem_idx, Index /*worker*/) {
+            const auto& element = _data->elements[elem_idx];
+            if (!element) return;
+
+            auto sel = element->as<StructuralElement>();
+            if (!sel || sel->num_ip() == 0) return;
+
+            sel->compute_thickness(
+                thickness.view(sel->elem_ip_offset, sel->num_ip()),
+                displacement,
+                temperature);
+        }, Index(8));
+
+    // Project the IP field to the requested output domain
+    switch (domain) {
+        case FieldDomain::ELEMENT_IP:
+            return thickness;
+        case FieldDomain::ELEMENT_NODAL:
+            return thickness.ip_extrapolate(*_data, "ELEMENT_NODAL_SHELL_THICKNESS");
+        case FieldDomain::ELEMENT:
+            return thickness.ip_avg(*_data, "ELEMENT_SHELL_THICKNESS");
+        case FieldDomain::NODE:
+            return thickness.ip_extrapolate(*_data).nodal_avg(*_data, "SHELL_THICKNESS");
+        default:
+            logging::error(false,
+                "Unsupported shell thickness recovery domain");
+            return {};
+    }
+}
+
+/**
  * Recovers top and bottom shell face stress at the in-plane integration points
  * and projects both faces independently to the requested output domain.
  *

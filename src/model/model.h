@@ -257,7 +257,7 @@ struct Model {
     SparseMatrix build_lumped_mass_matrix(SystemDofs& indices);
 
     // Result recovery from compiled structural and thermal elements. Structural
-    // stresses, shell faces, section forces, PEEQ and heat flux are recovered element-nodally;
+    // stresses, shell faces, section forces, shell thickness, PEEQ and heat flux are recovered element-nodally;
     // nodal averaging is performed only when requested by output. Target
     // and base fields use the same state convention as evaluate().
     std::tuple<Field, Field> compute_stress(
@@ -277,6 +277,10 @@ struct Model {
     Field compute_volumes();
     Field compute_peeq_element_nodal();
     Field compute_peeq_nodal();
+    Field compute_thickness(
+        const Field& displacement,
+        const Field* temperature = nullptr,
+        FieldDomain  domain = FieldDomain::ELEMENT_NODAL);
     std::tuple<Field, Field> compute_section_forces(
         Field&       target_displacement,
         const Field* target_temperature = nullptr,

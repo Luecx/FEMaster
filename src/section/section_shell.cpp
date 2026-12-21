@@ -3,8 +3,8 @@
  * @brief Implements common shell section construction and output-basis handling.
  *
  * The abstract base class contains no constitutive shell law. This translation
- * unit implements validation, physical-stress basis construction and
- * diagnostic output shared by every concrete section.
+ * unit implements validation, physical-stress basis construction, thickness
+ * recovery support and diagnostic output shared by every concrete section.
  *
  * @see ShellSection
  *
@@ -14,9 +14,14 @@
 
 #include "section_shell.h"
 
+#include "../continuum/kinematics/cauchy_green_right.h"
+#include "../continuum/strain/strain_green_lagrange.h"
+#include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
 
 #include <Eigen/Geometry>
+
+#include <cmath>
 
 #include <sstream>
 #include <utility>
@@ -145,6 +150,75 @@ std::string ShellSection::str() const {
        << " ("               << (region_      ? region_->size() : 0) << ")";
 
     return os.str();
+}
+
+/**
+ * @brief Returns the reference thickness as the current shell thickness.
+ *
+ * Sections without a through-thickness material law, such as the ABD section,
+ * provide no constitutive thickness strain. Their thickness therefore remains
+ * the reference value for every deformation state.
+ *
+ * @param position_reference    Physical reference position of the shell point.
+ * @param shell_basis_global    Geometric shell basis in global coordinates.
+ * @param strain_shell          Mechanical generalized strain in the geometric shell basis.
+ * @param old_material_state    First committed through-thickness state row.
+ * @param material_state_stride Scalar distance between consecutive state rows.
+ * @return Reference shell thickness.
+ */
+Precision ShellSection::current_thickness(
+    const Vec3&                   position_reference,
+    const Mat3&                   shell_basis_global,
+    const ShellGeneralizedStrain& strain_shell,
+    const Precision*              old_material_state,
+    Index                         material_state_stride
+) const {
+    (void) position_reference;
+    (void) shell_basis_global;
+    (void) strain_shell;
+    (void) old_material_state;
+    (void) material_state_stride;
+
+    return thickness_;
+}
+
+/**
+ * @brief Returns the current stretch of the shell normal at one material point.
+ *
+ * The thickness strain E_zz is not prescribed by the shell kinematics. It
+ * follows from the plane-stress condition S33 = 0, which the elasticity solves
+ * with the committed history and without writing any state. With the converged
+ * right Cauchy-Green tensor C = I + 2 E, the deformed normal of the reference
+ * surface direction N = e3 is n = F^-T N / |F^-T N|. The current distance
+ * between neighboring deformed surfaces per unit reference thickness is then
+ *
+ *     lambda_n = 1 / |F^-T N| = 1 / sqrt(N . C^-1 N) = 1 / sqrt((C^-1)_33).
+ *
+ * Unlike the fibre stretch sqrt(C33), this measure excludes the tilt caused by
+ * transverse shear and equals the normal thickness of the deformed layer.
+ *
+ * @param elasticity Elastic law of the material point.
+ * @param strain     Green-Lagrange strain in material axes; E_zz is a start value.
+ * @param old_state  Committed material-point history row.
+ * @return Current normal stretch lambda_n.
+ */
+Precision ShellSection::normal_stretch(
+    const material::Elasticity& elasticity,
+    const GreenLagrangeStrain&  strain,
+    const Precision*            old_state
+) {
+    // Solve S33 = 0 for the thickness strain without writing history
+    PK2Stress                 stress;
+    const GreenLagrangeStrain solved = elasticity.evaluate_plane_stress(strain, old_state, nullptr, stress);
+
+    // Normal component of the inverse metric, (C^-1)_33 = N . C^-1 N
+    const Precision inverse_normal = solved.right_cauchy_green().inverse()(2, 2);
+
+    logging::error(inverse_normal > Precision(0) && std::isfinite(inverse_normal),
+        "ShellSection: invalid metric during thickness recovery");
+
+    // Distance stretch between neighboring deformed surfaces
+    return Precision(1) / std::sqrt(inverse_normal);
 }
 
 } // namespace fem

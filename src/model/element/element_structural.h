@@ -255,6 +255,22 @@ struct StructuralElement : ElementInterface {
         (void) base_temperature;
     }
 
+    // Recovers the current shell thickness at every integration point into the
+    // local ELEMENT_IP view at the exact state given by displacement and
+    // temperature. Model-level recovery handles extrapolation and averaging.
+    // Unsupported formulations leave their rows undefined (NaN).
+    //
+    // The operation is state-neutral and reads only committed history.
+    virtual void compute_thickness(
+        FieldView    thickness,
+        const Field& displacement,
+        const Field* temperature
+    ) {
+        (void) thickness;
+        (void) displacement;
+        (void) temperature;
+    }
+
     // Recovers accumulated equivalent plastic strain from committed material
     // history into this element's disjoint ELEMENT_NODAL row range.
     //
