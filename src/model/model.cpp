@@ -67,6 +67,49 @@ Index parse_local_id(const std::string& source, const char* entity) {
 } // namespace
 
 /**
+ * Returns total nodal displacement. Translations are relative to the
+ * reference coordinates; rotations are stored directly.
+ */
+Field Model::get_displacement() const {
+    Field displacement = *_data->positions;
+    displacement.name = "DISPLACEMENT";
+    const auto& reference = *_data->positions_reference;
+
+    for (Index node = 0; node < displacement.rows; ++node) {
+        for (Index dof = 0; dof < 3; ++dof) {
+            displacement(node, dof) -= reference(node, dof);
+        }
+    }
+
+    return displacement;
+}
+
+/**
+ * Updates the existing position field from a total nodal displacement.
+ * Reference geometry and field identity remain unchanged.
+ */
+void Model::set_displacement(const Field& displacement) {
+    auto& current         = *_data->positions;
+    const auto& reference = *_data->positions_reference;
+
+    for (Index node = 0; node < current.rows; ++node) {
+        for (Index dof = 0; dof < 3; ++dof) {
+            current(node, dof) = reference(node, dof) + displacement(node, dof);
+        }
+        for (Index dof = 3; dof < 6; ++dof) {
+            current(node, dof) = displacement(node, dof);
+        }
+    }
+}
+
+/**
+ * Restores the reference configuration without replacing the position field.
+ */
+void Model::reset_displacement() {
+    _data->positions->values = _data->positions_reference->values;
+}
+
+/**
  * Initializes persistent element state required during one analysis step.
  *
  * Material-point history is allocated on first use after section assignment,

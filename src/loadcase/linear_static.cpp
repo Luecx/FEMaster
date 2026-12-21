@@ -99,7 +99,7 @@ void LinearStatic::prepare() {
     // reference configuration is its geometry throughout assembly.
     // Perturbations retain the prestressed configuration unmodified.
     if (!perturbation) {
-        *model->_data->positions = *model->_data->positions_reference;
+        model->reset_displacement();
     }
 }
 
@@ -171,16 +171,8 @@ void LinearStatic::execute() {
     base_displacement.set_zero();
 
     if (perturbation) {
-        const auto& current   = *model->_data->positions;
-        const auto& reference = *model->_data->positions_reference;
-        for (Index node = 0; node < base_displacement.rows; ++node) {
-            for (Index dof = 0; dof < 3; ++dof) {
-                base_displacement(node, dof) = current(node, dof) - reference(node, dof);
-            }
-            for (Index dof = 3; dof < 6; ++dof) {
-                base_displacement(node, dof) = current(node, dof);
-            }
-        }
+        base_displacement = model->get_displacement();
+        base_displacement.name = "LINEARIZATION_DISPLACEMENT";
 
         // Incremental boundary condition: C du = d - C u0.
         constraints.offset(base_displacement);
@@ -340,7 +332,7 @@ void LinearStatic::execute() {
 
     // Commit the total displacement only for ordinary linear statics.
     if (!perturbation) {
-        commit_state(global_disp_mat);
+        model->set_displacement(global_disp_mat);
         committed_structural_load = std::make_shared<model::Field>(global_load_mat);
     }
 }

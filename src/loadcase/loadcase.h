@@ -82,9 +82,8 @@ struct LoadCase : public Castable {
     virtual std::string type_name() const = 0;
     void                run();
 
-    // Prepare persistent state and store a converged static configuration
+    // Prepare persistent state
     void prepare_state() const;
-    void commit_state(const model::Field& displacement) const;
 
     // Evaluate a transition or the nominal active target at analysis time. A
     // non-null load_tangent receives the follower-load derivative df/du in the

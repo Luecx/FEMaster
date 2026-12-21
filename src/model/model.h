@@ -169,7 +169,13 @@ struct Model {
     // Register a named, reusable time-history definition.
     void add_amplitude(bc::Amplitude::Ptr amplitude);
 
-    // Compiled element preparation and analysis lifecycle. Shell-normal
+    // Total nodal displacement relative to the reference geometry.
+    Field get_displacement() const;
+    void  set_displacement(const Field& displacement);
+    void  reset_displacement();
+
+    // Compiled element preparation and analysis lifecycle. Section assignment
+    // binds compiled elements to their section definitions, and shell-normal
     // construction prepares element-nodal reference geometry. step_begin() and
     // step_end() manage analysis-local element caches independently of the
     // persistent topology created by compile().
