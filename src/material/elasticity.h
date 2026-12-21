@@ -99,7 +99,8 @@ struct Elasticity : public Castable {
     // Plane-stress response S33 = 0 at a shell material point. All components
     // except E_zz are prescribed; E_zz of the input is the start value of the
     // reduction. The tangent is condensed, with zz row and column zero.
-    void evaluate_plane_stress(
+    // Returns the converged strain including the solved E_zz.
+    GreenLagrangeStrain evaluate_plane_stress(
         const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
@@ -110,7 +111,8 @@ struct Elasticity : public Castable {
     // Uniaxial-stress response at a truss material point. Only E_xx is
     // prescribed; all other components of the input are start values and all
     // stresses except S_xx vanish. The tangent is condensed to its xx entry.
-    void evaluate_uniaxial_stress(
+    // Returns the converged strain including all solved components.
+    GreenLagrangeStrain evaluate_uniaxial_stress(
         const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
@@ -130,9 +132,9 @@ struct Elasticity : public Castable {
     // Solves A*S = 0 by Newton iteration and condenses the material tangent.
     // A is the 1x6 plane-stress or 5x6 uniaxial-stress selection matrix.
     // Its rows are orthonormal coordinate selectors; free rows and columns
-    // of the returned tangent are zero.
+    // of the returned tangent are zero. Returns the converged strain.
     template<int N>
-    void evaluate_reduced(
+    GreenLagrangeStrain evaluate_reduced(
         const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,

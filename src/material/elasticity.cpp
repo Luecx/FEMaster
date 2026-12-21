@@ -70,8 +70,9 @@ void Elasticity::evaluate_volume(
  * @param new_state Optional output row for the updated history; null leaves the history untouched.
  * @param stress Output PK2 stress with S_33 = 0.
  * @param tangent Optional condensed tangent dS/dE with zero zz row and column.
+ * @return Converged Green-Lagrange strain including the solved E_zz.
  */
-void Elasticity::evaluate_plane_stress(
+GreenLagrangeStrain Elasticity::evaluate_plane_stress(
     const GreenLagrangeStrain& strain,
     const Precision* old_state,
     Precision* new_state,
@@ -84,7 +85,7 @@ void Elasticity::evaluate_plane_stress(
         0, 0, 1, 0, 0, 0
     ).finished();
 
-    evaluate_reduced(strain, old_state, new_state, stress, tangent, A);
+    return evaluate_reduced(strain, old_state, new_state, stress, tangent, A);
 }
 
 /**
@@ -99,8 +100,9 @@ void Elasticity::evaluate_plane_stress(
  * @param new_state Optional output row for the updated history; null leaves the history untouched.
  * @param stress Output PK2 stress with S_xx as the only non-zero component.
  * @param tangent Optional condensed tangent dS/dE with only the xx entry non-zero.
+ * @return Converged Green-Lagrange strain including all solved components.
  */
-void Elasticity::evaluate_uniaxial_stress(
+GreenLagrangeStrain Elasticity::evaluate_uniaxial_stress(
     const GreenLagrangeStrain& strain,
     const Precision* old_state,
     Precision* new_state,
@@ -117,7 +119,7 @@ void Elasticity::evaluate_uniaxial_stress(
         0, 0, 0, 0, 0, 1
     ).finished();
 
-    evaluate_reduced(strain, old_state, new_state, stress, tangent, A);
+    return evaluate_reduced(strain, old_state, new_state, stress, tangent, A);
 }
 
 
@@ -143,9 +145,10 @@ void Elasticity::evaluate_uniaxial_stress(
  * @param stress PK2 stress with exactly zero free components.
  * @param tangent Optional condensed and symmetrized material tangent.
  * @param A Plane-stress (1x6) or uniaxial-stress (5x6) coordinate selection matrix.
+ * @return Converged Green-Lagrange strain; prescribed components are unchanged.
  */
 template<int N>
-void Elasticity::evaluate_reduced(
+GreenLagrangeStrain Elasticity::evaluate_reduced(
     const GreenLagrangeStrain& strain,
     const Precision* old_state,
     Precision* new_state,
@@ -265,15 +268,18 @@ void Elasticity::evaluate_reduced(
         *tangent = (Precision(0.5) * P
             * (*tangent + tangent->transpose()) * P).eval();
     }
+
+    // Return the converged strain with the solved free components
+    return GreenLagrangeStrain(E);
 }
 
 // Explicitly instantiate the two supported stress reductions in this file.
-template void Elasticity::evaluate_reduced<1>(
+template GreenLagrangeStrain Elasticity::evaluate_reduced<1>(
     const GreenLagrangeStrain&, const Precision*, Precision*, PK2Stress&, Mat6*,
     const StaticMatrix<1, 6>&
 ) const;
 
-template void Elasticity::evaluate_reduced<5>(
+template GreenLagrangeStrain Elasticity::evaluate_reduced<5>(
     const GreenLagrangeStrain&, const Precision*, Precision*, PK2Stress&, Mat6*,
     const StaticMatrix<5, 6>&
 ) const;
