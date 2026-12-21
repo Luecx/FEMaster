@@ -34,6 +34,7 @@ std::string_view output_field_name(OutputField field) {
         case OutputField::STRESS:               return "STRESS";
         case OutputField::STRAIN:               return "STRAIN";
         case OutputField::PEEQ:                 return "PEEQ";
+        case OutputField::SHELL_THICKNESS:      return "SHELL_THICKNESS";
         case OutputField::STRESS_TOP:           return "STRESS_TOP";
         case OutputField::STRESS_BOT:           return "STRESS_BOT";
         case OutputField::SECTION_FORCES:       return "SECTION_FORCES";
@@ -89,6 +90,7 @@ std::optional<OutputField> output_field_from_request(std::string token) {
         {"S",                    OutputField::STRESS},
         {"E",                    OutputField::STRAIN},
         {"PEEQ",                 OutputField::PEEQ},
+        {"STH",                  OutputField::SHELL_THICKNESS},
         {"SF",                   OutputField::SECTION_FORCES},
         {"SM",                   OutputField::SECTION_MOMENTS},
         {"HFL",                  OutputField::HEAT_FLUX},
@@ -102,6 +104,7 @@ std::optional<OutputField> output_field_from_request(std::string token) {
         {"REACTION_FORCES",      OutputField::REACTION_FORCES},
         {"STRESS",               OutputField::STRESS},
         {"STRAIN",               OutputField::STRAIN},
+        {"SHELL_THICKNESS",      OutputField::SHELL_THICKNESS},
         {"STRESS_TOP",           OutputField::STRESS_TOP},
         {"STRESS_BOT",           OutputField::STRESS_BOT},
         {"SECTION_FORCES",       OutputField::SECTION_FORCES},
