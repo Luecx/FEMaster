@@ -641,8 +641,13 @@ struct FRTShell : ShellElement<N> {
         const Field* base_temperature
     ) override;
     bool compute_peeq(Field& peeq) override;
+    void compute_thickness(
+        FieldView    thickness,
+        const Field& displacement,
+        const Field* temperature
+    ) override;
 
-    // In-plane IP-to-node recovery operator shared by stress and PEEQ output
+    // In-plane IP-to-node recovery operator shared by stress, PEEQ and thickness output
     const RowMatrix& extrapolation_matrix() override;
 
     void compute_compliance(

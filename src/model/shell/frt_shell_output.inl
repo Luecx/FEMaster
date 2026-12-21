@@ -548,6 +548,67 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
 }
 
 /**
+ * Recovers the current shell thickness at every in-plane integration point.
+ *
+ * Constitutive history exists only at the integration points, so the section
+ * is queried there with the committed through-thickness state and the
+ * mechanical generalized strain of the exact state given by displacement and
+ * temperature,
+ *
+ *     epsilon_mech = epsilon(q) - epsilon_th(T).
+ *
+ * The free thermal strain is passed separately, so the section adds the free
+ * thermal expansion of the thickness back to the solved mechanical response.
+ * Extrapolation to the nodes is performed by the model with the shared
+ * in-plane recovery operator.
+ *
+ * @param thickness    Local scalar ELEMENT_IP view.
+ * @param displacement Global nodal displacement field of the evaluated state.
+ * @param temperature  Optional nodal temperature field of the evaluated state.
+ */
+template<Index N>
+void FRTShell<N>::compute_thickness(
+    FieldView    thickness,
+    const Field& displacement,
+    const Field* temperature
+) {
+    const auto& state = this->_model_data->material_state_old;
+
+    logging::error(thickness.components == 1,
+        "FRTShell: thickness recovery requires scalar output");
+    logging::error(state != nullptr,
+        "FRTShell: thickness recovery requires initialized material state");
+
+    // Exact generalized strains at all integration points of the evaluated state
+    const EvaluationData data = init_evaluation(
+        current_state_from_displacement(displacement), temperature, true, false, false, false);
+
+    const ShellSection* section = this->get_section();
+    const auto&         points  = reference_data().ip_points;
+
+    for (Index ip = 0; ip < this->num_ip(); ++ip) {
+        const ReferencePoint& point = points[ip];
+
+        // Remove the free thermal strain to obtain the mechanical strain
+        const Precision thermal_strain = thermal_strain_at(temperature, point.r, point.s);
+
+        Vec8 strain = data.ip_strain[ip];
+        strain -= thermal_generalized_strain(point, thermal_strain);
+
+        const Precision* old_state = &(*state)(this->mp_index(ip, 0), 0);
+
+        thickness(ip, 0) = section->current_thickness(
+            reference_position(point.r, point.s),
+            point.basis,
+            ShellGeneralizedStrain(strain),
+            thermal_strain,
+            old_state,
+            state->components
+        );
+    }
+}
+
+/**
  * Recovers generalized shell resultants independently at element nodes.
  *
  * Each natural output point reuses the closest committed in-plane material

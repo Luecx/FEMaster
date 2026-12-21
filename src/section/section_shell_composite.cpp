@@ -22,6 +22,7 @@
 #include "../continuum/strain/strain_green_lagrange.h"
 #include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
+#include "../material/lamina_elasticity.h"
 
 #include <Eigen/LU>
 
@@ -93,6 +94,66 @@ CompositeShellSection::CompositeShellSection(
 }
 
 /**
+ * @brief Returns the in-plane rotation from the section axes to the layer axes.
+ *
+ * The ply angle theta is measured in degrees about the shell normal from the
+ * first section axis. The layer axes in section coordinates are the columns of
+ *
+ *     R_ply = [ cos theta  -sin theta ]
+ *             [ sin theta   cos theta ].
+ *
+ * Appended to the section rotation, R_section * R_ply holds the layer axes in
+ * geometric shell coordinates.
+ *
+ * @return Layer axes in section coordinates.
+ */
+Mat2 CompositeShellSection::Layer::rotation() const {
+    // Ply angle in radians
+    const Precision theta = angle * Precision(std::acos(-1.0) / 180.0);
+    const Precision c     = std::cos(theta);
+    const Precision s     = std::sin(theta);
+
+    Mat2 result;
+    result << c, -s,
+              s,  c;
+    return result;
+}
+
+/**
+ * @brief Returns the distance between neighboring layer points.
+ *
+ * The points are spaced equally from the bottom to the top layer surface, so
+ * the first and last point lie on the layer interfaces,
+ *
+ *     dz = t / (n - 1).
+ *
+ * @return Point spacing dz in thickness direction.
+ */
+Precision CompositeShellSection::Layer::spacing() const {
+    return thickness / Precision(points - 1);
+}
+
+/**
+ * @brief Returns the composite Simpson weight of one layer point.
+ *
+ * For an odd number of equidistant points the composite Simpson rule uses
+ *
+ *     w_k = dz / 3 * (1, 4, 2, 4, ..., 2, 4, 1)_k.
+ *
+ * The weights sum to the layer thickness and integrate cubic profiles exactly.
+ *
+ * @param point Zero-based point index within the layer, bottom to top.
+ * @return Integration weight of the point.
+ */
+Precision CompositeShellSection::Layer::weight(Index point) const {
+    // End points weigh 1, odd interior points 4 and even interior points 2
+    const bool      end     = point == 0 || point == points - 1;
+    const Precision simpson = end ? Precision(1) : (point % 2 == 1 ? Precision(4) : Precision(2));
+
+    return simpson * spacing() / Precision(3);
+}
+
+/**
  * Integrates one shell integration point through all layers.
  *
  * Within a layer with `n` points the strain is sampled at equally spaced
@@ -119,18 +180,10 @@ void CompositeShellSection::evaluate(
     ShellStressResultants&        resultants_shell,
     Mat8&                         tangent_shell
 ) const {
-    // Section axes in shell coordinates. Without an orientation the geometric
-    // shell basis is the section basis.
-    const Mat3 section_basis_global = orientation_
-        ? stress_basis(position_reference, shell_basis_global)
-        : shell_basis_global;
-
-    const Mat2 section_axes_in_shell =
-        shell_basis_global.template block<3, 2>(0, 0).transpose()
-        * section_basis_global.template block<3, 2>(0, 0);
+    // Rotation from the geometric shell axes into the section axes
+    const Mat2 shell_to_section = section_rotation(position_reference, shell_basis_global);
 
     const Precision shear_correction = Precision(5) / Precision(6);
-    const Precision degree           = Precision(std::acos(-1.0) / 180.0);
 
     resultants_shell.values().setZero();
     tangent_shell.setZero();
@@ -140,14 +193,7 @@ void CompositeShellSection::evaluate(
 
     for (const Layer& layer : layers_) {
         // Rotate the section axes about the normal into the layer axes.
-        const Precision c = std::cos(layer.angle * degree);
-        const Precision s = std::sin(layer.angle * degree);
-
-        Mat2 layer_rotation;
-        layer_rotation << c, -s,
-                          s,  c;
-
-        const Mat2 layer_axes_in_shell     = section_axes_in_shell * layer_rotation;
+        const Mat2 layer_axes_in_shell     = shell_to_section * layer.rotation();
         const Mat8 strain_shell_to_layer   = ShellGeneralizedStrain::transformation(layer_axes_in_shell);
         const Mat8 resultants_layer_to_shell =
             ShellStressResultants::transformation(layer_axes_in_shell.transpose());
@@ -160,14 +206,10 @@ void CompositeShellSection::evaluate(
         resultants_layer.values().setZero();
         tangent_layer.setZero();
 
-        const Precision dz = layer.thickness / Precision(layer.points - 1);
-
         for (Index point = 0; point < layer.points; ++point, ++mp) {
-            // Composite Simpson weights 1, 4, 2, ..., 4, 1 times dz/3
-            const Precision z       = z_bottom + Precision(point) * dz;
-            const bool      end     = point == 0 || point == layer.points - 1;
-            const Precision simpson = end ? Precision(1) : (point % 2 == 1 ? Precision(4) : Precision(2));
-            const Precision w       = simpson * dz / Precision(3);
+            // Equidistant layer point with its composite Simpson weight
+            const Precision z = z_bottom + Precision(point) * layer.spacing();
+            const Precision w = layer.weight(point);
 
             // Reconstruct the material-point strain in the layer axes; E_zz
             // follows from the plane-stress reduction.
@@ -244,7 +286,7 @@ CauchyStress CompositeShellSection::recover_stress(
     const Layer& layer = layers_[layer_index];
 
     // Use the history of the nearest stored point of the layer.
-    const Precision dz        = layer.thickness / Precision(layer.points - 1);
+    const Precision dz        = layer.spacing();
     const Precision position  = std::clamp((z - z_bottom) / dz, Precision(0), Precision(layer.points - 1));
     const Index     state_mp  = first_mp + std::lround(position);
     const Precision* old_state = old_material_state + state_mp * material_state_stride;
@@ -252,15 +294,9 @@ CauchyStress CompositeShellSection::recover_stress(
     const Mat3 output_basis_global  = stress_basis(position_reference, shell_basis_global);
     const Mat3 section_basis_global = orientation_ ? output_basis_global : shell_basis_global;
 
-    const Precision degree = Precision(std::acos(-1.0) / 180.0);
-    const Precision c      = std::cos(layer.angle * degree);
-    const Precision s      = std::sin(layer.angle * degree);
-
+    // Ply rotation about the shell normal
     Mat3 layer_rotation = Mat3::Identity();
-    layer_rotation(0, 0) =  c;
-    layer_rotation(0, 1) = -s;
-    layer_rotation(1, 0) =  s;
-    layer_rotation(1, 1) =  c;
+    layer_rotation.template block<2, 2>(0, 0) = layer.rotation();
 
     const Mat3 layer_basis_global = section_basis_global * layer_rotation;
 
@@ -356,6 +392,76 @@ void CompositeShellSection::info() {
                             ", points=", layer.points,
                             layer.name.empty() ? "" : ", name=", layer.name);
     }
+}
+
+/**
+ * Recovers the current normal shell thickness at one shell integration point.
+ *
+ * Each layer rotates the mechanical generalized strain into its layer axes and
+ * integrates the current normal stretch lambda_n(z) over its reference
+ * thickness with the composite Simpson rule of evaluate(). Every layer point
+ * solves the plane-stress condition with its committed history. The free
+ * thermal expansion is common to all layers and enters every normal stretch.
+ *
+ * LAMINA layers carry only a synthetic, uncoupled thickness stiffness. Their
+ * mechanical thickness strain is not identified by the material data, so these
+ * layers keep their reference thickness, scaled by the free thermal stretch
+ * sqrt(1 + 2 eps_th).
+ *
+ * @param position_reference    Physical reference position of the shell point.
+ * @param shell_basis_global    Geometric shell basis in global coordinates.
+ * @param strain_shell          Mechanical generalized strain in the geometric shell basis.
+ * @param thermal_strain        Isotropic free thermal strain alpha * (T - T0).
+ * @param old_material_state    First committed through-thickness state row.
+ * @param material_state_stride Scalar distance between consecutive state rows.
+ * @return Current normal shell thickness.
+ */
+Precision CompositeShellSection::current_thickness(
+    const Vec3&                   position_reference,
+    const Mat3&                   shell_basis_global,
+    const ShellGeneralizedStrain& strain_shell,
+    Precision                     thermal_strain,
+    const Precision*              old_material_state,
+    Index                         material_state_stride
+) const {
+    // Rotation from the geometric shell axes into the section axes, as in evaluate()
+    const Mat2 shell_to_section = section_rotation(position_reference, shell_basis_global);
+
+    // Free normal stretch of the isotropic thermal expansion
+    const Precision thermal_stretch = std::sqrt(Precision(1) + Precision(2) * thermal_strain);
+
+    Precision thickness = Precision(0);
+    Precision z_bottom  = Precision(-0.5) * thickness_;
+    Index     mp        = 0;
+
+    for (const Layer& layer : layers_) {
+        const auto& elasticity = *layer.material->elasticity();
+
+        // LAMINA layers keep their reference thickness up to thermal expansion
+        if (elasticity.as<material::LaminaElasticity>()) {
+            thickness += thermal_stretch * layer.thickness;
+            z_bottom  += layer.thickness;
+            mp        += layer.points;
+            continue;
+        }
+
+        // Rotate the mechanical strain about the normal into the layer axes
+        const ShellGeneralizedStrain strain_layer = strain_shell.transformed(shell_to_section * layer.rotation());
+
+        for (Index point = 0; point < layer.points; ++point, ++mp) {
+            // Equidistant layer point with its composite Simpson weight
+            const Precision z = z_bottom + Precision(point) * layer.spacing();
+            const Precision w = layer.weight(point);
+
+            const Precision* old_state = old_material_state + mp * material_state_stride;
+
+            thickness += w * normal_stretch(elasticity, strain_layer.at_thickness(z), thermal_strain, old_state);
+        }
+
+        z_bottom += layer.thickness;
+    }
+
+    return thickness;
 }
 
 // Copies the section for one compiled instance; the copy keeps the section id

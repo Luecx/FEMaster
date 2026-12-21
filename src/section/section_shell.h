@@ -102,6 +102,19 @@ struct ShellSection : Section {
         const Mat3&                   deformation_gradient_increment
     ) const = 0;
 
+    // Recover the current normal shell thickness from the mechanical generalized
+    // strain of an exact state and the free thermal strain at the same point.
+    // Constitutive history remains read-only. Sections without a through-thickness
+    // material law keep the reference thickness, scaled by the free thermal stretch.
+    [[nodiscard]] virtual Precision          current_thickness(
+        const Vec3&                   position_reference,
+        const Mat3&                   shell_basis_global,
+        const ShellGeneralizedStrain& strain_shell,
+        Precision                     thermal_strain,
+        const Precision*              old_material_state,
+        Index                         material_state_stride
+    ) const;
+
     // Return the fixed number of constitutive material points stored for every
     // in-plane shell integration point. Element MP enumeration uses this count
     // to allocate a contiguous state-row block before any constitutive call.
@@ -141,6 +154,25 @@ protected:
         const Vec3& position_reference,
         const Mat3& shell_basis_global
     ) const;
+
+    // In-plane rotation R = Q_shell^T Q_section from the geometric shell axes to
+    // the section axes. Its columns are the section axes in shell coordinates.
+    // Without an orientation the section axes coincide with the shell axes and
+    // R is the identity. Shared by all sections that evaluate in section axes.
+    [[nodiscard]] Mat2 section_rotation(
+        const Vec3& position_reference,
+        const Mat3& shell_basis_global
+    ) const;
+
+    // Current stretch of the shell normal at one material point. The mechanical
+    // strain is given in material axes; E_zz is solved from S33 = 0 with read-only
+    // history. The isotropic free thermal strain is added before the metric is built.
+    [[nodiscard]] static Precision normal_stretch(
+        const material::Elasticity& elasticity,
+        const GreenLagrangeStrain&  strain,
+        Precision                   thermal_strain,
+        const Precision*            old_state
+    );
 
 };
 

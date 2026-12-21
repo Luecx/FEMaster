@@ -43,6 +43,12 @@ struct CompositeShellSection : ShellSection {
         Precision                    angle     = Precision(0); // degrees
         Index                        points    = 3;
         std::string                  name;
+
+        // In-plane rotation from the section axes to the layer axes by the ply
+        // angle, and the equidistant composite Simpson rule through the layer
+        [[nodiscard]] Mat2      rotation()            const;
+        [[nodiscard]] Precision spacing()             const;
+        [[nodiscard]] Precision weight(Index point)   const;
     };
 
     // Layers ordered from the bottom to the top shell surface.
@@ -84,6 +90,17 @@ struct CompositeShellSection : ShellSection {
         Precision                     z,
         const Mat3&                   deformation_gradient_base,
         const Mat3&                   deformation_gradient_increment
+    ) const override;
+
+    // Integrate the current normal stretch through the reference thickness at the
+    // same material points used by evaluate(), reading committed history only.
+    [[nodiscard]] Precision          current_thickness(
+        const Vec3&                   position_reference,
+        const Mat3&                   shell_basis_global,
+        const ShellGeneralizedStrain& strain_shell,
+        Precision                     thermal_strain,
+        const Precision*              old_material_state,
+        Index                         material_state_stride
     ) const override;
 
     // Instance copy with remapped region and rigidly placed orientation

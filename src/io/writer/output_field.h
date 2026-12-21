@@ -43,6 +43,7 @@ enum class OutputField : std::uint8_t {
     STRESS,
     STRAIN,
     PEEQ,
+    SHELL_THICKNESS,
     STRESS_TOP,
     STRESS_BOT,
     SECTION_FORCES,
