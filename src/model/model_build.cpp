@@ -49,18 +49,15 @@ namespace model {
  * Binds every compiled section assignment to its target elements.
  *
  * Section regions already contain dense assembly element identifiers. Each
- * represented non-null element receives the shared section pointer so later
+ * represented element receives the shared section pointer so later
  * stiffness, mass, constitutive and result-recovery operations can access the
  * assigned material and section properties. Auxiliary point elements are bound
  * directly when the post-compile POINTMASS command creates them.
  */
 void Model::assign_sections() {
-    // Apply each compiled section to all non-null elements in its dense region
-    for (Section::Ptr ptr : _data->sections) {
-        for (Index elem_id : *ptr->region_) {
-            if (_data->elements[elem_id] != nullptr) {
-                _data->elements[elem_id]->set_section(ptr);
-            }
+    for (const auto& section : _data->sections) {
+        for (Index elem_id : *section->region_) {
+            _data->elements[elem_id]->set_section(section);
         }
     }
 }
