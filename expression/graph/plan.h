@@ -1,5 +1,6 @@
 #pragma once
 #include "../operations/operations.h"
+#include <memory>
 
 namespace fem::tensor_expression::detail {
 
@@ -44,6 +45,16 @@ consteval Plan make_plan() {
     populate_plan(plan,builder,outputs);
     return plan;
 }
+// The source generator constructs and analyses the graph at ordinary runtime.
+template<class Definition>
+auto make_plan_offline(Definition definition) {
+    auto builder = std::make_unique<Graph>();
+    auto plan = std::make_unique<Plan>();
+    const auto outputs = definition(*builder);
+    populate_plan(*plan, *builder, outputs);
+    return plan;
+}
+
 constexpr Index term_capacity(const Plan& plan) {
     Index count=0;
     for (Index i=0;i<plan.count;++i) {

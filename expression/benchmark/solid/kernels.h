@@ -25,7 +25,7 @@ void kinematics(const Case&,const std::array<double,3>&,double,Kinematics&);
 Response evaluate_material(const Strain&,const solid_full::Material&,double beta);
 void graph_stats();
 // Requires a symmetric material tangent (e.g. Hessian of a potential).
-// Adds the force and the full tangent of one integration point.
+// Only one physical triangle of K is updated; mirror after integration.
 void add_symmetric(const Case&,const Kinematics&,const Response&,Force&,Stiffness&);
 
 inline double element(const Case& c,MaterialLaw material,Force& f,Stiffness& K) {
@@ -39,6 +39,10 @@ inline double element(const Case& c,MaterialLaw material,Force& f,Stiffness& K) 
         energy+=k.omega*m.energy;
         add_symmetric(c,k,m,f,K);
     }
+    // The generator writes the upper triangle of the row-major output
+    // array (lower triangle in FEMaster's column-major representation).
+    for (std::size_t i=0;i<24;++i)
+        for (std::size_t j=0;j<i;++j) K[i*24+j]=K[j*24+i];
     return energy;
 }
 } // namespace solid_potential

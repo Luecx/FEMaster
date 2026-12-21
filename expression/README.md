@@ -1,10 +1,11 @@
 # Tensor expressions
 
 Element formulations are tensor graphs, differentiated symbolically and
-compiled by the C++ compiler itself: `compile(definition)` builds and analyses
-the graph in constant evaluation and expands the numerical kernel from it.
-Tensor copies and structural zeroes are resolved at compile time. There is no
-code generator and no run-time graph interpreter.
+translated into ordinary C++ by a build-time source generator. The generator
+executes graph construction and sparsity analysis as ordinary C++, not in
+constant evaluation. The numerical kernel is then compiled by the C++ compiler.
+No graph interpreter or template expansion of the numerical operations is
+required for element execution.
 
 ## Layout
 
@@ -12,13 +13,13 @@ code generator and no run-time graph interpreter.
 - `operations/`: one class per graph operation together with its typed
   frontend (see below), plus frontends composed of several nodes.
 - `differentiation/`: derivatives, pullbacks and contracted Hessians.
-- `graph/`: graph representation, execution plan and sparsity analysis.
-- `compiler/`: `compile()` and the `Kernel` that evaluates a graph.
+- `graph/`: graph representation, execution plan, sparsity analysis and source generation.
+- `compiler/`: small constexpr evaluator retained for regression tests.
 - `condensation/`: local equilibrium and Schur complements.
 - `elements/solid/`: nonlinear C3D8 kinematics, material potential and assembly.
 - `elements/shell/`: complete MITC4FRT including reference geometry, rotations,
   tying, drilling, integration and optional experimental membrane EAS4.
-- `benchmark/`: stand-alone Eigen references and timings.
+- `benchmark/`: stand-alone Eigen references, source generators and timings.
 - `tests/`: tensor operations, differentiation and static condensation.
 
 Include `expression.h` to define expressions. For example:
@@ -35,10 +36,14 @@ auto definition = [](Graph& g) {
 ```
 
 Variables and outputs are ordered by declaration and return order.
-`compile(definition)` returns a `Kernel`: bind the inputs (`bind<I>`), call
-`evaluate()`, then read the outputs (`get<I>`, `get_into<I>`, `add_into<I>`).
-Large graphs (the shell) need larger constexpr limits and
-`FEM_EXPRESSION_MAX_NODES`; see `CMakeLists.txt`.
+To generate a numerical function, include `graph/codegen/compile_source.h`
+and call `detail::compile_source(definition, out, "kernel")`, with an output
+stream. CMake does this automatically for both element benchmarks. The
+generated functions accept flat row-major input and output arrays.
+
+The separate `compile(definition)` evaluator remains only for existing
+small regression tests. Its constexpr limits do not apply to the source
+generators.
 
 ## Operations
 
@@ -53,10 +58,10 @@ everything that is specific to its operation:
 - `pullback(adjoints, self, bar)`: reverse rule.
 - `width()`: maximum number of terms per coefficient.
 - `sparse(builder, self)`: coefficient structure for the sparse plan.
-- `evaluate(in, out)`: numerical evaluation of nonlinear primitives.
+- `evaluate(in, out)`: numerical evaluation of nonlinear primitives in the regression evaluator.
 
-Dispatch is static (`std::visit`), so graphs are still built and analysed in
-constant evaluation. Shared behaviour sits in small CRTP bases: `Bilinear`
+Dispatch uses `std::visit`; the generator invokes the same mathematical
+rules at ordinary runtime, retaining the object-oriented operations. Shared behaviour sits in small CRTP bases: `Bilinear`
 (product rule, derivative axes, coefficient terms), `Primitive` (dedicated
 value slots, constant folding) and `ScalarFunction` (chain rule). Missing
 derivative or reverse rules fall back to the defaults of `Operation`, which
@@ -79,6 +84,10 @@ cmake --build build-bench --target expression_tests expression_solid expression_
 taskset -c 0 ./build-bench/bin/expression_solid 100000
 taskset -c 0 ./build-bench/bin/expression_shell 100000
 ```
+
+The generated files are at `build-bench/expression/solid_generated.cpp`
+and `build-bench/expression/shell_generated.cpp`. CMake regenerates them
+when their generator executable changes.
 
 The solid compares energy, force and tangent to an independent Eigen assembly.
 The shell compares the complete graph to the quadratic reference (sharing the
