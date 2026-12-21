@@ -7,6 +7,9 @@
  * pointwise orthonormal reference basis. Values and B rows use identical tying
  * coefficients; geometric-resultant weights use the exact transpose.
  *
+ * The membrane strains are enhanced by the EAS7 operator. Solving and
+ * condensing the enhanced parameters is performed by the common shell kernel.
+ *
  * @see FRTShellS4
  *
  * @author Finn Eggers
@@ -14,6 +17,8 @@
  */
 
 #include "frt_shell_s4.h"
+
+#include "../../core/logging.h"
 
 namespace fem::model {
 
@@ -238,6 +243,97 @@ void FRTShellS4::pull_back_mitc_resultants(
     tying_weights[1](gamma_r3) += top    * assumed_weights(gamma_r3);
     tying_weights[2](gamma_s3) += left   * assumed_weights(gamma_s3);
     tying_weights[3](gamma_s3) += right  * assumed_weights(gamma_s3);
+}
+
+/**
+ * Returns the number of enhanced membrane parameters.
+ *
+ * @return Seven EAS7 parameters.
+ */
+Index FRTShellS4::num_enhanced_modes() const {
+    return num_eas_modes;
+}
+
+/**
+ * Evaluates the EAS7 membrane enhancement operator in the local shell basis.
+ *
+ * The enhanced natural membrane strains `[eps_rr, eps_ss, gamma_rs]` follow the
+ * EAS7 interpolation of Andelfinger and Ramm,
+ *
+ *     M(r,s) = [ r  0  0  0  rs  0   0  ]
+ *              [ 0  s  0  0  0   rs  0  ]
+ *              [ 0  0  r  s  0   0   rs ].
+ *
+ * The natural modes have zero mean. The center Jacobian maps them into an
+ * orthonormal tangent frame, and the area ratio det J0 / det J preserves their
+ * zero mean in that frame. Transport the center frame to the point normal
+ * before expressing the tensor in the pointwise tangent basis. On a planar
+ * distorted element this makes the modes orthogonal to constant physical
+ * stress even when the pointwise tangent axes rotate. Curvature and
+ * transverse-shear rows remain zero.
+ *
+ * @param point Reference geometry at the target integration or output point.
+ * @return Eight-by-seven local enhanced strain operator.
+ */
+FRTShellS4::Mat8xA FRTShellS4::enhanced_strain_operator(const ReferencePoint& point) const {
+    // The constant transformation is taken at the element center
+    const ReferencePoint center = make_reference_point(Precision(0), Precision(0), Precision(0));
+
+    const Precision t00 = center.invJ(0, 0);
+    const Precision t01 = center.invJ(0, 1);
+    const Precision t10 = center.invJ(1, 0);
+    const Precision t11 = center.invJ(1, 1);
+
+    // Natural-to-local map of the membrane engineering strains at the center
+    StaticMatrix<3, 3> in_plane;
+    in_plane << t00 * t00,               t01 * t01,               t00 * t01,
+                t10 * t10,               t11 * t11,               t10 * t11,
+                Precision(2) * t00 * t10, Precision(2) * t01 * t11, t00 * t11 + t01 * t10;
+
+    // Natural EAS7 interpolation at the target point
+    const Precision r    = point.r;
+    const Precision s    = point.s;
+    const Precision rs   = point.r * point.s;
+    const Precision zero = Precision(0);
+
+    StaticMatrix<3, num_eas_modes> modes;
+    modes << r   , zero, zero, zero, rs  , zero, zero,
+             zero, s   , zero, zero, zero, rs  , zero,
+             zero, zero, r   , s   , zero, zero, rs  ;
+
+    // Rotate the center tangent frame onto the point normal along the shortest
+    // rotation. The cross-product form of Rodrigues' formula also covers
+    // coincident normals, where the rotation is the identity.
+    const Vec3 normal_center = center.basis.col(2);
+    const Vec3 normal_point  = point.basis.col(2);
+    const Vec3 axis          = normal_center.cross(normal_point);
+    const Precision denom    = Precision(1) + normal_center.dot(normal_point);
+
+    logging::error(denom > Precision(1e-10),
+        "FRTShellS4: cannot transport the enhanced-strain basis between opposite normals in element ", this->label());
+
+    Mat32 transported = center.basis.template leftCols<2>();
+    for (Index i = 0; i < 2; ++i) {
+        const Vec3 tangent = transported.col(i);
+        transported.col(i) = tangent + axis.cross(tangent)
+                           + axis.cross(axis.cross(tangent)) / denom;
+    }
+
+    // Express the transported engineering strain tensor in the same pointwise
+    // basis used by the compatible strains and the section material law.
+    const Mat2 basis_map = point.basis.template leftCols<2>().transpose() * transported;
+    const Precision a = basis_map(0, 0), b = basis_map(0, 1);
+    const Precision c = basis_map(1, 0), d = basis_map(1, 1);
+
+    StaticMatrix<3, 3> strain_map;
+    strain_map << a * a,                b * b,                a * b,
+                  c * c,                d * d,                c * d,
+                  Precision(2) * a * c, Precision(2) * b * d, a * d + b * c;
+
+    Mat8xA G = Mat8xA::Zero(num_strains, num_eas_modes);
+    G.template topRows<3>() = (center.detJ / point.detJ) * strain_map * in_plane * modes;
+
+    return G;
 }
 
 } // namespace fem::model

@@ -3,8 +3,9 @@
  * @brief Declares the four-node finite-rotation MITC4 shell element.
  *
  * The element combines bilinear quadrilateral geometry with the classical
- * MITC4 transverse-shear interpolation. The reference midsurface is evaluated
- * pointwise and may therefore be warped; no planar projection is introduced.
+ * MITC4 transverse-shear interpolation and the EAS7 enhanced membrane strains.
+ * The reference midsurface is evaluated pointwise and may therefore be warped;
+ * no planar projection is introduced.
  *
  * @see FRTShell
  * @see Surface4
@@ -27,8 +28,15 @@ namespace fem::model {
  * tied at the left and right edge midpoints. Both covariant shear components
  * are linearly interpolated and transformed into the pointwise orthonormal
  * reference basis by the common shell kernel.
+ *
+ * The membrane strains are enhanced by the seven EAS7 modes of Andelfinger and
+ * Ramm, which remove in-plane shear locking and improve in-plane bending of
+ * distorted elements. The parameters are condensed by the common shell kernel.
  */
 struct FRTShellS4 : FRTShell<4> {
+
+    // Number of EAS7 enhanced membrane parameters
+    static constexpr Index num_eas_modes = 7;
 
     // Cubic quadrilateral area quadrature used by the shell integrations.
     math::quadrature::Quadrature integration_scheme_;
@@ -90,6 +98,12 @@ struct FRTShellS4 : FRTShell<4> {
         Vec8&                 compatible_weights,
         Span<Vec8>            tying_weights
     ) const override;
+
+    // Return the number of EAS7 enhanced membrane parameters.
+    Index num_enhanced_modes() const override;
+
+    // Return the local EAS7 membrane enhancement operator at one shell point.
+    Mat8xA enhanced_strain_operator(const ReferencePoint& point) const override;
 };
 
 } // namespace fem::model
