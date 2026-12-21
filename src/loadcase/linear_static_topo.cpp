@@ -268,21 +268,9 @@ void LinearStaticTopo::execute() {
 
     const bool has_orientation = orientation != nullptr;
 
-    BooleanMatrix support_mask(system_dofs.nodes(), system_dofs.width());
-    support_mask.setConstant(false);
-    for (const auto& eq : groups.supports) {
-        for (const auto& e : eq.entries) {
-            if (e.node_id >= 0 && e.node_id < support_mask.rows()
-             && e.dof < support_mask.cols()
-             && system_dofs(e.node_id, e.dof) != -1) {
-                support_mask(e.node_id, e.dof) = true;
-            }
-        }
-    }
-
     auto reaction_masked = mattools::mask_field(
         global_react_mat,
-        support_mask,
+        groups.support_mask(system_dofs),
         "REACTION_FORCES"
     );
 
