@@ -44,17 +44,16 @@ struct IntegratedShellSection : ShellSection {
 
     // Reconstruct epsilon(z) = epsilon_0 + z kappa at five physical material
     // points and integrate stress into membrane forces, moments and corrected
-    // transverse shear forces. The state pointers identify the first old/new MP
-    // rows and material_state_stride advances through their four following rows.
+    // transverse shear forces. The state views of the shell IP hold the old/new
+    // state of the five material points as their entries.
     // Each pair is evaluated with the Green-Lagrange/PK2 material response,
     // and the consistent tangent is integrated by the same rule.
     void evaluate(
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_shell,
-        const Precision*              old_material_state,
-        Precision*                    new_material_state,
-        Index                         material_state_stride,
+        model::ConstFieldView         old_material_state,
+        model::FieldView              new_material_state,
         ShellStressResultants&        resultants_shell,
         Mat8&                         tangent_shell
     ) const override;
@@ -66,8 +65,7 @@ struct IntegratedShellSection : ShellSection {
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_base,
         const ShellGeneralizedStrain& strain_increment,
-        const Precision*              old_material_state,
-        Index                         material_state_stride,
+        model::ConstFieldView         old_material_state,
         Precision                     z,
         const Mat3&                   deformation_gradient_base,
         const Mat3&                   deformation_gradient_increment

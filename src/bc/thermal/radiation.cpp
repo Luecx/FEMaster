@@ -112,7 +112,7 @@ void Radiation::assemble(
         "RADIATION: reference positions are not initialized");
     logging::error(system_dof_ids.width() == 1,
         "RADIATION: thermal DOF map must contain exactly one component");
-    logging::error(system_dof_ids.nodes() == model_data.positions_reference->rows,
+    logging::error(system_dof_ids.nodes() == model_data.positions_reference->rows(),
         "RADIATION: thermal DOF map does not match the nodal domain");
     logging::error(temperature.size() == system_dof_ids.size(),
         "RADIATION: temperature does not match the thermal DOF map");
@@ -226,9 +226,9 @@ void Radiation::apply(
         "RADIATION: target temperature is not initialized");
     logging::error(load.domain == model::FieldDomain::NODE,
         "RADIATION: target field must be a NODE field");
-    logging::error(load.components == 1,
+    logging::error(load.components() == 1,
         "RADIATION: target field must have exactly one component");
-    logging::error(load.rows == system_dof_ids.nodes(),
+    logging::error(load.rows() == system_dof_ids.nodes(),
         "RADIATION: target field does not match the thermal DOF map");
 
     // Outward heat flow and tangent at the current target temperature

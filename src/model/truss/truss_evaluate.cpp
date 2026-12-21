@@ -241,9 +241,8 @@ MapMatrix T3::evaluate(
     // T3 owns one constitutive material point. Every evaluation reads the
     // committed state. Trial history is writable only for an explicitly
     // requested exact state update.
-    const Index      state_row = this->mp_index(0);
-    const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
-    Precision*       new_state = update_state ? &(*this->_model_data->material_state_new)(state_row, 0) : nullptr;
+    const Precision* old_state = this->material_state(*this->_model_data->material_state_old, 0);
+    Precision*       new_state = update_state ? this->material_state(*this->_model_data->material_state_new, 0) : nullptr;
 
     // -----------------------------------------------------------------------------
     // exact strain and material response at u0
@@ -450,12 +449,10 @@ MapMatrix T3::evaluate(
         }
 
         // Scatter the six element force components to the element-nodal rows.
-        const Index row0 = elem_nodal_offset;
-        const Index row1 = row0 + 1;
-
+        const FieldView nodal_force = internal_force->view(field_entry);
         for (Index d = 0; d < 3; ++d) {
-            (*internal_force)(row0, d) += force(d);
-            (*internal_force)(row1, d) += force(3 + d);
+            nodal_force(0, d) += force(d);
+            nodal_force(1, d) += force(3 + d);
         }
     }
 

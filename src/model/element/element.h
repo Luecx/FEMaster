@@ -39,17 +39,18 @@ namespace fem::model {
  * derived elements, which implement DOF layout, dimension, integration-point
  * count and independent copying of their persistent definition.
  *
- * Integration-point and material-point indices combine the compiled offsets
- * with local indices. Model compilation assigns these offsets and binds model
- * storage before evaluation. Geometry helpers read global node coordinates from
+ * Element fields are accessed through the element's entry on the outermost
+ * level of the shared element field layouts: `field.view(field_entry)` covers
+ * exactly the element's rows, which are then addressed by local node,
+ * integration-point and material-point indices. Model compilation assigns the
+ * entry and binds model storage before evaluation. Geometry helpers read global node coordinates from
  * that storage; the base does not own constitutive history or solver state.
  * Castable provides mutable and const runtime access to concrete element types.
  */
 struct ElementInterface : public Castable {
-    Index elem_id           = 0;
-    Index elem_nodal_offset = 0;
-    Index elem_ip_offset    = 0;
-    Index elem_mp_offset    = 0;
+    // dense element id and entry on the outermost level of the element field layouts
+    Index elem_id     = 0;
+    Index field_entry = 0;
 
     Section::Ptr _section    = nullptr;
     ModelData*   _model_data = nullptr;
@@ -116,15 +117,10 @@ struct ElementInterface : public Castable {
     const Index* begin() const { return nodes(); }
     const Index* end() const { return nodes() + n_nodes(); }
 
-    Index ip_index(Index local_ip) const {
-        return elem_ip_offset + local_ip;
-    }
-
-    Index mp_index(Index local_ip, Index local_mp = 0) const {
-        return elem_mp_offset
-             + local_ip * num_mp_per_ip()
-             + local_mp;
-    }
+    // Constitutive state values of material point mp at integration point ip in
+    // a material state field. Material points without history own no values.
+    Precision*       material_state(Field&       state, Index ip, Index mp = 0) const { return state.view(field_entry)[ip][mp].data(); }
+    const Precision* material_state(const Field& state, Index ip, Index mp = 0) const { return state.view(field_entry)[ip][mp].data(); }
 
     void set_section(Section::Ptr section) {
         _section = std::move(section);

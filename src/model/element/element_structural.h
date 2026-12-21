@@ -129,7 +129,7 @@ struct StructuralElement : ElementInterface {
     // and is therefore not repeated.
     //
     // internal_force is an ELEMENT_NODAL field. The element adds its global-
-    // basis nodal forces into its own rows elem_nodal_offset + local node; the
+    // basis nodal forces into its own rows view(field_entry)(local node); the
     // caller zeroes the field and reduces it onto global nodes, e.g. with
     // Field::nodal_sum(). Element row ranges are disjoint, so parallel
     // evaluation needs no worker-private force fields.
@@ -174,12 +174,12 @@ struct StructuralElement : ElementInterface {
         for (const FieldView output : {strain, stress}) {
             if (!output) continue;
 
-            logging::error(output.domain == FieldDomain::ELEMENT_IP,
+            logging::error(output.domain() == FieldDomain::ELEMENT_IP,
                 "Element ", label(), ": stress recovery requires an ELEMENT_IP view");
-            logging::error(output.rows == num_ip(),
-                "Element ", label(), ": stress view has ", output.rows, " rows for ", num_ip(), " IPs");
-            logging::error(output.components == 6,
-                "Element ", label(), ": stress view has ", output.components, " components, expected 6");
+            logging::error(output.size() == num_ip(),
+                "Element ", label(), ": stress view has ", output.size(), " rows for ", num_ip(), " IPs");
+            logging::error(output.components() == 6,
+                "Element ", label(), ": stress view has ", output.components(), " components, expected 6");
         }
     }
 
@@ -258,7 +258,7 @@ struct StructuralElement : ElementInterface {
     // Recovers accumulated equivalent plastic strain from committed material
     // history into this element's disjoint ELEMENT_NODAL row range.
     //
-    // Implementations use elem_nodal_offset to address their own rows.
+    // Implementations use view(field_entry) to address their own rows.
     // Unsupported formulations return false and do not participate in the
     // subsequent model-wide nodal averaging.
     virtual bool compute_peeq(Field& peeq) {
@@ -289,7 +289,7 @@ struct StructuralElement : ElementInterface {
     // Recovers scalar shear flow at the element nodes into this element's
     // disjoint ELEMENT_NODAL row range.
     //
-    // Implementations use elem_nodal_offset to address their own rows.
+    // Implementations use view(field_entry) to address their own rows.
     // Unsupported formulations return false.
     virtual bool compute_shear_flow(Field& shear_flow, const Field& displacement) {
         (void) shear_flow;
@@ -314,7 +314,7 @@ struct StructuralElement : ElementInterface {
     // Null base fields denote zero displacement and the material stress-free
     // reference temperature.
     //
-    // Implementations use elem_nodal_offset to address their own rows.
+    // Implementations use view(field_entry) to address their own rows.
     // Unsupported formulations return false.
     virtual bool compute_section_forces(
         Field&       section_forces,

@@ -260,10 +260,9 @@ TEST(ShellPlasticity, PeeqUsesThicknessMaximumBeforeExtrapolation) {
     auto* shell = model._data->elements[0]->as<model::FRTShellS4>();
     ASSERT_NE(shell, nullptr);
 
-    // Expand committed state to the J2 layout and initialize every shell material point
-    const Index material_points = model._data->field_rows(model::FieldDomain::ELEMENT_MP);
+    // Allocate committed state on the J2 layout and initialize every shell material point
     model._data->material_state_old = std::make_shared<model::Field>(
-        "MATERIAL_STATE_OLD", model::FieldDomain::ELEMENT_MP, material_points, 7
+        "MATERIAL_STATE_OLD", model::FieldDomain::ELEMENT_MP, model.material_state_layout(), 1
     );
     model.initialize_material_state(*model._data->material_state_old);
 
@@ -278,12 +277,12 @@ TEST(ShellPlasticity, PeeqUsesThicknessMaximumBeforeExtrapolation) {
                                  + Precision(0.04) * s + Precision(0.02) * r * s;
 
         for (Index mp = 0; mp < shell->num_mp_per_ip(); ++mp) {
-            (*model._data->material_state_old)(shell->mp_index(ip, mp), 6) =
+            shell->material_state(*model._data->material_state_old, ip, mp)[6] =
                 expected - Precision(0.01) * static_cast<Precision>(mp + 1);
         }
 
         const Index maximum_mp = (ip + 2) % shell->num_mp_per_ip();
-        (*model._data->material_state_old)(shell->mp_index(ip, maximum_mp), 6) = expected;
+        shell->material_state(*model._data->material_state_old, ip, maximum_mp)[6] = expected;
     }
 
     // The shell first reduces through thickness and then extrapolates the IP

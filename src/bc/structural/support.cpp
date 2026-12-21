@@ -203,7 +203,7 @@ void Support::apply_to_node(model::ModelData& model_data, constraint::Equations&
     // potentially position-dependent local coordinate system
     logging::error(model_data.positions != nullptr,
         "SUPPORT: positions field is not initialized");
-    logging::error(node_id >= 0 && node_id < model_data.positions->rows,
+    logging::error(node_id >= 0 && node_id < model_data.positions->rows(),
         "SUPPORT: node ", node_id, " is outside the compiled node domain");
 
     // Evaluate the coordinate system at the global nodal position. The position

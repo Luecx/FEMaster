@@ -129,7 +129,7 @@ void append_precision(std::string& buffer,
 void append_field_values(std::string& buffer,
                          const model::Field& field,
                          Index row) {
-    for (Index component = 0; component < field.components; ++component) {
+    for (Index component = 0; component < field.components(); ++component) {
         append_precision(buffer, field(row, component));
     }
 
@@ -242,10 +242,10 @@ void write_indexed_field_header(std::ofstream& file_path,
 void write_dense_field(std::ofstream& file_path,
                        const model::Field& field,
                        const std::string& field_name) {
-    write_dense_field_header(file_path, field_name, field.domain, field.components, field.rows);
+    write_dense_field_header(file_path, field_name, field.domain, field.components(), field.rows());
 
     // Allocate one contiguous output buffer for every formatting worker
-    const Index num_threads = output_thread_count(field.rows);
+    const Index num_threads = output_thread_count(field.rows());
     auto thread_buffers = create_thread_buffers(num_threads);
 
     // Format contiguous row ranges independently
@@ -253,8 +253,8 @@ void write_dense_field(std::ofstream& file_path,
         [&](Index thread, Index /*worker*/) {
             auto& buffer = thread_buffers[thread];
 
-            const Index begin = field.rows * thread       / num_threads;
-            const Index end   = field.rows * (thread + 1) / num_threads;
+            const Index begin = field.rows() * thread       / num_threads;
+            const Index end   = field.rows() * (thread + 1) / num_threads;
 
             for (Index row = begin; row < end; ++row) {
                 append_field_values(buffer, field, row);
@@ -284,7 +284,7 @@ void write_indexed_field(std::ofstream& file_path,
                          const model::Field& field,
                          const std::string& field_name,
                          const std::vector<std::string>& ids) {
-    logging::error(static_cast<Index>(ids.size()) == field.rows,
+    logging::error(static_cast<Index>(ids.size()) == field.rows(),
         "ResWriter: id mapping does not match rows of field '", field_name, "'");
 
     write_indexed_field_header(
@@ -292,12 +292,12 @@ void write_indexed_field(std::ofstream& file_path,
         field_name,
         field.domain,
         1,
-        field.components,
-        field.rows
+        field.components(),
+        field.rows()
     );
 
     // Allocate one contiguous output buffer for every formatting worker
-    const Index num_threads = output_thread_count(field.rows);
+    const Index num_threads = output_thread_count(field.rows());
     auto thread_buffers = create_thread_buffers(num_threads);
 
     // Omit unwritten rows, preserving component-wise NaNs in the result
@@ -305,8 +305,8 @@ void write_indexed_field(std::ofstream& file_path,
         [&](Index thread, Index /*worker*/) {
             auto& buffer = thread_buffers[thread];
 
-            const Index begin = field.rows * thread       / num_threads;
-            const Index end   = field.rows * (thread + 1) / num_threads;
+            const Index begin = field.rows() * thread       / num_threads;
+            const Index end   = field.rows() * (thread + 1) / num_threads;
 
             for (Index row = begin; row < end; ++row) {
                 if (field.is_nan_row(row)) continue;
@@ -338,33 +338,31 @@ void write_indexed_field(std::ofstream& file_path,
  * @param field_name Name stored in the RES field header.
  * @param model_data Compiled model providing the element enumeration.
  * @param element_ids Semantic identifier corresponding to every dense element.
- * @param offsets Prefix offsets mapping elements to field-row ranges.
- * @param offset_name Human-readable offset name used in diagnostics.
  */
 void write_element_location_field(std::ofstream& file_path,
                                   const model::Field& field,
                                   const std::string& field_name,
                                   const model::ModelData& model_data,
-                                  const std::vector<std::string>& element_ids,
-                                  const model::Field& offsets,
-                                  const char* offset_name) {
-    const Index element_count = static_cast<Index>(model_data.elements.size());
+                                  const std::vector<std::string>& element_ids) {
+    const Index               element_count = static_cast<Index>(model_data.elements.size());
+    const model::FieldLayout& layout        = *field.layout();
 
-    logging::error(offsets.rows == element_count + 1,
-        "ResWriter: ", offset_name, " must have element_count + 1 rows");
-    // Point-element rows trail the dense ELEMENT_NODAL rows and are not written
-    const Index dense_rows = static_cast<Index>(offsets(element_count, 0));
-    logging::error(field.rows == model_data.field_rows(field.domain),
-        "ResWriter: field '", field_name, "' row count does not match ", offset_name);
+    logging::error(layout == *model_data.layout(field.domain),
+        "ResWriter: field '", field_name, "' does not match the layout of its domain");
     logging::error(element_ids.size() == model_data.elements.size(),
         "ResWriter: element id mapping does not match compiled elements");
+
+    // Point-element rows trail the dense ELEMENT_NODAL rows and are not written
+    const Index dense_rows = element_count < layout.level(0).size()
+        ? layout.leaf_begin(element_count)
+        : layout.leaves();
 
     write_indexed_field_header(
         file_path,
         field_name,
         field.domain,
         2,
-        field.components,
+        field.components(),
         dense_rows
     );
 
@@ -384,11 +382,9 @@ void write_element_location_field(std::ofstream& file_path,
                 const auto& element = model_data.elements[elem_row];
                 if (!element) continue;
 
-                const Index begin = static_cast<Index>(offsets(elem_row, 0));
-                const Index end   = static_cast<Index>(offsets(elem_row + 1, 0));
-
-                logging::error(begin >= 0 && begin <= end && end <= field.rows,
-                    "ResWriter: invalid ", offset_name, " span for element ", elem_row);
+                // rows of this element in the field layout
+                const Index begin = layout.leaf_begin(elem_row);
+                const Index end   = begin + layout.leaf_count(elem_row);
 
                 const std::string& elem_id =
                     element_ids[elem_row];
@@ -544,8 +540,8 @@ void ResWriter::initialize_ids(const model::ModelData& model_data) {
  * for subsequent fields.
  *
  * ELEMENT_NODAL, ELEMENT_IP and ELEMENT_MP fields still require ModelData on
- * every write because their dense row spans are defined by the corresponding
- * element-offset fields.
+ * every write because their element row ranges are checked against the
+ * element layouts of the model.
  */
 void ResWriter::write_field(const model::Field& field,
                             const std::string& field_name,
@@ -582,63 +578,14 @@ void ResWriter::write_field(const model::Field& field,
         return;
     }
 
-    if (field.domain == model::FieldDomain::ELEMENT_NODAL) {
+    // element-local domains are written per element with their local row index
+    if (field.domain == model::FieldDomain::ELEMENT_NODAL
+     || field.domain == model::FieldDomain::ELEMENT_IP
+     || field.domain == model::FieldDomain::ELEMENT_MP) {
         logging::error(model_data != nullptr,
-            "ResWriter: ELEMENT_NODAL field '", field_name,
+            "ResWriter: element-local field '", field_name,
             "' requires model data");
-        logging::error(model_data->element_nodal_offsets != nullptr,
-            "ResWriter: element nodal offsets are not initialized for field '",
-            field_name, "'");
-
-        write_element_location_field(
-            file_path,
-            field,
-            field_name,
-            *model_data,
-            element_ids,
-            *model_data->element_nodal_offsets,
-            "element nodal offsets"
-        );
-        return;
-    }
-
-    if (field.domain == model::FieldDomain::ELEMENT_IP) {
-        logging::error(model_data != nullptr,
-            "ResWriter: ELEMENT_IP field '", field_name,
-            "' requires model data");
-        logging::error(model_data->element_ip_offsets != nullptr,
-            "ResWriter: element IP offsets are not initialized for field '",
-            field_name, "'");
-
-        write_element_location_field(
-            file_path,
-            field,
-            field_name,
-            *model_data,
-            element_ids,
-            *model_data->element_ip_offsets,
-            "element IP offsets"
-        );
-        return;
-    }
-
-    if (field.domain == model::FieldDomain::ELEMENT_MP) {
-        logging::error(model_data != nullptr,
-            "ResWriter: ELEMENT_MP field '", field_name,
-            "' requires model data");
-        logging::error(model_data->element_mp_offsets != nullptr,
-            "ResWriter: element MP offsets are not initialized for field '",
-            field_name, "'");
-
-        write_element_location_field(
-            file_path,
-            field,
-            field_name,
-            *model_data,
-            element_ids,
-            *model_data->element_mp_offsets,
-            "element MP offsets"
-        );
+        write_element_location_field(file_path, field, field_name, *model_data, element_ids);
         return;
     }
 

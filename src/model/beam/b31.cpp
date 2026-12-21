@@ -171,7 +171,7 @@ B31::Vec12 B31::element_displacement(const Field* displacement) const {
 
     logging::error(displacement->domain == FieldDomain::NODE,
         "B31: displacement field must use NODE domain");
-    logging::error(displacement->components >= dofs_per_node,
+    logging::error(displacement->components() >= dofs_per_node,
         "B31: displacement field requires six components");
 
     for (Index node = 0; node < N; ++node) {
@@ -692,7 +692,7 @@ MapMatrix B31::evaluate(
 
     logging::error(!with_force || target_displacement != nullptr,
         "B31: internal force evaluation requires displacement");
-    logging::error(!with_force || internal_force_output->components >= dofs_per_node,
+    logging::error(!with_force || internal_force_output->components() >= dofs_per_node,
         "B31: internal force requires six nodal components");
 
     const Vec12 q0 = element_displacement(base_displacement);
@@ -749,11 +749,10 @@ MapMatrix B31::evaluate(
             force.noalias() += complete * delta;
         }
 
+        const FieldView nodal_force = internal_force_output->view(field_entry);
         for (Index node = 0; node < N; ++node) {
-            const Index row = elem_nodal_offset + node;
             for (Index dof = 0; dof < dofs_per_node; ++dof) {
-                (*internal_force_output)(row, dof) +=
-                    force(node * dofs_per_node + dof);
+                nodal_force(node, dof) += force(node * dofs_per_node + dof);
             }
         }
     }
@@ -947,8 +946,8 @@ void B31::compute_stress_strain(
 
         // Write the generalized strain into the leading components
         if (strain) {
-            const Index count = std::min<Index>(strain.components, n_strain);
-            for (Index component = 0; component < strain.components; ++component) {
+            const Index count = std::min<Index>(strain.components(), n_strain);
+            for (Index component = 0; component < strain.components(); ++component) {
                 strain(ip, component) = component < count
                     ? generalized_strain.values()(component)
                     : Precision(0);
@@ -957,8 +956,8 @@ void B31::compute_stress_strain(
 
         // Write the section resultants about the reference point
         if (stress) {
-            const Index count = std::min<Index>(stress.components, n_strain);
-            for (Index component = 0; component < stress.components; ++component) {
+            const Index count = std::min<Index>(stress.components(), n_strain);
+            for (Index component = 0; component < stress.components(); ++component) {
                 stress(ip, component) = component < count
                     ? generalized_resultant.values()(component)
                     : Precision(0);
@@ -991,23 +990,23 @@ bool B31::compute_section_forces(
         delta);
 
     // Section force n = [N, V2, V3] and moment m = [T, M2, M3]
-    const Index offset = this->elem_nodal_offset;
+    const FieldView forces  = section_forces .view(this->field_entry);
+    const FieldView moments = section_moments.view(this->field_entry);
     for (Index point = 0; point < N; ++point) {
         const BeamStressResultants value  = resultant_about_reference(resultants[point]);
         const Vec3                 force  = value.forces();
         const Vec3                 moment = value.moments();
-        const Index                row    = offset + point;
 
-        section_forces (row, 0) = force(0);
-        section_forces (row, 1) = force(1);
-        section_forces (row, 2) = force(2);
-        section_forces (row, 3) = Precision(0);
-        section_forces (row, 4) = Precision(0);
-        section_forces (row, 5) = Precision(0);
+        forces (point, 0) = force(0);
+        forces (point, 1) = force(1);
+        forces (point, 2) = force(2);
+        forces (point, 3) = Precision(0);
+        forces (point, 4) = Precision(0);
+        forces (point, 5) = Precision(0);
 
-        section_moments(row, 0) = moment(0);
-        section_moments(row, 1) = moment(1);
-        section_moments(row, 2) = moment(2);
+        moments(point, 0) = moment(0);
+        moments(point, 1) = moment(1);
+        moments(point, 2) = moment(2);
     }
 
     return true;

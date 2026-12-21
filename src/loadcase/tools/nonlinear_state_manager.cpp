@@ -43,11 +43,6 @@ namespace tools {
  */
 NonlinearStateManager::NonlinearStateManager(model::Model& model)
     : model_(model) {
-    material_state_size_ = model_.maximum_material_state_size();
-    if (material_state_size_ == 0) {
-        return;
-    }
-
     // Reuse the two fields initialized before element step caches are built.
     logging::error(model_._data->material_state_old != nullptr,
         "Nonlinear material input state is not initialized");
@@ -55,6 +50,9 @@ NonlinearStateManager::NonlinearStateManager(model::Model& model)
         "Nonlinear material output state is not initialized");
     logging::error(model_._data->material_state_old != model_._data->material_state_new,
         "Nonlinear material input and output states must use separate storage");
+
+    // stateless models own no state values and need no transitions
+    has_material_state_ = model_._data->material_state_old->rows() > 0;
 
     reset_material_state();
 }
@@ -67,9 +65,7 @@ NonlinearStateManager::NonlinearStateManager(model::Model& model)
  * values also preserves unused components and deterministic trial contents.
  */
 void NonlinearStateManager::reset_material_state() {
-    if (material_state_size_ == 0) {
-        return;
-    }
+    if (!has_material_state_) return;
 
     model_._data->material_state_new->values = model_._data->material_state_old->values;
     name_material_states();
@@ -83,9 +79,7 @@ void NonlinearStateManager::reset_material_state() {
  * state so the next independent evaluation starts from identical history.
  */
 void NonlinearStateManager::commit_material_state() {
-    if (material_state_size_ == 0) {
-        return;
-    }
+    if (!has_material_state_) return;
 
     std::swap(model_._data->material_state_old, model_._data->material_state_new);
     model_._data->material_state_new->values = model_._data->material_state_old->values;

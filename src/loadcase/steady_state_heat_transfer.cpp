@@ -348,12 +348,12 @@ void SteadyStateHeatTransfer::execute() {
     // a complete state for subsequent thermal or structural analyses.
     // A missing start value is not a physical zero and must not be invented.
     const auto& start_temperature = model->_data->temperature_target;
-    for (Index node = 0; node < temperature.rows; ++node) {
+    for (Index node = 0; node < temperature.rows(); ++node) {
         if (dofs(node, 0) >= 0) continue;
 
         logging::error(start_temperature != nullptr
-                    && node < start_temperature->rows
-                    && start_temperature->components == 1
+                    && node < start_temperature->rows()
+                    && start_temperature->components() == 1
                     && std::isfinite((*start_temperature)(node, 0)),
             "STEADYHEATTRANSFER: no finite start temperature for inactive thermal node ", node);
         temperature(node, 0) = (*start_temperature)(node, 0);

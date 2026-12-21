@@ -32,6 +32,7 @@
 #include "../continuum/stress/stress_cauchy.h"
 #include "../core/types_eig.h"
 #include "../cos/coordinate_system.h"
+#include "../data/field.h"
 
 #include <memory>
 #include <string>
@@ -71,17 +72,16 @@ struct ShellSection : Section {
     // Evaluate generalized membrane forces, bending moments, transverse shear
     // forces and their consistent eight-by-eight tangent. Input strain and both
     // outputs use the supplied geometric shell basis. old_material_state and
-    // new_material_state address the first through-thickness input/output rows
-    // at the current shell IP; material_state_stride is the scalar distance to
-    // each following row.
+    // new_material_state are the state views of the current shell IP; entry mp
+    // holds the state values of material point mp. An empty new_material_state
+    // marks a state-neutral query.
     // Concrete sections perform all material-basis transformations internally.
     virtual void evaluate(
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_shell,
-        const Precision*              old_material_state,
-        Precision*                    new_material_state,
-        Index                         material_state_stride,
+        model::ConstFieldView         old_material_state,
+        model::FieldView              new_material_state,
         ShellStressResultants&        resultants_shell,
         Mat8&                         tangent_shell
     ) const = 0;
@@ -95,8 +95,7 @@ struct ShellSection : Section {
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_base,
         const ShellGeneralizedStrain& strain_increment,
-        const Precision*              old_material_state,
-        Index                         material_state_stride,
+        model::ConstFieldView         old_material_state,
         Precision                     z,
         const Mat3&                   deformation_gradient_base,
         const Mat3&                   deformation_gradient_increment

@@ -618,7 +618,7 @@ void Parser::end_loadcase() {
         && !global_config.datacheck_only
         && model_->_data->temperature_target) {
         const auto& temperature = *model_->_data->temperature_target;
-        for (Index node = 0; node < temperature.rows; ++node) {
+        for (Index node = 0; node < temperature.rows(); ++node) {
             logging::error(std::isfinite(temperature(node, 0)),
                 "TEMPERATURE: no finite temperature specified for node ", node);
         }

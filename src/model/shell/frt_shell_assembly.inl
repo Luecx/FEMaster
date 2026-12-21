@@ -56,7 +56,6 @@ void FRTShell<N>::compute_material_resultants(EvaluationData& data) const {
     ShellSection*   section      = shell_section();
     const Precision scale        = topology_stiffness_scale();
     const auto&     points       = reference_data().ip_points;
-    const Index     state_stride = this->_model_data->material_state_old->components;
 
     // Evaluate one generalized section response for every shell integration point.
     for (Index ip = 0; ip < static_cast<Index>(points.size()); ++ip) {
@@ -76,17 +75,16 @@ void FRTShell<N>::compute_material_resultants(EvaluationData& data) const {
         Mat8                   tangent;
 
         // Always read the committed through-thickness history. Only the physical
-        // nonlinear tangent is allowed to write the corresponding trial rows.
-        const Index      state_row = this->mp_index(ip, 0);
-        const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
-        Precision* new_state = data.write_material_state
-            ? &(*this->_model_data->material_state_new)(state_row, 0)
-            : nullptr;
+        // nonlinear tangent is allowed to write the corresponding trial state.
+        const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
+        const FieldView      new_state = data.write_material_state
+            ? this->_model_data->material_state_new->view(this->field_entry)[ip]
+            : FieldView{};
 
         // Supply the same pointwise global basis used by the strain transformation.
         Mat3 basis = point.basis;
 
-        section->evaluate(reference_position(point.r, point.s), basis, strain, old_state, new_state, state_stride, resultants, tangent);
+        section->evaluate(reference_position(point.r, point.s), basis, strain, old_state, new_state, resultants, tangent);
 
         data.ip_resultants[id] = scale * resultants.values();
 
@@ -610,7 +608,7 @@ MapMatrix FRTShell<N>::evaluate(
 
     logging::error(!with_force || target_displacement != nullptr,
         "FRTShell: internal force evaluation requires displacement");
-    logging::error(!with_force || internal_force_output->components >= dofs_per_node,
+    logging::error(!with_force || internal_force_output->components() >= dofs_per_node,
         "FRTShell: internal force requires six nodal components");
     logging::error(!update_state ||
         (base_displacement != nullptr && target_displacement == base_displacement &&
@@ -663,7 +661,6 @@ MapMatrix FRTShell<N>::evaluate(
         const auto& points = reference_data().ip_points;
         ShellSection* section = shell_section();
         const Precision scale = topology_stiffness_scale();
-        const Index state_stride = this->_model_data->material_state_old->components;
 
         target_resultants.resize(points.size());
 
@@ -676,9 +673,7 @@ MapMatrix FRTShell<N>::evaluate(
                 thermal_strain_at(target_temperature, point.r, point.s);
             strain_values -= thermal_generalized_strain(point, free);
 
-            const Index state_row = this->mp_index(ip, 0);
-            const Precision* old_state =
-                &(*this->_model_data->material_state_old)(state_row, 0);
+            const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
 
             ShellStressResultants resultants;
             Mat8 discarded_tangent;
@@ -689,8 +684,7 @@ MapMatrix FRTShell<N>::evaluate(
                 basis,
                 ShellGeneralizedStrain(strain_values),
                 old_state,
-                nullptr,
-                state_stride,
+                FieldView{},
                 resultants,
                 discarded_tangent
             );
@@ -768,10 +762,11 @@ MapMatrix FRTShell<N>::evaluate(
     }
 
     if (with_force) {
+        // element-nodal rows of this element
+        const FieldView nodal_force = internal_force_output->view(this->field_entry);
         for (Index node = 0; node < num_nodes; ++node) {
-            const Index row = this->elem_nodal_offset + node;
             for (Index dof = 0; dof < dofs_per_node; ++dof) {
-                (*internal_force_output)(row, dof) += force(dofs_per_node * node + dof);
+                nodal_force(node, dof) += force(dofs_per_node * node + dof);
             }
         }
     }

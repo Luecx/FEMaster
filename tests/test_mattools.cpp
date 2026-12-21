@@ -61,8 +61,8 @@ TEST(SystemDofs, ReduceAndExpandRoundTrip) {
     EXPECT_EQ(reduced(2), Precision(21));
 
     const model::Field expanded = dofs.expand(reduced);
-    ASSERT_EQ(expanded.rows, 3);
-    ASSERT_EQ(expanded.components, 2);
+    ASSERT_EQ(expanded.rows(), 3);
+    ASSERT_EQ(expanded.components(), 2);
     EXPECT_EQ(expanded(0, 0), Precision(0));
     EXPECT_EQ(expanded(0, 1), Precision(1));
     EXPECT_EQ(expanded(1, 0), Precision(0));

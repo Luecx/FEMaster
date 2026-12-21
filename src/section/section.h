@@ -68,13 +68,13 @@ struct Section : public fem::Printable, public Castable, public Indexable<Sectio
     virtual Precision thermal_strain(Precision temperature) const;
 
     // Number of constitutive material points stored for every integration point.
-    // Element MP enumeration uses this count to allocate a contiguous block of
-    // state rows. Layered sections integrate through the thickness.
+    // The ELEMENT_MP layout uses this count below every integration point.
+    // Layered sections integrate through the thickness.
     virtual Index num_mp_per_ip() const { return 1; }
 
-    // Largest constitutive state width required by any material point of this
-    // section. Sizes the model-wide ELEMENT_MP state field.
-    Index material_state_size() const;
+    // Number of constitutive state values of material point mp. Sizes the
+    // state of this material point in the model-wide material state layout.
+    Index material_state_size(Index mp) const;
 
     // Copy of this section for one compiled instance. The copy keeps the section
     // id, targets the given compiled element region and places all spatial section

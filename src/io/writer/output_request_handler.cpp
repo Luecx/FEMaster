@@ -442,7 +442,7 @@ void OutputRequestHandler::write_frame(ResultWriters& writer, const model::Model
         if (output_field_is_step_field(key.field)) continue;
 
         model::Field& value = compute(key.field, key.domain);
-        if (value.rows == 0) continue;
+        if (value.rows() == 0) continue;
 
         bool domain_collision = false;
         for (const OutputKey& other : requests_) {

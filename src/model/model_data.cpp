@@ -1,14 +1,13 @@
 /**
  * @file model_data.cpp
- * @brief Implements field sizing and element-local enumeration.
+ * @brief Implements field layouts and element-local enumeration.
  *
- * The implementation derives storage dimensions from compiled assembly data,
- * constructs prefix offsets for variable-size element domains, manages named and
- * temporary fields.
+ * The implementation builds the shared layouts of the element domains from the
+ * compiled assembly data and manages named and temporary fields on them.
  *
  * Element formulations own the number and ordering of their local nodes,
- * integration points and material points. `ModelData` concatenates those local
- * ranges into model-wide fields and records the start offset on every element.
+ * integration points and material points. `ModelData` arranges those local
+ * counts into layouts and records the layout entry on every element.
  *
  * @see ModelData
  * @see Field
@@ -24,78 +23,87 @@
 namespace fem::model {
 
 /**
- * Determines the number of rows required by one model field domain.
+ * @brief Returns the shared layout of one model field domain.
  *
- * Node and element domains derive directly from dense assembly storage.
- * Element-nodal, integration-point and material-point domains use the terminal
- * value of their compiled prefix-offset field, which equals the sum of the
- * corresponding local counts over all elements.
- *
- * Variable-size element domains therefore require
- * `initialize_element_enumeration()` to have completed. The unknown domain is
- * not allocatable and is rejected explicitly.
+ * NODE fields share the layout of the position field, one entry per compiled
+ * node. The element domains use the layouts built by
+ * initialize_element_enumeration(), which therefore must have completed. The
+ * unknown domain has no layout and is rejected explicitly.
  *
  * @param domain Physical entity associated with each requested field row.
- * @return Total number of rows required for the domain.
+ * @return FieldLayout::Ptr Shared layout of the domain.
  */
-Index ModelData::field_rows(FieldDomain domain) const {
-    // Resolve fixed-size and concatenated domains from their authoritative data
-    const Index element_count = static_cast<Index>(elements.size());
+FieldLayout::Ptr ModelData::layout(FieldDomain domain) const {
+    // layouts of the element domains exist only after enumeration
+    const bool enumerated = element_layout != nullptr;
 
     switch (domain) {
         case FieldDomain::UNKNOWN:
             logging::error(false,
-                "ModelData: cannot allocate UNKNOWN fields");
-            return 0;
+                "ModelData: UNKNOWN fields have no layout");
+            return nullptr;
         case FieldDomain::NODE:
             logging::error(positions != nullptr,
                 "ModelData: POSITION field is not initialized");
-            return positions->rows;
+            return positions->layout();
         case FieldDomain::ELEMENT:
-            return element_count;
+            logging::error(enumerated,
+                "ModelData: element layouts are not initialized");
+            return element_layout;
         case FieldDomain::ELEMENT_NODAL:
-            logging::error(element_nodal_offsets != nullptr,
-                "ModelData: element nodal offsets are not initialized");
-            return static_cast<Index>((*element_nodal_offsets)(element_count)) + point_nodal_rows;
+            logging::error(enumerated,
+                "ModelData: element layouts are not initialized");
+            return element_nodal_layout;
         case FieldDomain::ELEMENT_IP:
-            logging::error(element_ip_offsets != nullptr,
-                "ModelData: element IP offsets are not initialized");
-            return static_cast<Index>((*element_ip_offsets)(element_count));
+            logging::error(enumerated,
+                "ModelData: element layouts are not initialized");
+            return element_ip_layout;
         case FieldDomain::ELEMENT_MP:
-            logging::error(element_mp_offsets != nullptr,
-                "ModelData: element MP offsets are not initialized");
-            return static_cast<Index>((*element_mp_offsets)(element_count));
+            logging::error(enumerated,
+                "ModelData: element layouts are not initialized");
+            return element_mp_layout;
     }
 
     logging::error(false,
         "ModelData: unknown field domain");
-    return 0;
+    return nullptr;
 }
 
 /**
- * Builds model-wide prefix enumerations for all element-local storage domains.
+ * @brief Returns the number of rows of one model field domain.
  *
- * Each offset field contains `element_count + 1` scalar entries. Entry `e`
- * stores the first row owned by element `e`, and the following entry closes its
- * half-open range. Null element slots retain an empty range. The final entry is
- * consequently the complete row count of the corresponding field domain.
+ * Rows are the leaves of the domain layout.
  *
- * Every represented element receives its three starting offsets for direct
- * access during assembly and result recovery. Element-nodal ranges contain one
- * row per connected node, integration-point ranges contain `num_ip()` rows and
- * material-point ranges contain `num_ip() * num_mp_per_ip()` rows.
+ * @param domain Physical entity associated with each requested field row.
+ * @return Index Total number of rows required for the domain.
+ */
+Index ModelData::field_rows(FieldDomain domain) const {
+    return layout(domain)->leaves();
+}
+
+/**
+ * @brief Builds the shared layouts of all element domains.
  *
- * Auxiliary point elements are counted behind all dense element-nodal rows.
- * They own no integration or material points. Since POINTMASS commands create
- * them after compile(), the parser recounts once they exist.
+ * Every dense element is one entry on the outermost level, in the order of
+ * `elements`, so a dense element's entry equals its id. The layouts are
+ *
+ *     ELEMENT       = [element]
+ *     ELEMENT_NODAL = [element, node]       with n_nodes() nodes
+ *     ELEMENT_IP    = [element, ip]         with num_ip() points
+ *     ELEMENT_MP    = [element, ip, mp]     with num_mp_per_ip() points per ip
+ *
+ * Null element slots own no rows. Auxiliary point elements are appended behind
+ * the dense elements in the ELEMENT_NODAL layout only; they own no integration
+ * or material points. Since POINTMASS commands create them after compile(), the
+ * parser enumerates again once they exist.
  *
  * Material-state fields are allocated lazily by Model::step_begin(), once
- * section assignments determine the necessary constitutive state width.
- * Recounting is only allowed while no element-location field exists, because
- * changing offsets would invalidate such fields.
+ * section assignments determine the constitutive state sizes. Enumerating
+ * again is only allowed while no element field exists, because a changed
+ * layout would invalidate such fields.
  */
 void ModelData::initialize_element_enumeration() {
-    // Reject recounting once fields depend on the current offsets
+    // Reject enumerating again once fields depend on the current layouts
     logging::error(shell_element_nodal_normals == nullptr
                 && material_state_old          == nullptr
                 && material_state_new          == nullptr,
@@ -106,54 +114,51 @@ void ModelData::initialize_element_enumeration() {
             "ModelData: element enumeration cannot change after field ", field_name);
     }
 
-    // Allocate one prefix entry per element and a terminal total entry
+    // local counts of every element and every integration point
     const Index element_count = static_cast<Index>(elements.size());
-    const Index offset_rows   = element_count + 1;
+    const Index point_count   = static_cast<Index>(point_elements.size());
 
-    element_nodal_offsets = std::make_shared<Field>(
-        "ELEMENT_NODAL_OFFSETS", FieldDomain::ELEMENT, offset_rows, 1);
-    element_ip_offsets    = std::make_shared<Field>(
-        "ELEMENT_IP_OFFSETS", FieldDomain::ELEMENT, offset_rows, 1);
-    element_mp_offsets    = std::make_shared<Field>(
-        "ELEMENT_MP_OFFSETS", FieldDomain::ELEMENT, offset_rows, 1);
+    std::vector<Index> nodes(element_count + point_count, 0);
+    std::vector<Index> ips  (element_count, 0);
+    std::vector<Index> mps  {};
 
-    Index nodal_offset = 0;
-    Index ip_offset    = 0;
-    Index mp_offset    = 0;
-
-    // Record every element range and publish its starting offsets in the element
-    for (Index row = 0; row < element_count; ++row) {
-        (*element_nodal_offsets)(row) = static_cast<Precision>(nodal_offset);
-        (*element_ip_offsets)(row)    = static_cast<Precision>(ip_offset);
-        (*element_mp_offsets)(row)    = static_cast<Precision>(mp_offset);
-
-        const auto& element = elements[row];
-        if (!element) {
-            continue;
-        }
-
-        element->elem_nodal_offset = nodal_offset;
-        element->elem_ip_offset    = ip_offset;
-        element->elem_mp_offset    = mp_offset;
-
-        nodal_offset += element->n_nodes();
-        ip_offset    += element->num_ip();
-        mp_offset    += element->num_ip() * element->num_mp_per_ip();
-    }
-
-    // Close the final element ranges and expose the total domain sizes
-    (*element_nodal_offsets)(element_count) = static_cast<Precision>(nodal_offset);
-    (*element_ip_offsets)(element_count)    = static_cast<Precision>(ip_offset);
-    (*element_mp_offsets)(element_count)    = static_cast<Precision>(mp_offset);
-
-    // Point element rows follow the dense rows
-    point_nodal_rows = 0;
-    for (const auto& element : point_elements) {
+    for (Index entry = 0; entry < element_count; ++entry) {
+        const auto& element = elements[entry];
         if (!element) continue;
 
-        element->elem_nodal_offset = nodal_offset + point_nodal_rows;
-        point_nodal_rows          += element->n_nodes();
+        element->field_entry = entry;
+        nodes[entry]         = element->n_nodes();
+        ips  [entry]         = element->num_ip();
     }
+
+    // point elements follow the dense elements in the element-nodal layout
+    for (Index point = 0; point < point_count; ++point) {
+        const auto& element = point_elements[point];
+        if (!element) continue;
+
+        element->field_entry         = element_count + point;
+        nodes[element_count + point] = element->n_nodes();
+    }
+
+    // material points of every integration point, in element order
+    for (const auto& element : elements) {
+        if (!element) continue;
+        mps.insert(mps.end(), element->num_ip(), element->num_mp_per_ip());
+    }
+
+    // shared layouts of the element domains
+    auto nodal_layout = std::make_shared<FieldLayout>(element_count + point_count);
+    auto ip_layout    = std::make_shared<FieldLayout>(element_count);
+    auto mp_layout    = std::make_shared<FieldLayout>(element_count);
+
+    nodal_layout->split(nodes);
+    ip_layout   ->split(ips);
+    mp_layout   ->split(ips).split(mps);
+
+    element_layout       = std::make_shared<const FieldLayout>(element_count);
+    element_nodal_layout = std::move(nodal_layout);
+    element_ip_layout    = std::move(ip_layout);
+    element_mp_layout    = std::move(mp_layout);
 
     // Material history is initialized after sections are assigned, immediately
     // before the first element evaluation in Model::step_begin().
@@ -169,12 +174,12 @@ Field::Ptr ModelData::get_field(const std::string& name) const {
 }
 
 /**
- * Creates or retrieves a dense field with model-derived row dimensions.
+ * Creates or retrieves a field on the shared layout of its domain.
  *
  * Registered creation first searches the global field dictionary. A matching
  * field is returned unchanged after its domain and component count have been
  * validated; `fill_nan` is not reapplied to existing storage. Otherwise a new
- * field is allocated using `field_rows(domain)`, optionally initialized with
+ * field is allocated on `layout(domain)`, optionally initialized with
  * NaN and inserted into the registry when requested.
  *
  * Unregistered fields remain independently owned by the returned shared pointer
@@ -203,14 +208,14 @@ Field::Ptr ModelData::create_field(const std::string& name,
             const auto& field = it->second;
             logging::error(field->domain == domain,
                 "Field '", name, "': domain mismatch");
-            logging::error(field->components == components,
+            logging::error(field->components() == components,
                 "Field '", name, "': components mismatch");
             return field;
         }
     }
 
-    // Allocate and initialize storage from the authoritative domain row count
-    auto field = std::make_shared<Field>(name, domain, field_rows(domain), components);
+    // Allocate and initialize storage on the shared domain layout
+    auto field = std::make_shared<Field>(name, domain, layout(domain), components);
     if (fill_nan) {
         field->fill_nan();
     }
@@ -223,7 +228,7 @@ Field::Ptr ModelData::create_field(const std::string& name,
 }
 
 /**
- * Creates an unregistered field value with model-derived row dimensions.
+ * Creates an unregistered field value on the shared layout of its domain.
  *
  * This value-returning variant always allocates independent temporary storage
  * and never consults or modifies the named field registry. A domain without
@@ -243,19 +248,9 @@ Field ModelData::create_field_(const std::string& name,
     logging::error(!name.empty(),
         "Field name cannot be empty");
 
-    // Empty domains, e.g. ELEMENT_IP without integration points, yield an
-    // empty field with the requested layout instead of a sized allocation
-    const Index row_count = field_rows(domain);
-    if (row_count == 0) {
-        Field field;
-        field.name       = name;
-        field.domain     = domain;
-        field.components = components;
-        field.values     = FieldMatrix(0, components);
-        return field;
-    }
-
-    Field field{name, domain, row_count, components};
+    // Domains without rows, e.g. ELEMENT_IP without integration points, yield
+    // an empty field with the requested layout
+    Field field{name, domain, layout(domain), components};
 
     // Preserve zero initialization unless an undefined NaN field was requested
     if (fill_nan) {

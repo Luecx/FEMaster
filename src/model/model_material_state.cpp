@@ -1,15 +1,16 @@
 /**
  * @file model_material_state.cpp
- * @brief Implements model-wide material-point state initialization.
+ * @brief Implements model-wide material-point state layout and initialization.
  *
- * Constitutive history is stored in one `ELEMENT_MP` field whose rows follow
- * the material-point enumeration created during model compilation. Every row
- * reserves a uniform component width equal to the largest state vector required
- * by any assigned elastic law in the compiled model.
+ * Constitutive history is stored in one field per state (old/new) whose layout
+ * extends the material-point layout by one level: [element, ip, mp, value].
+ * Every material point owns exactly the state values of its elastic law, so
+ * stateless material points own no storage at all.
  *
- * This file only defines the initial value of that storage. Trial, committed and
- * rollback semantics during nonlinear solution remain the responsibility of the
- * nonlinear state manager and the constitutive evaluation workflow.
+ * This file only defines the layout and initial value of that storage. Trial,
+ * committed and rollback semantics during nonlinear solution remain the
+ * responsibility of the nonlinear state manager and the constitutive
+ * evaluation workflow.
  *
  * @see Model
  * @see material::Elasticity
@@ -24,84 +25,71 @@
 #include "../core/logging.h"
 #include "../material/elasticity.h"
 
-#include <algorithm>
-
 namespace fem::model {
 
 /**
- * Determines the uniform component width required by material history fields.
+ * @brief Builds the layout of the material state fields.
  *
- * The routine asks the section of every compiled element for the largest state
- * width of its materials. Stateless laws contribute zero components; elements
- * without a section are ignored. The maximum is suitable for
- * every row of the model-wide `ELEMENT_MP` state field.
+ * Starts from the shared ELEMENT_MP layout [element, ip, mp] and splits every
+ * material point into its state values,
  *
- * @return Largest constitutive state-vector size used by any compiled element.
+ *     values(e, ip, mp) = section(e).material_state_size(mp),
+ *
+ * in the leaf order of the material-point layout. Elements without a section
+ * own no state values. The state fields use one scalar component per leaf, so
+ * `field.view(e)[ip][mp]` covers exactly the state of one material point.
+ *
+ * @return FieldLayout::Ptr Layout [element, ip, mp, value] of the state fields.
  */
-Index Model::maximum_material_state_size() const {
-    Index maximum_size = 0;
+FieldLayout::Ptr Model::material_state_layout() const {
+    // state values of every material point in layout order
+    std::vector<Index> values;
+    values.reserve(_data->field_rows(FieldDomain::ELEMENT_MP));
 
-    // Accumulate the largest state requirement across assigned elastic laws
     for (const auto& element : _data->elements) {
-        if (!element || !element->_section) {
-            continue;
-        }
+        if (!element) continue;
 
-        maximum_size = std::max(maximum_size, element->_section->material_state_size());
+        for (Index ip = 0; ip < element->num_ip(); ++ip) {
+            for (Index mp = 0; mp < element->num_mp_per_ip(); ++mp) {
+                values.push_back(element->_section ? element->_section->material_state_size(mp) : 0);
+            }
+        }
     }
 
-    return maximum_size;
+    // material-point layout with one more level for the state values
+    auto layout = std::make_shared<FieldLayout>(*_data->layout(FieldDomain::ELEMENT_MP));
+    layout->split(values);
+    return layout;
 }
 
 /**
- * Initializes every enumerated material-point state in a compatible field.
+ * @brief Initializes every material-point state in a material state field.
  *
- * The field must use the `ELEMENT_MP` domain, contain exactly the row count
- * established by compiled material-point enumeration and provide at least the
- * maximum component width required by the model. All storage is cleared first.
- * Each stateful elastic law then initializes the contiguous state vector at
- * every integration-point/material-point row owned by its element.
- *
- * Material points without a material, elastic law or state variables leave
- * their allocated rows at zero. The section resolves the material of every
- * element-local material point.
+ * The field must use the layout of material_state_layout(). All storage is
+ * cleared first. The section of every element then writes the reference
+ * history of each of its material points; it resolves which material owns a
+ * material point. Material points without history own no values and are left
+ * untouched.
  *
  * @param state Model-wide material-point history field to initialize in place.
  */
 void Model::initialize_material_state(Field& state) const {
-    // Validate the field domain and compiled material-point dimensions
+    // Validate the field domain and its layout
     logging::error(state.domain == FieldDomain::ELEMENT_MP,
         "Material state field must use ELEMENT_MP domain");
+    logging::error(*state.layout() == *material_state_layout(),
+        "Material state field does not match the material state layout");
 
-    const Index material_points = _data->field_rows(FieldDomain::ELEMENT_MP);
-    logging::error(state.rows == material_points,
-        "Material state field has ", state.rows,
-        " rows, expected ", material_points);
-
-    const Index maximum_size = maximum_material_state_size();
-    logging::error(state.components >= maximum_size,
-        "Material state field has ", state.components,
-        " components, expected at least ", maximum_size);
-
-    // Establish a deterministic zero state for unused rows and components
+    // Establish a deterministic zero state
     state.set_zero();
 
-    // Initialize the constitutive state vector at every represented material point
+    // Initialize the constitutive state of every represented material point
     for (const auto& element : _data->elements) {
-        if (!element || !element->_section) {
-            continue;
-        }
+        if (!element || !element->_section) continue;
 
-        // Resolve each element-local integration/material point to its global
-        // row. The section decides which material owns every material point.
-        for (Index mp = 0; mp < element->num_mp_per_ip(); ++mp) {
-            for (Index ip = 0; ip < element->num_ip(); ++ip) {
-                const Index row = element->mp_index(ip, mp);
-                logging::error(row >= 0 && row < state.rows,
-                    "Material point row ", row,
-                    " is out of range for element ", element->label());
-
-                element->_section->initialize_material_state(mp, state.data() + row * state.components);
+        for (Index ip = 0; ip < element->num_ip(); ++ip) {
+            for (Index mp = 0; mp < element->num_mp_per_ip(); ++mp) {
+                element->_section->initialize_material_state(mp, element->material_state(state, ip, mp));
             }
         }
     }

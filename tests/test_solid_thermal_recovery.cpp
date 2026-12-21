@@ -107,11 +107,11 @@ TEST(SolidThermal, FreeExpansionAndRestrainedPrestress) {
         displacement, nullptr, nullptr, nullptr, model::FieldDomain::ELEMENT_IP);
     const auto [stress_element, strain_element] = model.compute_stress(
         displacement, nullptr, nullptr, nullptr, model::FieldDomain::ELEMENT);
-    EXPECT_EQ(stress_ip.rows, 8);
-    EXPECT_EQ(stress_element.rows, 1);
+    EXPECT_EQ(stress_ip.rows(), 8);
+    EXPECT_EQ(stress_element.rows(), 1);
     EXPECT_EQ(stress_ip.domain, model::FieldDomain::ELEMENT_IP);
     EXPECT_EQ(stress_element.domain, model::FieldDomain::ELEMENT);
-    for (Index ip = 0; ip < stress_ip.rows; ++ip) {
+    for (Index ip = 0; ip < stress_ip.rows(); ++ip) {
         EXPECT_NEAR(stress_ip(ip, 0), expected, 1e-8);
         EXPECT_NEAR(strain_ip(ip, 0), 0.0, 1e-9);
     }

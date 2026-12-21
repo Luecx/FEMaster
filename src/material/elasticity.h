@@ -73,8 +73,8 @@ struct Elasticity : public Castable {
 
     virtual ~Elasticity() = default;
 
-    // Material-point history contract. state_size() is the number of leading
-    // scalar values consumed in every globally enumerated state row.
+    // Material-point history contract. state_size() is the number of scalar
+    // values each material point owns in the material state layout.
     // initialize_state() writes their constitutive reference values in place.
     virtual Index state_size() const;
     virtual void  initialize_state(Precision* state) const;

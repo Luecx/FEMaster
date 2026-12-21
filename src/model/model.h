@@ -183,10 +183,10 @@ struct Model {
     void step_end();
     void build_shell_element_normals(Precision equalize_angle_degrees = Precision(20));
 
-    // Material-point history allocation and initialization. The maximum width is
-    // derived from the elastic laws assigned to compiled elements; initialization
-    // then prepares every enumerated material point in a compatible field.
-    [[nodiscard]] Index maximum_material_state_size() const;
+    // Material-point history layout and initialization. The layout gives every
+    // material point exactly the state values of its elastic law; initialization
+    // then writes the reference history of every material point.
+    [[nodiscard]] FieldLayout::Ptr material_state_layout() const;
     void initialize_material_state(Field& state) const;
 
     // Global system construction. These operations enumerate active DOFs,

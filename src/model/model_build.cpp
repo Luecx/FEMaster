@@ -72,19 +72,17 @@ void Model::assign_sections() {
  * similarity and each cluster is averaged independently, preserving geometric
  * creases whose normal angle exceeds `equalize_angle_degrees`.
  *
- * The resulting three-component `ELEMENT_NODAL` field remains aligned with the
- * compiled element-nodal offsets. Prescribed rows participate in cluster
+ * The resulting three-component `ELEMENT_NODAL` field uses the shared
+ * element-nodal layout. Prescribed rows participate in cluster
  * directions but retain their individual normalized values.
  *
  * @param equalize_angle_degrees Maximum angle in degrees between normals that
  *                               may be averaged into one nodal cluster.
  */
 void Model::build_shell_element_normals(Precision equalize_angle_degrees) {
-    // Validate the reference geometry and compiled element-nodal enumeration
+    // Validate the reference geometry
     logging::error(_data->positions_reference != nullptr,
         "Model: POSITION_REFERENCE field is not set");
-    logging::error(_data->element_nodal_offsets != nullptr,
-        "Model: element nodal offsets are not initialized");
 
     // Convert the angular clustering threshold and establish numerical tolerances
     constexpr Precision normal_tolerance = Precision(1e-12);
@@ -111,19 +109,19 @@ void Model::build_shell_element_normals(Precision equalize_angle_degrees) {
         logging::error(normals->domain == FieldDomain::ELEMENT_NODAL,
             "Model: shell normal field '", normals->name,
             "' must use ELEMENT_NODAL domain");
-        logging::error(normals->components == 3,
+        logging::error(normals->components() == 3,
             "Model: shell normal field '", normals->name,
             "' must have exactly three components");
-        logging::error(normals->rows == expected_rows,
+        logging::error(*normals->layout() == *_data->layout(FieldDomain::ELEMENT_NODAL),
             "Model: shell normal field '", normals->name,
-            "' has ", normals->rows, " rows, expected ", expected_rows);
+            "' does not match the element-nodal layout");
     }
 
     // Prepare global-node adjacency and one normal value per element-nodal row
-    const Index node_count = _data->positions_reference->rows;
+    const Index node_count = _data->positions_reference->rows();
     std::vector<std::vector<Index>> node_rows(node_count);
-    std::vector<Vec3>               row_normals(normals->rows, Vec3::Zero());
-    std::vector<bool>               prescribed_rows(normals->rows, false);
+    std::vector<Vec3>               row_normals(normals->rows(), Vec3::Zero());
+    std::vector<bool>               prescribed_rows(normals->rows(), false);
 
     // Evaluate or normalize the reference normal at every shell element node
     for (const ElementPtr& element : _data->elements) {
@@ -137,7 +135,7 @@ void Model::build_shell_element_normals(Precision equalize_angle_degrees) {
             "Model: shell element ", structural->label(),
             " does not provide a reference surface");
 
-        const Index offset  = structural->elem_nodal_offset;
+        const Index offset  = normals->layout()->leaf_begin(structural->field_entry);
         const Index n_nodes = structural->n_nodes();
 
         // Natural nodal coordinates must follow the shell connectivity ordering
@@ -233,7 +231,7 @@ SystemDofs Model::build_structural_dofs() {
     logging::error(_data->positions != nullptr,
         "Model: POSITION field is not initialized");
 
-    SystemDofs system_dofs{_data->positions->rows, 6};
+    SystemDofs system_dofs{_data->positions->rows(), 6};
 
     // Activate generalized DOFs used by regular compiled elements
     for (auto& element : _data->elements) {
@@ -562,7 +560,7 @@ SparseMatrix Model::build_stiffness_matrix(
             if (stiffness_scalar) {
                 logging::error(stiffness_scalar->domain == FieldDomain::ELEMENT,
                     "stiffness scale field must use ELEMENT domain");
-                logging::error(stiffness_scalar->components == 1,
+                logging::error(stiffness_scalar->components() == 1,
                     "stiffness scale field must have 1 component");
                 stiffness *= (*stiffness_scalar)(structural->elem_id, 0);
             }
@@ -634,13 +632,13 @@ SparseMatrix Model::build_tangent_stiffness_matrix(
 ) {
     logging::error(element_forces.domain == FieldDomain::ELEMENT_NODAL,
         "tangent internal force output must use ELEMENT_NODAL domain");
-    logging::error(element_forces.rows == _data->field_rows(FieldDomain::ELEMENT_NODAL),
+    logging::error(element_forces.rows() == _data->field_rows(FieldDomain::ELEMENT_NODAL),
         "tangent internal force output has wrong row count");
-    logging::error(element_forces.components >= 6,
+    logging::error(element_forces.components() >= 6,
         "tangent internal force output requires at least 6 components");
     logging::error(!stiffness_scalar || stiffness_scalar->domain == FieldDomain::ELEMENT,
         "stiffness scale field must use ELEMENT domain");
-    logging::error(!stiffness_scalar || stiffness_scalar->components == 1,
+    logging::error(!stiffness_scalar || stiffness_scalar->components() == 1,
         "stiffness scale field must have 1 component");
 
     element_forces.set_zero();
@@ -711,9 +709,9 @@ void Model::build_internal_force(
 ) {
     logging::error(element_forces.domain == FieldDomain::ELEMENT_NODAL,
         "internal force output must use ELEMENT_NODAL domain");
-    logging::error(element_forces.rows == _data->field_rows(FieldDomain::ELEMENT_NODAL),
+    logging::error(element_forces.rows() == _data->field_rows(FieldDomain::ELEMENT_NODAL),
         "internal force output has wrong row count");
-    logging::error(element_forces.components >= 6,
+    logging::error(element_forces.components() >= 6,
         "internal force output requires at least 6 components");
 
     element_forces.set_zero();
@@ -765,9 +763,9 @@ void Model::build_contact_force(SystemDofs&   indices,
                                 SparseMatrix* tangent) {
     logging::error(nodal_forces.domain == FieldDomain::NODE,
         "contact force output must use NODE domain");
-    logging::error(nodal_forces.rows == _data->field_rows(FieldDomain::NODE),
+    logging::error(nodal_forces.rows() == _data->field_rows(FieldDomain::NODE),
         "contact force output has wrong node count");
-    logging::error(nodal_forces.components >= 6,
+    logging::error(nodal_forces.components() >= 6,
         "contact force output requires at least 6 components");
 
     if (_data->contacts.empty()) return;
@@ -831,7 +829,7 @@ SparseMatrix Model::build_geom_stiffness_matrix(
             if (stiffness_scalar) {
                 logging::error(stiffness_scalar->domain == FieldDomain::ELEMENT,
                     "stiffness scale field must use ELEMENT domain");
-                logging::error(stiffness_scalar->components == 1,
+                logging::error(stiffness_scalar->components() == 1,
                     "stiffness scale field must have 1 component");
                 geometric_stiffness *= (*stiffness_scalar)(structural->elem_id, 0);
             }

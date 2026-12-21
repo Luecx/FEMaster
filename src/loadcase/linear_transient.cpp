@@ -44,7 +44,7 @@ void Transient::validate() const {
     if (velocity_state) {
         logging::error(velocity_state->domain == fem::model::FieldDomain::NODE,
             "Initial velocity field must be a node field");
-        logging::error(velocity_state->components == 6,
+        logging::error(velocity_state->components() == 6,
             "Initial velocity field must have exactly 6 components");
     }
 }

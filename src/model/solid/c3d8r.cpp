@@ -140,8 +140,7 @@ C3D8R::GradientMatrix C3D8R::mean_reference_gradient(Precision& reference_volume
  * @return Mean material shear diagonal `(C44 + C55 + C66) / 3`.
  */
 Precision C3D8R::hourglass_material_scale() {
-    const Index      state_row = this->mp_index(0);
-    const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
+    const Precision* old_state = this->material_state(*this->_model_data->material_state_old, 0);
 
     const Mat6 material_tangent = material_tangent_reference(
         Precision(0), Precision(0), Precision(0), old_state, nullptr);
@@ -242,14 +241,14 @@ C3D8R::Vector24 C3D8R::local_displacement(const Field& displacement) {
 void C3D8R::assemble_local_force(Field& node_forces, const Vector24& local_force) {
     logging::error(node_forces.domain == FieldDomain::ELEMENT_NODAL,
         "C3D8R: internal force output must use ELEMENT_NODAL domain");
-    logging::error(node_forces.components >= D,
+    logging::error(node_forces.components() >= D,
         "C3D8R: internal force output requires at least three components");
 
+    // element-nodal rows of this element
+    const FieldView nodal_force = node_forces.view(field_entry);
     for (Index node = 0; node < N; ++node) {
-        const Index row = elem_nodal_offset + node;
-
         for (Index dof = 0; dof < D; ++dof) {
-            node_forces(row, dof) += local_force(D * node + dof);
+            nodal_force(node, dof) += local_force(D * node + dof);
         }
     }
 }

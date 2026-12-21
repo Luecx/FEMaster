@@ -200,9 +200,9 @@ void accumulate_point_mass_mass(const model::ModelData& model_data,
         if (section->mass_ == Precision(0)) continue;
 
         const Index node_id = point->nodes()[0];
-        logging::error(node_id >= 0 && node_id < positions.rows,
+        logging::error(node_id >= 0 && node_id < positions.rows(),
             "InertiaRelief: point-mass node ", node_id,
-            " is outside the positions field with ", positions.rows, " rows");
+            " is outside the positions field with ", positions.rows(), " rows");
 
         const Index node     = node_id;
         const Vec3  position = positions.row_vec3(node);
@@ -303,9 +303,9 @@ void accumulate_point_mass_inertia(const model::ModelData& model_data,
             " has a non-point-mass section");
 
         const Index node_id = point->nodes()[0];
-        logging::error(node_id >= 0 && node_id < positions.rows,
+        logging::error(node_id >= 0 && node_id < positions.rows(),
             "InertiaRelief: point-mass node ", node_id,
-            " is outside the positions field with ", positions.rows, " rows");
+            " is outside the positions field with ", positions.rows(), " rows");
 
         const Index node              = node_id;
         const Vec3  position          = positions.row_vec3(node);
@@ -384,10 +384,10 @@ void apply_inertia_relief(model::ModelData& model_data,
 
     auto& positions = *model_data.positions;
 
-    logging::error(global_load_mat.rows == positions.rows,
+    logging::error(global_load_mat.rows() == positions.rows(),
         "InertiaRelief: global_load_mat.rows != positions.rows (",
-        global_load_mat.rows, " vs ", positions.rows, ")");
-    logging::error(global_load_mat.components >= 3,
+        global_load_mat.rows(), " vs ", positions.rows(), ")");
+    logging::error(global_load_mat.components() >= 3,
         "InertiaRelief: global_load_mat.components must be at least 3");
 
     /**
@@ -411,10 +411,10 @@ void apply_inertia_relief(model::ModelData& model_data,
             Vec3 resultant_force  = Vec3::Zero();
             Vec3 resultant_moment = Vec3::Zero();
 
-            const bool has_nodal_moments = loads.components >= 6;
+            const bool has_nodal_moments = loads.components() >= 6;
 
             // Sum the contribution of every node
-            for (Index node = 0; node < loads.rows; ++node) {
+            for (Index node = 0; node < loads.rows(); ++node) {
                 // Components zero to two represent the nodal force vector
                 const Vec3 nodal_force{
                     loads(node, 0),

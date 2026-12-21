@@ -84,7 +84,7 @@ void register_initial_condition(fem::io::dsl::Registry& registry, model::Model& 
                         "INITIALCONDITION: field ", field_name, " does not exist");
                     logging::error((*field)->domain == model::FieldDomain::NODE,
                         "INITIALCONDITION: field ", field_name, " must use NODE domain");
-                    logging::error((*field)->components == components,
+                    logging::error((*field)->components() == components,
                         "INITIALCONDITION: ", type, " field must have ", components, " components");
                 } else {
                     *field = model._data->create_field("INITIAL_" + type,
@@ -120,16 +120,16 @@ void register_initial_condition(fem::io::dsl::Registry& registry, model::Model& 
                         logging::error(*field != nullptr,
                             "INITIALCONDITION: field not initialized");
                         const Index node = model.compiled_node_id(target);
-                        logging::error(node >= 0 && node < (*field)->rows,
+                        logging::error(node >= 0 && node < (*field)->rows(),
                             "INITIALCONDITION: node ", target, " is out of bounds");
-                        for (Index component = (*field)->components; component < static_cast<Index>(values.size()); ++component) {
+                        for (Index component = (*field)->components(); component < static_cast<Index>(values.size()); ++component) {
                             logging::error(values[component] == skip_token,
                                 "INITIALCONDITION: too many components for ", (*field)->name);
                         }
 
                         // Parse supplied components locally, preserving FIELD's explicit
                         // NaN/Inf spellings and leaving skipped components unchanged.
-                        for (Index component = 0; component < (*field)->components; ++component) {
+                        for (Index component = 0; component < (*field)->components(); ++component) {
                             const std::string& token = values[component];
                             if (token == skip_token) continue;
 

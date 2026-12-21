@@ -15,8 +15,8 @@ TEST(ModelDisplacement, TotalDisplacementAndReset) {
     const auto initial = model.get_displacement();
 
     model::Field u("DISPLACEMENT", model::FieldDomain::NODE, 2, 6);
-    for (Index node = 0; node < u.rows; ++node) {
-        for (Index dof = 0; dof < u.components; ++dof) {
+    for (Index node = 0; node < u.rows(); ++node) {
+        for (Index dof = 0; dof < u.components(); ++dof) {
             EXPECT_EQ(initial(node, dof), 0);
             u(node, dof) = Precision(node + 1) * Precision(dof + 1) / 8;
         }
@@ -27,8 +27,8 @@ TEST(ModelDisplacement, TotalDisplacementAndReset) {
     model.set_displacement(u);
     const auto recovered = model.get_displacement();
 
-    for (Index node = 0; node < u.rows; ++node) {
-        for (Index dof = 0; dof < u.components; ++dof) {
+    for (Index node = 0; node < u.rows(); ++node) {
+        for (Index dof = 0; dof < u.components(); ++dof) {
             EXPECT_EQ((*positions)(node, dof),
                       dof < 3 ? reference(node, dof) + u(node, dof) : u(node, dof));
             EXPECT_EQ(recovered(node, dof), u(node, dof));
@@ -41,8 +41,8 @@ TEST(ModelDisplacement, TotalDisplacementAndReset) {
     EXPECT_EQ(model._data->positions, positions);
     EXPECT_EQ(positions->name, "POSITION");
 
-    for (Index node = 0; node < u.rows; ++node) {
-        for (Index dof = 0; dof < u.components; ++dof) {
+    for (Index node = 0; node < u.rows(); ++node) {
+        for (Index dof = 0; dof < u.components(); ++dof) {
             EXPECT_EQ((*positions)(node, dof), reference(node, dof));
             EXPECT_EQ(reset(node, dof), 0);
         }

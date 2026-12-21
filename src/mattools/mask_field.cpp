@@ -36,15 +36,15 @@ model::Field mask_field(const model::Field& field,
                         const BooleanMatrix& mask,
                         const std::string& name) {
     // Validate compatible shapes before accessing any mask entry.
-    logging::error(field.rows == mask.rows() && field.components == mask.cols(),
+    logging::error(field.rows() == mask.rows() && field.components() == mask.cols(),
         "mask_field: field/mask shape mismatch");
 
     // Preserve metadata and initialize undefined entries before selection.
     model::Field result = field.nan_like(name);
 
     // Copy only selected values without modifying the source field.
-    for (Index row = 0; row < field.rows; ++row) {
-        for (Index component = 0; component < field.components; ++component) {
+    for (Index row = 0; row < field.rows(); ++row) {
+        for (Index component = 0; component < field.components(); ++component) {
             if (mask(row, component)) {
                 result(row, component) = field(row, component);
             }

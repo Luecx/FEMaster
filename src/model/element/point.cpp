@@ -39,7 +39,7 @@ namespace fem::model {
  * Constructs a point element from its persistent topology.
  *
  * Only the element identifier and one-node connectivity belong to the persistent
- * definition. Section assignment, compiled offsets and ModelData binding are
+ * definition. Section assignment, layout entry and ModelData binding are
  * supplied separately by the model construction and compilation process.
  *
  * @param elem_id Element identifier.
@@ -221,12 +221,12 @@ MapMatrix PointElement::evaluate(
         logging::error(target_displacement != nullptr,
             "PointElement: internal force evaluation requires displacement");
 
-        const Index node = node_ids[0];
-        const Index row  = elem_nodal_offset;
+        const Index     node  = node_ids[0];
+        const FieldView force = internal_force->view(field_entry);
 
         for (Index dof = 0; dof < 3; ++dof) {
-            (*internal_force)(row, dof    ) += section->spring_constants_       (dof) * (*target_displacement)(node, dof);
-            (*internal_force)(row, dof + 3) += section->rotary_spring_constants_(dof) * (*target_displacement)(node, dof + 3);
+            force(0, dof    ) += section->spring_constants_       (dof) * (*target_displacement)(node, dof);
+            force(0, dof + 3) += section->rotary_spring_constants_(dof) * (*target_displacement)(node, dof + 3);
         }
     }
 

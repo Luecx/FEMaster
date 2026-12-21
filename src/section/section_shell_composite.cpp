@@ -103,9 +103,8 @@ CompositeShellSection::CompositeShellSection(
  * @param position_reference Physical reference position of the shell point.
  * @param shell_basis_global Geometric shell basis in global coordinates.
  * @param strain_shell Generalized strain in the geometric shell basis.
- * @param old_material_state First through-thickness input state row.
- * @param new_material_state Optional first through-thickness output state row.
- * @param material_state_stride Scalar distance between consecutive state rows.
+ * @param old_material_state Input state view of all layer points of the shell IP.
+ * @param new_material_state Optional output state view of all layer points.
  * @param resultants_shell Integrated resultants in the geometric shell basis.
  * @param tangent_shell Consistent generalized tangent in the geometric shell basis.
  */
@@ -113,9 +112,8 @@ void CompositeShellSection::evaluate(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_shell,
-    const Precision*              old_material_state,
-    Precision*                    new_material_state,
-    Index                         material_state_stride,
+    model::ConstFieldView         old_material_state,
+    model::FieldView              new_material_state,
     ShellStressResultants&        resultants_shell,
     Mat8&                         tangent_shell
 ) const {
@@ -173,9 +171,9 @@ void CompositeShellSection::evaluate(
             // follows from the plane-stress reduction.
             const GreenLagrangeStrain material_strain = strain_layer.at_thickness(z);
 
-            const Precision* old_state = old_material_state + mp * material_state_stride;
+            const Precision* old_state = old_material_state[mp].data();
             Precision* new_state = new_material_state
-                ? new_material_state + mp * material_state_stride
+                ? new_material_state[mp].data()
                 : nullptr;
 
             PK2Stress material_stress;
@@ -220,8 +218,7 @@ CauchyStress CompositeShellSection::recover_stress(
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_base,
     const ShellGeneralizedStrain& strain_increment,
-    const Precision*              old_material_state,
-    Index                         material_state_stride,
+    model::ConstFieldView         old_material_state,
     Precision                     z,
     const Mat3&                   deformation_gradient_base,
     const Mat3&                   deformation_gradient_increment
@@ -247,7 +244,7 @@ CauchyStress CompositeShellSection::recover_stress(
     const Precision dz        = layer.thickness / Precision(layer.points - 1);
     const Precision position  = std::clamp((z - z_bottom) / dz, Precision(0), Precision(layer.points - 1));
     const Index     state_mp  = first_mp + std::lround(position);
-    const Precision* old_state = old_material_state + state_mp * material_state_stride;
+    const Precision* old_state = old_material_state[state_mp].data();
 
     const Mat3 output_basis_global  = stress_basis(position_reference, shell_basis_global);
     const Mat3 section_basis_global = orientation_ ? output_basis_global : shell_basis_global;

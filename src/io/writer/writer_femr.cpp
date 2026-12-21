@@ -210,7 +210,7 @@ void FemrWriter::write_model_data(const model::ModelData& model_data) {
 
     Bytes payload;
     const std::uint64_t node_count = model_data.positions
-        ? static_cast<std::uint64_t>(model_data.positions->rows) : 0;
+        ? static_cast<std::uint64_t>(model_data.positions->rows()) : 0;
     const std::uint64_t element_count = static_cast<std::uint64_t>(model_data.elements.size());
     append_uint(payload, node_count); append_uint(payload, element_count);
     logging::error(model_data.positions != nullptr || node_count == 0,
@@ -301,14 +301,14 @@ void FemrWriter::write_field(const model::Field& field, const std::string& field
     metadata.push_back(field_domain_code(field.domain));
     metadata.push_back(static_cast<std::uint8_t>(sizeof(Precision)));
     append_uint(metadata, std::uint16_t{0});
-    append_uint(metadata, static_cast<std::uint64_t>(field.rows));
-    append_uint(metadata, static_cast<std::uint64_t>(field.components));
+    append_uint(metadata, static_cast<std::uint64_t>(field.rows()));
+    append_uint(metadata, static_cast<std::uint64_t>(field.components()));
     write_chunk("FMET", metadata);
 
     Bytes values;
     values.reserve(field.values.size() * sizeof(Precision));
-    for (Index row = 0; row < field.rows; ++row)
-        for (Index component = 0; component < field.components; ++component)
+    for (Index row = 0; row < field.rows(); ++row)
+        for (Index component = 0; component < field.components(); ++component)
             append_precision(values, field(row, component));
     Bytes data; append_uint(data, field_id); data.insert(data.end(), values.begin(), values.end());
     write_chunk("FDAT", data, FemrCompression::Lz4);

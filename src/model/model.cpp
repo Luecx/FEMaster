@@ -75,7 +75,7 @@ Field Model::get_displacement() const {
     displacement.name = "DISPLACEMENT";
     const auto& reference = *_data->positions_reference;
 
-    for (Index node = 0; node < displacement.rows; ++node) {
+    for (Index node = 0; node < displacement.rows(); ++node) {
         for (Index dof = 0; dof < 3; ++dof) {
             displacement(node, dof) -= reference(node, dof);
         }
@@ -92,7 +92,7 @@ void Model::set_displacement(const Field& displacement) {
     auto& current         = *_data->positions;
     const auto& reference = *_data->positions_reference;
 
-    for (Index node = 0; node < current.rows; ++node) {
+    for (Index node = 0; node < current.rows(); ++node) {
         for (Index dof = 0; dof < 3; ++dof) {
             current(node, dof) = reference(node, dof) + displacement(node, dof);
         }
@@ -113,8 +113,9 @@ void Model::reset_displacement() {
  * Initializes persistent element state required during one analysis step.
  *
  * Material-point history is allocated on first use after section assignment,
- * with a state width matching the current constitutive laws. A subsequent step
- * reuses the committed field unless an independent analysis has cleared it.
+ * with exactly the state values required by the current constitutive laws. A
+ * subsequent step reuses the committed field unless an independent analysis has
+ * cleared it.
  *
  * Every compiled structural element receives a lifecycle callback. Elements
  * that do not require persistent step data use the default no-op implementation,
@@ -130,26 +131,24 @@ void Model::reset_displacement() {
  */
 void Model::step_begin() {
     // Initialize material history before element caches inspect constitutive
-    // tangents. Stateless materials still require one addressable component.
-    const Index material_points = _data->field_rows(FieldDomain::ELEMENT_MP);
-    if (material_points > 0) {
-        const Index state_width = std::max<Index>(1, maximum_material_state_size());
+    // tangents. Both states share one layout in which every material point owns
+    // exactly the values of its elastic law.
+    const FieldLayout::Ptr state_layout = material_state_layout();
 
-        if (!_data->material_state_old) {
-            _data->material_state_old = std::make_shared<Field>(
-                "MATERIAL_STATE_OLD", FieldDomain::ELEMENT_MP, material_points, state_width);
-            _data->material_state_new = std::make_shared<Field>(
-                "MATERIAL_STATE_NEW", FieldDomain::ELEMENT_MP, material_points, state_width);
+    if (!_data->material_state_old) {
+        _data->material_state_old = std::make_shared<Field>(
+            "MATERIAL_STATE_OLD", FieldDomain::ELEMENT_MP, state_layout, 1);
+        _data->material_state_new = std::make_shared<Field>(
+            "MATERIAL_STATE_NEW", FieldDomain::ELEMENT_MP, state_layout, 1);
 
-            initialize_material_state(*_data->material_state_old);
-            _data->material_state_new->values = _data->material_state_old->values;
-        } else {
-            logging::error(_data->material_state_new != nullptr
-                        && _data->material_state_old != _data->material_state_new
-                        && _data->material_state_old->rows == material_points
-                        && _data->material_state_old->components >= state_width,
-                "Model: material history is incompatible with the current mesh or material");
-        }
+        initialize_material_state(*_data->material_state_old);
+        _data->material_state_new->values = _data->material_state_old->values;
+    } else {
+        logging::error(_data->material_state_new != nullptr
+                    && _data->material_state_old != _data->material_state_new,
+            "Model: material history requires separate old and new states");
+        logging::error(*_data->material_state_old->layout() == *state_layout,
+            "Model: material history is incompatible with the current mesh or material");
     }
 
     const Index element_count = static_cast<Index>(_data->elements.size());
@@ -428,7 +427,7 @@ std::ostream& operator<<(std::ostream& ostream, const Model& model) {
     };
 
     // Use the compiled position field as the authoritative dense node count
-    const Index node_count = model_data.positions ? model_data.positions->rows : Index(0);
+    const Index node_count = model_data.positions ? model_data.positions->rows() : Index(0);
 
     // Write a compact and side-effect-free summary with aligned labels
     ostream << "compiled  = " << (model_data.compiled ? "true" : "false") << '\n';

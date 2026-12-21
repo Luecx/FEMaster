@@ -89,11 +89,11 @@ IntegratedShellSection::IntegratedShellSection(
  * Integrates one shell integration point through the five physical material
  * points of the section.
  *
- * The state pointers address the first old/new material-point rows belonging to
- * the shell integration point. Consecutive rows are separated by
- * `material_state_stride` scalar components. `new_material_state == nullptr`
- * marks a state-neutral query and is forwarded as `nullptr` to every material
- * point instead of creating or advancing through-thickness trial history.
+ * The state views cover the old/new material points of the shell integration
+ * point; entry mp holds the state values of material point mp. An empty
+ * `new_material_state` marks a state-neutral query and is forwarded as
+ * `nullptr` to every material point instead of creating or advancing
+ * through-thickness trial history.
  *
  * Generalized membrane strains and curvatures reconstruct the in-plane material
  * strain through
@@ -110,9 +110,8 @@ IntegratedShellSection::IntegratedShellSection(
  * @param position_reference Physical reference position of the shell point.
  * @param shell_basis_global Geometric shell basis in global coordinates.
  * @param strain_shell Generalized strain in the geometric shell basis.
- * @param old_material_state First of the five through-thickness input state rows.
- * @param new_material_state Optional first through-thickness output state row.
- * @param material_state_stride Scalar distance between consecutive state rows.
+ * @param old_material_state Input state view of the five material points.
+ * @param new_material_state Optional output state view of the five material points.
  * @param resultants_shell Integrated resultants in the geometric shell basis.
  * @param tangent_shell Consistent generalized tangent in the geometric shell basis.
  */
@@ -120,9 +119,8 @@ void IntegratedShellSection::evaluate(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_shell,
-    const Precision*              old_material_state,
-    Precision*                    new_material_state,
-    Index                         material_state_stride,
+    model::ConstFieldView         old_material_state,
+    model::FieldView              new_material_state,
     ShellStressResultants&        resultants_shell,
     Mat8&                         tangent_shell
 ) const {
@@ -167,9 +165,9 @@ void IntegratedShellSection::evaluate(
 
         // Resolve the material-point history rows without advancing a null output
         // pointer during state-neutral evaluations.
-        const Precision* old_state = old_material_state + mp * material_state_stride;
+        const Precision* old_state = old_material_state[mp].data();
         Precision* new_state = new_material_state
-            ? new_material_state + mp * material_state_stride
+            ? new_material_state[mp].data()
             : nullptr;
 
         PK2Stress material_stress;
@@ -237,8 +235,7 @@ CauchyStress IntegratedShellSection::recover_stress(
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_base,
     const ShellGeneralizedStrain& strain_increment,
-    const Precision*              old_material_state,
-    Index                         material_state_stride,
+    model::ConstFieldView         old_material_state,
     Precision                     z,
     const Mat3&                   deformation_gradient_base,
     const Mat3&                   deformation_gradient_increment
@@ -273,7 +270,7 @@ CauchyStress IntegratedShellSection::recover_stress(
         }
     }
 
-    const Precision* old_state = old_material_state + state_mp * material_state_stride;
+    const Precision* old_state = old_material_state[state_mp].data();
 
     PK2Stress stress_base;
     Mat6      material_tangent;

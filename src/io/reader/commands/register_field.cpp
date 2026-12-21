@@ -108,18 +108,8 @@ void register_field(fem::io::dsl::Registry& registry, model::Model& model) {
                 "FIELD: COLS exceeds internal limit of ", detail::kMaxFieldCols);
 
             const auto domain = detail::parse_field_domain(type);
-            if (domain == model::FieldDomain::ELEMENT_NODAL) {
-                logging::error(model._data->element_nodal_offsets != nullptr,
-                    "FIELD: TYPE=ELEMENT_NODAL requires compiled element enumeration");
-            }
-            if (domain == model::FieldDomain::ELEMENT_IP) {
-                logging::error(model._data->element_ip_offsets != nullptr,
-                    "FIELD: TYPE=ELEMENT_IP requires compiled integration-point enumeration");
-            }
-            if (domain == model::FieldDomain::ELEMENT_MP) {
-                logging::error(model._data->element_mp_offsets != nullptr,
-                    "FIELD: TYPE=ELEMENT_MP requires compiled material-point enumeration");
-            }
+            logging::error(domain == model::FieldDomain::NODE || model._data->element_layout != nullptr,
+                "FIELD: TYPE=", type, " requires compiled element enumeration");
 
             const bool fill_nan = fill == "NAN";
             ctx->field = model._data->create_field(name, domain, cols, fill_nan);
@@ -131,17 +121,13 @@ void register_field(fem::io::dsl::Registry& registry, model::Model& model) {
 
         static const std::string kSkipToken = "__SKIP__";
 
-        const auto assign_values = [ctx](Index row,
+        // writes the values of one line into the view of one row of the field
+        const auto assign_values = [ctx](model::FieldView row,
                                          const std::array<std::string, detail::kMaxFieldCols>& values) {
-            logging::error(ctx->field != nullptr,
-                "FIELD: internal error (field not initialized)");
-            logging::error(row >= 0 && row < ctx->field->rows,
-                "FIELD: resolved row ", row, " is out of bounds for field ", ctx->field->name);
-
             for (Index c = 0; c < ctx->cols; ++c) {
                 const auto& token = values[c];
                 if (token != kSkipToken) {
-                    (*ctx->field)(row, c) = detail::parse_precision_or_throw(token);
+                    row(c) = detail::parse_precision_or_throw(token);
                 }
             }
             for (Index c = ctx->cols; c < detail::kMaxFieldCols; ++c) {
@@ -173,7 +159,7 @@ void register_field(fem::io::dsl::Registry& registry, model::Model& model) {
                     const Index row = ctx->field->domain == model::FieldDomain::NODE
                         ? model.compiled_node_id(target)
                         : model.compiled_element_id(target);
-                    assign_values(row, values);
+                    assign_values(ctx->field->view(row), values);
                 })
             )
         );
@@ -188,13 +174,13 @@ void register_field(fem::io::dsl::Registry& registry, model::Model& model) {
                     .fixed<std::string, detail::kMaxFieldCols>().name("V").desc("Values")
                         .on_empty(kSkipToken).on_missing(kSkipToken)
                 )
-                .bind([get_element, assign_values](const std::string& target,
-                                                   Index local_node,
-                                                   const std::array<std::string, detail::kMaxFieldCols>& values) {
+                .bind([ctx, get_element, assign_values](const std::string& target,
+                                                        Index local_node,
+                                                        const std::array<std::string, detail::kMaxFieldCols>& values) {
                     const auto element = get_element(target);
                     logging::error(local_node >= 0 && local_node < element->n_nodes(),
                         "FIELD: local node ", local_node, " is out of bounds for element ", target);
-                    assign_values(element->elem_nodal_offset + local_node, values);
+                    assign_values(ctx->field->view(element->field_entry)[local_node], values);
                 })
             )
         );
@@ -209,14 +195,14 @@ void register_field(fem::io::dsl::Registry& registry, model::Model& model) {
                     .fixed<std::string, detail::kMaxFieldCols>().name("V").desc("Values")
                         .on_empty(kSkipToken).on_missing(kSkipToken)
                 )
-                .bind([get_element, assign_values](const std::string& target,
-                                                   Index local_ip,
-                                                   const std::array<std::string, detail::kMaxFieldCols>& values) {
+                .bind([ctx, get_element, assign_values](const std::string& target,
+                                                        Index local_ip,
+                                                        const std::array<std::string, detail::kMaxFieldCols>& values) {
                     const auto element = get_element(target);
                     logging::error(local_ip >= 0 && local_ip < element->num_ip(),
                         "FIELD: local integration point ", local_ip,
                         " is out of bounds for element ", target);
-                    assign_values(element->ip_index(local_ip), values);
+                    assign_values(ctx->field->view(element->field_entry)[local_ip], values);
                 })
             )
         );
@@ -232,10 +218,10 @@ void register_field(fem::io::dsl::Registry& registry, model::Model& model) {
                     .fixed<std::string, detail::kMaxFieldCols>().name("V").desc("Values")
                         .on_empty(kSkipToken).on_missing(kSkipToken)
                 )
-                .bind([get_element, assign_values](const std::string& target,
-                                                   Index local_ip,
-                                                   Index local_mp,
-                                                   const std::array<std::string, detail::kMaxFieldCols>& values) {
+                .bind([ctx, get_element, assign_values](const std::string& target,
+                                                        Index local_ip,
+                                                        Index local_mp,
+                                                        const std::array<std::string, detail::kMaxFieldCols>& values) {
                     const auto element = get_element(target);
                     logging::error(local_ip >= 0 && local_ip < element->num_ip(),
                         "FIELD: local integration point ", local_ip,
@@ -243,10 +229,7 @@ void register_field(fem::io::dsl::Registry& registry, model::Model& model) {
                     logging::error(local_mp >= 0 && local_mp < element->num_mp_per_ip(),
                         "FIELD: local material point ", local_mp,
                         " is out of bounds for element ", target);
-                    assign_values(
-                        element->mp_index(local_ip, local_mp),
-                        values
-                    );
+                    assign_values(ctx->field->view(element->field_entry)[local_ip][local_mp], values);
                 })
             )
         );

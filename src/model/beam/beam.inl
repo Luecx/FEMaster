@@ -373,10 +373,10 @@ MapMatrix BeamElement<N>::evaluate(
             force -= transformation().transpose() * local_thermal;
         }
 
+        const FieldView nodal_force = internal_force->view(field_entry);
         for (Index node = 0; node < N; ++node) {
-            const Index row = elem_nodal_offset + node;
             for (Index dof = 0; dof < 6; ++dof) {
-                (*internal_force)(row, dof) += force(node * 6 + dof);
+                nodal_force(node, dof) += force(node * 6 + dof);
             }
         }
     }
@@ -461,8 +461,9 @@ bool BeamElement<N>::compute_section_forces(
     const Field* base_displacement,
     const Field* base_temperature
 ) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
+    // element-nodal rows of this element
+    const FieldView forces  = section_forces .view(this->field_entry);
+    const FieldView moments = section_moments.view(this->field_entry);
 
     (void) base_temperature;
     validate_reference_base_displacement(base_displacement);
@@ -504,18 +505,17 @@ bool BeamElement<N>::compute_section_forces(
     // Local end forces are ordered [Fx, Fy, Fz, Mx, My, Mz]
     for (Index i = 0; i < N; ++i) {
         const Precision sign = (i == 1 && N == 2) ? 1 : -1;
-        const Index     row  = offset + i;
 
-        section_forces (row, 0) = sign * q_local(i * 6 + 0);
-        section_forces (row, 1) = sign * q_local(i * 6 + 1);
-        section_forces (row, 2) = sign * q_local(i * 6 + 2);
-        section_forces (row, 3) = Precision(0);
-        section_forces (row, 4) = Precision(0);
-        section_forces (row, 5) = Precision(0);
+        forces (i, 0) = sign * q_local(i * 6 + 0);
+        forces (i, 1) = sign * q_local(i * 6 + 1);
+        forces (i, 2) = sign * q_local(i * 6 + 2);
+        forces (i, 3) = Precision(0);
+        forces (i, 4) = Precision(0);
+        forces (i, 5) = Precision(0);
 
-        section_moments(row, 0) = sign * q_local(i * 6 + 3);
-        section_moments(row, 1) = sign * q_local(i * 6 + 4);
-        section_moments(row, 2) = sign * q_local(i * 6 + 5);
+        moments(i, 0) = sign * q_local(i * 6 + 3);
+        moments(i, 1) = sign * q_local(i * 6 + 4);
+        moments(i, 2) = sign * q_local(i * 6 + 5);
     }
     return true;
 }

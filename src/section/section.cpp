@@ -16,8 +16,6 @@
 
 #include "../material/isotropic_j2_elasticity.h"
 
-#include <algorithm>
-
 namespace fem {
 
 /**
@@ -59,23 +57,20 @@ Precision Section::equivalent_plastic_strain(Index mp, const Precision* state) c
 }
 
 /**
- * @brief Returns the largest constitutive state width of all material points.
+ * @brief Returns the number of constitutive state values of one material point.
  *
- * Sizes the model-wide ELEMENT_MP state field. Material points without
- * elasticity need no state and count as zero.
+ * The model allocates exactly this many values for the material point in its
+ * material state layout. Material points without elasticity need no state.
  *
- * @return Index Maximum state size over all material points of the section.
+ * @param mp Element-local material point index.
+ * @return Index State size of the elastic law owning the material point.
  */
-Index Section::material_state_size() const {
-    Index maximum_size = 0;
-    for (Index mp = 0; mp < num_mp_per_ip(); ++mp) {
-        // state width of the material owning this material point
-        const auto material = material_at(mp);
-        if (!material || !material->has_elasticity()) continue;
+Index Section::material_state_size(Index mp) const {
+    // material owning this material point
+    const auto material = material_at(mp);
+    if (!material || !material->has_elasticity()) return 0;
 
-        maximum_size = std::max(maximum_size, material->elasticity()->state_size());
-    }
-    return maximum_size;
+    return material->elasticity()->state_size();
 }
 
 /**

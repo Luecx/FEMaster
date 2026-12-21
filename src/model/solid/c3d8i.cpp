@@ -226,7 +226,7 @@ void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& resu
 
     // Build the additional material rotation and its three angle derivatives
     auto angles_field                       = this->_model_data->material_orientation;
-    logging::error(angles_field->components == 3,
+    logging::error(angles_field->components() == 3,
         "Field '", angles_field->name, "': material orientation requires 3 components");
 
     const Index row    = this->elem_id;
@@ -264,8 +264,7 @@ void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& resu
         // Differentiate only the constitutive orientation transformation while
         // reading the committed material-point history.
         const Vec3 position_reference = this->interpolate<D>(reference_coords, point.r, point.s, point.t);
-        const Index      state_row    = this->mp_index(ip);
-        const Precision* old_state    = &(*this->_model_data->material_state_old)(state_row, 0);
+        const Precision* old_state    = this->material_state(*this->_model_data->material_state_old, ip);
 
         const auto tangent_derivatives = this->get_section()->tangent_rotation_derivatives(
             position_reference,
@@ -420,7 +419,7 @@ MapMatrix C3D8I::stiffness_geom(
             constitutive_strain_target.head<3>().array() -= free;
         }
 
-        const Precision* old_state = &(*this->_model_data->material_state_old)(this->mp_index(ip), 0);
+        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
 
         PK2Stress stress_base;
         PK2Stress stress_target;
@@ -670,10 +669,9 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
         const GreenLagrangeStrain constitutive_strain(
             constitutive_strain_values);
 
-        const Index      state_row = this->mp_index(ip);
-        const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
+        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
         Precision*       new_state = write_material_state
-            ? &(*this->_model_data->material_state_new)(state_row, 0)
+            ? this->material_state(*this->_model_data->material_state_new, ip)
             : nullptr;
 
         PK2Stress stress;
@@ -855,7 +853,7 @@ C3D8I::Vector24 C3D8I::local_displacement(const Field& displacement) {
  * Adds element translational forces to the element-nodal accumulator.
  *
  * The output must use the ELEMENT_NODAL domain and provide at least XYZ
- * components. Each local node contributes to its row behind elem_nodal_offset.
+ * components. Each local node contributes to its row of the element's view.
  *
  * @param node_forces Element-nodal force accumulator.
  * @param local_force Element force in node-major XYZ ordering.
@@ -863,13 +861,14 @@ C3D8I::Vector24 C3D8I::local_displacement(const Field& displacement) {
 void C3D8I::assemble_local_force(Field& node_forces, const Vector24& local_force) {
     logging::error(node_forces.domain == FieldDomain::ELEMENT_NODAL,
         "C3D8I: internal force output must use ELEMENT_NODAL domain");
-    logging::error(node_forces.components >= D,
+    logging::error(node_forces.components() >= D,
         "C3D8I: internal force output requires at least three components");
 
+    // element-nodal rows of this element
+    const FieldView nodal_force = node_forces.view(field_entry);
     for (Index node = 0; node < N; ++node) {
-        const Index row = elem_nodal_offset + node;
         for (Index dof = 0; dof < D; ++dof) {
-            node_forces(row, dof) += local_force(D * node + dof);
+            nodal_force(node, dof) += local_force(D * node + dof);
         }
     }
 }
@@ -1150,7 +1149,7 @@ void C3D8I::compute_stress_strain(
         }
 
         const Precision* old_state =
-            &(*this->_model_data->material_state_old)(this->mp_index(ip), 0);
+            this->material_state(*this->_model_data->material_state_old, ip);
 
         PK2Stress stress_base;
         Mat6      tangent;

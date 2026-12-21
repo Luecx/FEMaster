@@ -131,7 +131,7 @@ void Convection::apply_rhs(
         "CONVECTION: reference positions are not initialized");
     logging::error(rhs.domain == model::FieldDomain::NODE,
         "CONVECTION: target field must be a NODE field");
-    logging::error(rhs.components == 1,
+    logging::error(rhs.components() == 1,
         "CONVECTION: target field must have exactly one component");
 
     // The film coefficient is shared by the ambient source and operator; a
@@ -143,7 +143,7 @@ void Convection::apply_rhs(
     const Precision source        = h * ambient_temperature_;
     const auto&     surface_ids   = region_->data();
     const Index     surface_count = static_cast<Index>(surface_ids.size());
-    const Index     node_count    = rhs.rows;
+    const Index     node_count    = rhs.rows();
     Precision*      rhs_data      = rhs.data();
 
     // Limit the number of workers to the available surfaces
@@ -255,7 +255,7 @@ void Convection::apply_matrix(
         "CONVECTION: target surface region is not set");
     logging::error(model_data.positions_reference != nullptr,
         "CONVECTION: reference positions are not initialized");
-    logging::error(system_dof_ids.nodes() == model_data.positions_reference->rows,
+    logging::error(system_dof_ids.nodes() == model_data.positions_reference->rows(),
         "CONVECTION: thermal DOF map does not match the nodal domain");
     logging::error(system_dof_ids.width() == 1,
         "CONVECTION: thermal DOF map must contain exactly one component");

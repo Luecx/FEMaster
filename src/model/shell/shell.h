@@ -201,7 +201,7 @@ struct ShellElement : StructuralElement {
     StaticMatrix<N, K> nodal_data(const Field& full_data, Index offset = 0, Index stride = 1) {
         StaticMatrix<N, K> res {};
         runtime_assert(
-            full_data.components >= offset + stride * (K - 1) + 1,
+            full_data.components() >= offset + stride * (K - 1) + 1,
             "cannot extract this many elements from the data"
         );
 

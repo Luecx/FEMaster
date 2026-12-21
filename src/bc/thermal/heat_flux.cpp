@@ -73,7 +73,7 @@ void HeatFlux::apply(
         "HEATFLUX: reference positions are not initialized");
     logging::error(load.domain == model::FieldDomain::NODE,
         "HEATFLUX: target field must be a NODE field");
-    logging::error(load.components == 1,
+    logging::error(load.components() == 1,
         "HEATFLUX: target field must have exactly one component");
     logging::error(std::isfinite(heat_flux_),
         "HEATFLUX: prescribed heat flux must be finite");
@@ -87,7 +87,7 @@ void HeatFlux::apply(
     // atomically when the surface traversal runs in parallel.
     const auto& surface_ids   = region_->data();
     const Index surface_count = static_cast<Index>(surface_ids.size());
-    const Index node_count    = load.rows;
+    const Index node_count    = load.rows();
     Precision*  rhs_data      = load.data();
 
     // Limit the number of workers to the available surfaces

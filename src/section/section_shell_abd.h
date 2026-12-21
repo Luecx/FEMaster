@@ -55,15 +55,14 @@ struct ABDShellSection : ShellSection {
     // Apply the constant ABD and transverse-shear operators. Generalized strain
     // is rotated into the prescribed section basis and resultants/tangent are
     // returned in the geometric shell basis. The formulation has no history:
-    // the state rows and material_state_stride are accepted for interface
-    // uniformity but never read or modified.
+    // the state views are accepted for interface uniformity but never read or
+    // modified.
     void evaluate(
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_shell,
-        const Precision*              old_material_state,
-        Precision*                    new_material_state,
-        Index                         material_state_stride,
+        model::ConstFieldView         old_material_state,
+        model::FieldView              new_material_state,
         ShellStressResultants&        resultants_shell,
         Mat8&                         tangent_shell
     ) const override;
@@ -75,8 +74,7 @@ struct ABDShellSection : ShellSection {
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_base,
         const ShellGeneralizedStrain& strain_increment,
-        const Precision*              old_material_state,
-        Index                         material_state_stride,
+        model::ConstFieldView         old_material_state,
         Precision                     z,
         const Mat3&                   deformation_gradient_base,
         const Mat3&                   deformation_gradient_increment
