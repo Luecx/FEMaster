@@ -26,7 +26,7 @@ namespace loadcase {
  *
  * The sequence is
  *
- *     validate -> prepare -> assign_sections -> step_begin -> execute -> step_end
+ *     validate -> prepare -> step_begin -> execute -> finish -> step_end
  *
  * A datacheck stops after validation and never initializes element caches.
  *
@@ -45,7 +45,6 @@ void LoadCase::run() {
     bool step_active = false;
     try {
         prepare();
-        model->assign_sections();
         model->step_begin();
         step_active = true;
         execute();

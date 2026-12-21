@@ -169,14 +169,12 @@ struct Model {
     // Register a named, reusable time-history definition.
     void add_amplitude(bc::Amplitude::Ptr amplitude);
 
-    // Compiled element preparation and analysis lifecycle. Section assignment
-    // binds compiled elements to their section definitions, and shell-normal
+    // Compiled element preparation and analysis lifecycle. Shell-normal
     // construction prepares element-nodal reference geometry. step_begin() and
     // step_end() manage analysis-local element caches independently of the
     // persistent topology created by compile().
     void step_begin();
     void step_end();
-    void assign_sections();
     void build_shell_element_normals(Precision equalize_angle_degrees = Precision(20));
 
     // Material-point history allocation and initialization. The maximum width is
@@ -287,6 +285,9 @@ struct Model {
     // to the supplied stream.
     void print_overview() const;
     friend std::ostream& operator<<(std::ostream& ostream, const Model& model);
+
+private:
+    void assign_sections();
 };
 
 #include "model.ipp"
