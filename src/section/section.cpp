@@ -16,6 +16,8 @@
 
 #include "../material/isotropic_j2_elasticity.h"
 
+#include <algorithm>
+
 namespace fem {
 
 /**
@@ -57,18 +59,41 @@ Precision Section::equivalent_plastic_strain(Index mp, const Precision* state) c
 }
 
 /**
- * @brief Checks whether the section stores plastic history.
+ * @brief Returns the largest constitutive state width of all material points.
  *
- * Single-material sections check their one material. Layered sections override
- * this and check every layer.
+ * Sizes the model-wide ELEMENT_MP state field. Material points without
+ * elasticity need no state and count as zero.
  *
- * @return bool True if the material uses J2 plasticity.
+ * @return Index Maximum state size over all material points of the section.
+ */
+Index Section::material_state_size() const {
+    Index maximum_size = 0;
+    for (Index mp = 0; mp < num_mp_per_ip(); ++mp) {
+        // state width of the material owning this material point
+        const auto material = material_at(mp);
+        if (!material || !material->has_elasticity()) continue;
+
+        maximum_size = std::max(maximum_size, material->elasticity()->state_size());
+    }
+    return maximum_size;
+}
+
+/**
+ * @brief Checks whether any material point stores plastic history.
+ *
+ * Layered sections may combine J2 and elastic materials, so every material
+ * point is checked.
+ *
+ * @return bool True if at least one material point uses J2 plasticity.
  */
 bool Section::has_plasticity() const {
-    // material of the single material point family
-    const auto material = material_at(0);
-    return material && material->has_elasticity()
-        && material->elasticity()->as<material::IsotropicJ2Elasticity>() != nullptr;
+    for (Index mp = 0; mp < num_mp_per_ip(); ++mp) {
+        // only J2 plasticity carries plastic history
+        const auto material = material_at(mp);
+        if (material && material->has_elasticity()
+            && material->elasticity()->as<material::IsotropicJ2Elasticity>()) return true;
+    }
+    return false;
 }
 
 /**

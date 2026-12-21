@@ -155,9 +155,6 @@ struct ShellElement : StructuralElement {
     Index num_ip() const override {
         return integration_scheme().count();
     }
-    Index num_mp_per_ip() const override {
-        return get_section()->num_mp_per_ip();
-    }
 
     ElDofs dofs() const override {
         return ElDofs{true, true, true, true, true, true};

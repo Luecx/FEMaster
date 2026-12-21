@@ -79,7 +79,8 @@ struct ElementInterface : public Castable {
         return const_cast<Index*>(static_cast<const ElementInterface*>(this)->nodes());
     }
 
-    virtual Index num_mp_per_ip() const { return 1; }
+    // material points per integration point, defined by the section
+    Index num_mp_per_ip() const { return _section ? _section->num_mp_per_ip() : 1; }
 
     // Optional IP-to-node recovery operator (n_nodes x num_ip); empty if unsupported
     virtual const RowMatrix& extrapolation_matrix() {

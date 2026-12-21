@@ -91,11 +91,8 @@ struct CompositeShellSection : ShellSection {
                              const Mat3&               rotation,
                              const Vec3&               translation) const override;
 
-    // Largest state width of all layers, plastic history in any layer and
     // thickness-averaged density
-    [[nodiscard]] Index     material_state_size() const override;
-    [[nodiscard]] bool      has_plasticity     () const override;
-    [[nodiscard]] Precision density            () const override;
+    [[nodiscard]] Precision density() const override;
 
     // Sum of the Simpson points of all layers
     [[nodiscard]] Index num_mp_per_ip() const override { return num_mp_; }

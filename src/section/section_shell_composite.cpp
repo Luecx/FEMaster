@@ -22,7 +22,6 @@
 #include "../continuum/strain/strain_green_lagrange.h"
 #include "../continuum/stress/stress_pk2.h"
 #include "../core/logging.h"
-#include "../material/isotropic_j2_elasticity.h"
 
 #include <Eigen/LU>
 
@@ -326,28 +325,6 @@ material::Material::Ptr CompositeShellSection::material_at(Index mp) const {
     logging::error(false,
         "CompositeShellSection: material point ", mp, " exceeds the ", num_mp_, " section points");
     return nullptr;
-}
-
-Index CompositeShellSection::material_state_size() const {
-    Index maximum_size = 0;
-    for (const Layer& layer : layers_) {
-        maximum_size = std::max(maximum_size, layer.material->elasticity()->state_size());
-    }
-    return maximum_size;
-}
-
-/**
- * @brief Checks whether any layer stores plastic history.
- *
- * Layers may combine J2 and elastic materials, so every layer is checked.
- *
- * @return bool True if at least one layer uses J2 plasticity.
- */
-bool CompositeShellSection::has_plasticity() const {
-    for (const Layer& layer : layers_) {
-        if (layer.material->elasticity()->as<material::IsotropicJ2Elasticity>()) return true;
-    }
-    return false;
 }
 
 /**

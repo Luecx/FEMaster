@@ -61,19 +61,20 @@ struct Section : public fem::Printable, public Castable, public Indexable<Sectio
     virtual Precision equivalent_plastic_strain(Index mp, const Precision* state) const;
 
     // True if any material point of the section stores plastic history
-    virtual bool has_plasticity() const;
+    bool has_plasticity() const;
 
     // Free thermal strain alpha * (T - T0) at temperature T. Zero without thermal
     // expansion. Sections with several materials must share one expansion law.
     virtual Precision thermal_strain(Precision temperature) const;
 
+    // Number of constitutive material points stored for every integration point.
+    // Element MP enumeration uses this count to allocate a contiguous block of
+    // state rows. Layered sections integrate through the thickness.
+    virtual Index num_mp_per_ip() const { return 1; }
+
     // Largest constitutive state width required by any material point of this
     // section. Sizes the model-wide ELEMENT_MP state field.
-    virtual Index material_state_size() const {
-        return material_ && material_->has_elasticity()
-             ? material_->elasticity()->state_size()
-             : 0;
-    }
+    Index material_state_size() const;
 
     // Copy of this section for one compiled instance. The copy keeps the section
     // id, targets the given compiled element region and places all spatial section

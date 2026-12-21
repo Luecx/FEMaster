@@ -102,11 +102,6 @@ struct ShellSection : Section {
         const Mat3&                   deformation_gradient_increment
     ) const = 0;
 
-    // Return the fixed number of constitutive material points stored for every
-    // in-plane shell integration point. Element MP enumeration uses this count
-    // to allocate a contiguous state-row block before any constitutive call.
-    [[nodiscard]] virtual Index num_mp_per_ip() const = 0;
-
     // Effective section density used for shell mass integration. A negative
     // value marks a section without density, following the material convention.
     [[nodiscard]] virtual Precision density() const {
