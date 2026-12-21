@@ -54,35 +54,6 @@ using constraint::ConstraintTransformer;
 
 namespace {
 
-model::Field current_positions_from_displacement(
-    const model::Field& reference,
-    const model::Field& displacement
-) {
-    logging::error(reference.domain == model::FieldDomain::NODE,
-                   "NonlinearStatic: reference positions must use NODE domain");
-    logging::error(displacement.domain == model::FieldDomain::NODE,
-                   "NonlinearStatic: displacement must use NODE domain");
-    logging::error(reference.rows == displacement.rows,
-                   "NonlinearStatic: reference/displacement row mismatch");
-    logging::error(reference.components == displacement.components,
-                   "NonlinearStatic: reference/displacement component mismatch");
-    logging::error(reference.components >= 6,
-                   "NonlinearStatic: position fields require six components");
-
-    model::Field current = reference;
-
-    for (Index i = 0; i < current.rows; ++i) {
-        for (Index d = 0; d < 3; ++d) {
-            current(i, d) = reference(i, d) + displacement(i, d);
-        }
-        for (Index d = 3; d < 6; ++d) {
-            current(i, d) = displacement(i, d);
-        }
-    }
-
-    return current;
-}
-
 model::Field subtract_field(
     const model::Field& lhs,
     const model::Field& rhs,
@@ -205,16 +176,8 @@ void NonlinearStatic::prepare() {
  * retains solver and path settings, never a copy of condition definitions.
  */
 void NonlinearStatic::execute() {
-    const model::Field reference_positions = *model->_data->positions_reference;
-
     // Recover the total displacement carried over from the previous step.
-    // Reference coordinates remain unchanged so elastic strain is retained.
-    model::Field initial_displacement = *model->_data->positions;
-    for (Index node = 0; node < initial_displacement.rows; ++node) {
-        for (Index dof = 0; dof < 3; ++dof) {
-            initial_displacement(node, dof) -= reference_positions(node, dof);
-        }
-    }
+    model::Field initial_displacement = model->get_displacement();
 
     tools::NonlinearStateManager nonlinear_state(*model);
 
@@ -359,10 +322,7 @@ void NonlinearStatic::execute() {
 
     auto update_positions = [&]() {
         displacement = system_dofs.expand(u_total);
-        *model->_data->positions = current_positions_from_displacement(
-            reference_positions,
-            displacement
-        );
+        model->set_displacement(displacement);
     };
 
     update_positions();
@@ -412,10 +372,7 @@ void NonlinearStatic::execute() {
         const model::Field displacement_evaluation =
             system_dofs.expand(u_evaluation);
 
-        *model->_data->positions = current_positions_from_displacement(
-            reference_positions,
-            displacement_evaluation
-        );
+        model->set_displacement(displacement_evaluation);
 
         model::Field element_mat = model->_data->create_field_(
             "ELEMENT_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
@@ -509,10 +466,7 @@ void NonlinearStatic::execute() {
         const model::Field displacement_evaluation =
             system_dofs.expand(u_evaluation);
 
-        *model->_data->positions = current_positions_from_displacement(
-            reference_positions,
-            displacement_evaluation
-        );
+        model->set_displacement(displacement_evaluation);
 
         model::Field element_mat = model->_data->create_field_(
             "ELEMENT_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
@@ -974,8 +928,7 @@ void NonlinearStatic::execute() {
                     const DynamicVector u_evaluation = recover_total_displacement(q, lambda);
                     const model::Field displacement_evaluation =
                         system_dofs.expand(u_evaluation);
-                    *model->_data->positions = current_positions_from_displacement(
-                        reference_positions, displacement_evaluation);
+                    model->set_displacement(displacement_evaluation);
 
                     // Follower loads require a tangent output even when only
                     // their forces are needed. These triplets are discarded.
@@ -1102,7 +1055,7 @@ void NonlinearStatic::execute() {
     output.write_frame(*writer, model->_data.get());
 
     // Commit the converged total configuration for the next RESUME step.
-    commit_state(displacement);
+    model->set_displacement(displacement);
 }
 
 } // namespace loadcase

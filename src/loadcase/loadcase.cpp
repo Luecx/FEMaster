@@ -84,7 +84,7 @@ void LoadCase::print_banner(const std::string& title) const {
 void LoadCase::prepare_state() const {
     if (resume) return;
 
-    *model->_data->positions = *model->_data->positions_reference;
+    model->reset_displacement();
     const auto& reference_temperature = model->_data->temperature_reference;
     model->_data->temperature = reference_temperature
         ? std::make_shared<model::Field>(*reference_temperature) : nullptr;
@@ -93,26 +93,6 @@ void LoadCase::prepare_state() const {
 
     for (const auto& contact : model->_data->contacts) {
         contact.reset_state();
-    }
-}
-
-/**
- * Stores a converged total nodal displacement in the persistent configuration.
- *
- * Translational coordinates are relative to the immutable reference geometry.
- * Rotational degrees of freedom are stored as total rotation values.
- */
-void LoadCase::commit_state(const model::Field& displacement) const {
-    auto& current         = *model->_data->positions;
-    const auto& reference = *model->_data->positions_reference;
-
-    for (Index node = 0; node < current.rows; ++node) {
-        for (Index dof = 0; dof < 3; ++dof) {
-            current(node, dof) = reference(node, dof) + displacement(node, dof);
-        }
-        for (Index dof = 3; dof < 6; ++dof) {
-            current(node, dof) = displacement(node, dof);
-        }
     }
 }
 
