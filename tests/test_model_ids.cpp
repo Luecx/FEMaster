@@ -3,7 +3,7 @@
  * @brief Tests explicit and automatic part-local surface and line identifiers.
  */
 
-#include "../src/model/beam/b31.h"
+#include "../src/model/beam/gebt.h"
 #include "../src/model/model.h"
 #include "../src/model/solid/c3d8.h"
 
@@ -94,7 +94,7 @@ TEST(Model_Ids, AutomaticLineIdsUseIndependentCounter) {
     model::Model model;
     model.set_node(0, 0.0, 0.0, 0.0);
     model.set_node(1, 1.0, 0.0, 0.0);
-    model.set_element<model::B31>(0, 0, 1);
+    model.set_element<model::GEBT<2>>(0, 0, 1);
 
     model.set_surface(-1, 0, 1);
     model.set_surface( 3, 0, 1);

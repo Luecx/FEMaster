@@ -80,7 +80,7 @@ Vec3 BeamStressResultants::moments() const {
  *     m_Q = int (r - r_Q) x t dA = int (r - r_P) x t dA + (r_P - r_Q) x int t dA
  *         = m_P + lever x n.
  *
- * The force itself is unchanged. B31 uses this to report resultants evaluated
+ * The force itself is unchanged. GEBT uses this to report resultants evaluated
  * at the shear point about the section reference point.
  *
  * @param lever Position of the current moment reference point relative to the new one, r_P - r_Q, in the section frame.

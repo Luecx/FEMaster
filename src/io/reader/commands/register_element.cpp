@@ -29,8 +29,8 @@
 #include <tuple>
 #include <type_traits>
 
-#include "../../../model/beam/b31.h"
 #include "../../../model/beam/b33.h"
+#include "../../../model/beam/gebt.h"
 #include "../../../model/model.h"
 #include "../../../model/shell/frt_shell_s3.h"
 #include "../../../model/shell/frt_shell_s4.h"
@@ -74,7 +74,8 @@ void register_element(dsl::Registry& registry, model::Model& model) {
                 "C3D15"    , "C3D20"    , "C3D20R"   ,
                 "DC3D4"    , "DC3D6"    , "DC3D8"    , "DC3D8R"   ,
                 "DC3D10"   , "DC3D20"   ,
-                "B31"      , "B33"      , "T3"       , "T3D2"     ,
+                "B31"      , "B32"      , "B33"      , "GEBT4"    ,
+                "T3"       , "T3D2"     ,
                 "S3"       , "S3R"      , "S4"       , "S4R"      ,
                 "S6"       , "S6R"      , "S8"       , "S8R"      ,
                 "MITC4"    , "MITC8"    , "MITC3FRT" , "MITC4FRT" ,
@@ -131,9 +132,11 @@ void register_element(dsl::Registry& registry, model::Model& model) {
         register_variant(std::array<model::C3D20R*, 20>{}, {"C3D20R"});
 
         // Beams and trusses
-        register_variant(std::array<model::B31*, 2>{}, {"B31"});
-        register_variant(std::array<model::B33*, 2>{}, {"B33"});
-        register_variant(std::array<model::T3*,  2>{}, {"T3", "T3D2"});
+        register_variant(std::array<model::GEBT<2>*, 2>{}, {"B31"});
+        register_variant(std::array<model::GEBT<3>*, 3>{}, {"B32"});
+        register_variant(std::array<model::GEBT<4>*, 4>{}, {"GEBT4"});
+        register_variant(std::array<model::B33*,     2>{}, {"B33"});
+        register_variant(std::array<model::T3*,      2>{}, {"T3", "T3D2"});
 
         // Shells
         register_variant(std::array<model::FRTShellS3*, 3>{}, {"S3", "S3R", "MITC3FRT"});

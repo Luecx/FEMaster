@@ -26,7 +26,7 @@ namespace fem {
  * @brief Generalized cross-section properties used by spatial beam elements.
  *
  * A profile stores the area, centroidal bending inertia tensor, Saint-Venant
- * torsional constant and effective transverse shear areas used by B31 and B33.
+ * torsional constant and effective transverse shear areas used by the beam elements.
  * Product of inertia follows Iyz = integral_A(y*z*dA), without a leading minus.
  * Offsets describe the shear-point and beam reference-line positions relative
  * to the section centroid.

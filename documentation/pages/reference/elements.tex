@@ -34,7 +34,9 @@ FEMaster implementation rather than distinct numerical elements.
 \val{MITC4FRT}, \val{S4}, \val{S4R}, \val{MITC4} & 4 & Finite-rotation quadrilateral MITC shell. \\
 \val{MITC6FRT}, \val{S6}, \val{S6R} & 6 & Quadratic finite-rotation triangular shell. \\
 \val{MITC8FRT}, \val{S8}, \val{S8R}, \val{MITC8} & 8 & Quadratic finite-rotation quadrilateral MITC shell. \\
-\val{B31} & 2 & Shear-flexible geometrically exact three-dimensional beam. \\
+\val{B31} & 2 & Linear shear-flexible geometrically exact three-dimensional beam. \\
+\val{B32} & 3 & Quadratic shear-flexible geometrically exact three-dimensional beam. \\
+\val{GEBT4} & 4 & Cubic shear-flexible geometrically exact three-dimensional beam. \\
 \val{B33} & 2 & Three-dimensional Euler--Bernoulli beam. \\
 \val{T3}, \val{T3D2} & 2 & Three-dimensional axial truss. \\
 \val{MASS} & 1 & Concentrated translational mass. \\
@@ -582,25 +584,41 @@ Typical applications are preliminary thin-walled structures, webs, aircraft-styl
 Line elements idealize slender three-dimensional members by describing the cross-section through section properties instead of meshing it explicitly. This can reduce the number of degrees of freedom by orders of magnitude compared with shell or solid modelling. The trade-off is that local three-dimensional connection behaviour, detailed cross-section distortion, holes, welds, and local stress concentrations are not resolved.
 
 \clearpage
-\paragraph{\val{B31}: 2-node geometrically exact 3D beam}
+\paragraph{\val{B31}, \val{B32}, \val{GEBT4}: geometrically exact 3D beams}
 
 \begin{figure}[H]
     \centering
     \includegraphics[width=0.70\linewidth]{pages/figures/element_schematics/b31_schematic.png}
-    \caption{\val{B31} beam element. The two integration points coincide with the nodes.}
+    \caption{\val{B31} beam element with one integration point.}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.70\linewidth]{pages/figures/element_schematics/b32_schematic.png}
+    \caption{\val{B32} beam element with two integration points.}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.70\linewidth]{pages/figures/element_schematics/gebt4_schematic.png}
+    \caption{\val{GEBT4} beam element with three integration points.}
 \end{figure}
 
 \begin{syntax}
 *ELEMENT, TYPE=B31, ELSET=<set>
 <id>, <n1>, <n2>
+*ELEMENT, TYPE=B32, ELSET=<set>
+<id>, <n1>, <n2>, <n3>
+*ELEMENT, TYPE=GEBT4, ELSET=<set>
+<id>, <n1>, <n2>, <n3>, <n4>
 \end{syntax}
 
-\val{B31} is a two-node shear-flexible spatial beam with three translational and three rotational degrees of freedom per node. The rotational degrees of freedom use FEMaster's total global axis--angle convention. The element evaluates finite rotations on \(SO(3)\), interpolates the relative nodal rotation objectively along the shortest rotation path, and carries the six generalized section strains
+The three elements share one formulation and differ only in the polynomial degree. Nodes are numbered consecutively along the beam, so the middle node of \val{B32} is \val{n2}. Interior nodes should be equidistant. All nodes carry three translational and three rotational degrees of freedom. The rotational degrees of freedom use FEMaster's total global axis--angle convention. The elements evaluate finite rotations on \(SO(3)\), interpolate the nodal rotations relative to one reference node, and carry the six generalized section strains
 \[
 [\varepsilon_x,\gamma_y,\gamma_z,\kappa_x,\kappa_y,\kappa_z]^T .
 \]
 
-The formulation uses the two end points as order-one Gauss--Lobatto integration points. Axial, transverse-shear, torsional and bending stiffnesses are obtained from the assigned isotropic material and \cmd{PROFILE}. The profile values \(A_{sy}\) and \(A_{sz}\) define the effective shear areas; if they are omitted, both default to \(5A/6\).
+An element with \(N\) nodes uses \(N-1\) Gauss points for the strains, which avoids shear locking. Section forces are extrapolated from these points to the nodes; they are therefore constant along a \val{B31} element. \val{B32} and \val{GEBT4} may be curved in the undeformed state, and the strains of the reference configuration are subtracted. Axial, transverse-shear, torsional and bending stiffnesses are obtained from the assigned isotropic material and \cmd{PROFILE}. The profile values \(A_{sy}\) and \(A_{sz}\) define the effective shear areas; if they are omitted, both default to \(5A/6\).
 
 Finite section offsets are part of the beam kinematics. With \(SP\) the shear point, \(SMP\) the section material/centroid point and \(REF\) the nodal reference line, the stored profile data define
 \[
@@ -609,9 +627,9 @@ REF-SMP=(0,\mathrm{ref}_y,\mathrm{ref}_z).
 \]
 The vector from the nodal reference line to the shear point is therefore rotated with the current section orientation. The \(SP-SMP\) eccentricity also enters the sectional constitutive matrix so axial/bending coupling is represented without applying a small-rotation offset matrix after assembly.
 
-For nonlinear static analysis the internal force and the complete tangent are evaluated at the supplied base state. A superposed finite rigid-body translation and rotation therefore produces zero generalized strain. Linear static, eigenfrequency, harmonic and buckling operators use the same B31 reference tangent and mass/geometric operators. The current mass operator is the order-one collocated sectional mass matrix including reference-line eccentricity.
+For nonlinear static analysis the internal force and the complete tangent are evaluated at the supplied base state. A superposed finite rigid-body translation and rotation therefore produces zero generalized strain. Linear static, eigenfrequency, harmonic and buckling operators use the same reference tangent and mass/geometric operators. The mass matrix is consistent and includes the reference-line eccentricity and the rotary inertia of the section.
 
-The relative rotation between the two B31 nodes must remain below 180 degrees so the shortest \(SO(3)\) interpolation branch is unique. Large overall rigid-body rotations are not restricted by this condition; it applies only to the relative nodal rotation within one element.
+The relative rotation between the nodes of one element must remain below 180 degrees so the shortest \(SO(3)\) interpolation branch is unique. Large overall rigid-body rotations are not restricted by this condition; it applies only to the relative nodal rotation within one element.
 
 \clearpage
 \paragraph{\val{B33}: 3D beam element}

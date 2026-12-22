@@ -19,4 +19,18 @@ Mat3 skew(const Vec3& v) {
     return S;
 }
 
+/**
+ * @brief Extracts the axial vector of the skew-symmetric matrix part.
+ *
+ * @param matrix Arbitrary 3 x 3 matrix A.
+ * @return Vector v with skew(v) = (A - A^T) / 2.
+ */
+Vec3 vee(const Mat3& matrix) {
+    return Precision(0.5) * Vec3(
+        matrix(2, 1) - matrix(1, 2),
+        matrix(0, 2) - matrix(2, 0),
+        matrix(1, 0) - matrix(0, 1)
+    );
+}
+
 } } // namespace fem::math
