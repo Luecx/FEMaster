@@ -15,7 +15,7 @@ Supported element families:
 
 - 3D solid elements: C3D4, C3D5, C3D6, C3D8, C3D10, C3D13, C3D15, C3D20, C3D20R
 - shell elements: S3, S4, MITC4, MITC3FRT, MITC4FRT, S6, MITC6FRT, S8, MITC8, MITC8FRT, QSPT
-- line elements: T3, B31, B33
+- line elements: T3, B31, B32, B33, GEBT4
 
 Dependencies:
     pip install numpy matplotlib pillow
@@ -647,8 +647,41 @@ ELEMENTS: Dict[str, ElementDefinition] = {
         faces={},
         line_edges=((1, 2),),
         integration_domain="DOMAIN_ISO_LINE",
-        integration_order="ORDER_ENDPOINTS",
+        integration_order="ORDER_LINEAR",
         shape_functions="linear, SO(3) rotation interpolation",
+        dof_per_node=6,
+    ),
+    "B32": ElementDefinition(
+        name="B32",
+        title="3-node geometrically exact beam element",
+        family="line",
+        nodes={
+            1: (-1.0, 0.0, 0.0),
+            2: (0.0, 0.0, 0.0),
+            3: (1.0, 0.0, 0.0),
+        },
+        faces={},
+        line_edges=((1, 2), (2, 3),),
+        integration_domain="DOMAIN_ISO_LINE",
+        integration_order="ORDER_CUBIC",
+        shape_functions="quadratic, SO(3) rotation interpolation",
+        dof_per_node=6,
+    ),
+    "GEBT4": ElementDefinition(
+        name="GEBT4",
+        title="4-node geometrically exact beam element",
+        family="line",
+        nodes={
+            1: (-1.0, 0.0, 0.0),
+            2: (-1.0 / 3.0, 0.0, 0.0),
+            3: (1.0 / 3.0, 0.0, 0.0),
+            4: (1.0, 0.0, 0.0),
+        },
+        faces={},
+        line_edges=((1, 2), (2, 3), (3, 4),),
+        integration_domain="DOMAIN_ISO_LINE",
+        integration_order="ORDER_QUINTIC",
+        shape_functions="cubic, SO(3) rotation interpolation",
         dof_per_node=6,
     ),
 }

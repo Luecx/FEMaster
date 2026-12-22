@@ -689,6 +689,61 @@ TEST(Reader_Conditions, AbaqusCLoadUpdatesOnlyItsSourceComponent) {
     std::filesystem::remove(path);
 }
 
+TEST(Reader_Conditions, IndependentLoadCaseStartsFromEmptyConditions) {
+    // Capture the states actually passed to an analysis, not the history's
+    // persistent definitions. No numerical solve is needed for this test.
+    struct Probe : loadcase::LoadCase {
+        bc::ConditionState& initial;
+        bc::ConditionState& target;
+
+        Probe(bc::ConditionState& start, bc::ConditionState& end)
+            : initial(start), target(end) {}
+
+        std::string type_name() const override { return "PROBE"; }
+        void validate() const override {
+            initial = initial_conditions;
+            target  = target_conditions;
+        }
+        void execute() override {}
+    };
+
+    for (const bool resume : {false, true}) {
+        SCOPED_TRACE(resume);
+        io::reader::Parser parser;
+        parser.model().set_node(1, Precision(0), Precision(0), Precision(0));
+        parser.model().compile();
+
+        auto continued = std::make_shared<bc::CLoad>();
+        auto stopped   = std::make_shared<bc::CLoad>();
+        auto started   = std::make_shared<bc::CLoad>();
+        bc::ConditionState initial, target;
+
+        // A direct load persists, while the selected collector is only
+        // active in the first load case.
+        parser.begin_loadcase(std::make_unique<Probe>(initial, target));
+        parser.conditions().modify(bc::CLOAD, "NODE:1:DOF:1", {continued});
+        parser.conditions().select(bc::CLOAD, stopped);
+        parser.end_loadcase();
+        ASSERT_EQ(target.get(bc::CLOAD).size(), 2u);
+
+        auto next = std::make_unique<Probe>(initial, target);
+        next->resume = resume;
+        parser.begin_loadcase(std::move(next));
+        parser.conditions().select(bc::CLOAD, started);
+        parser.end_loadcase();
+
+        EXPECT_EQ(initial.get(bc::CLOAD).size(), resume ? 2u : 0u);
+        EXPECT_EQ(initial.contains(bc::CLOAD, continued), resume);
+        EXPECT_EQ(initial.contains(bc::CLOAD, stopped), resume);
+        EXPECT_FALSE(initial.contains(bc::CLOAD, started));
+
+        EXPECT_EQ(target.get(bc::CLOAD).size(), 2u);
+        EXPECT_TRUE(target.contains(bc::CLOAD, continued));
+        EXPECT_FALSE(target.contains(bc::CLOAD, stopped));
+        EXPECT_TRUE(target.contains(bc::CLOAD, started));
+    }
+}
+
 TEST(Reader_Conditions, NewPreservesLoadsDefinedInCurrentStep) {
     io::reader::Parser parser;
     auto inherited = std::make_shared<bc::CLoad>();

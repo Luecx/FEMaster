@@ -1,8 +1,24 @@
+/**
+ * @file so3.cpp
+ * @brief Implements finite 3D rotations and their derivatives.
+ *
+ * The exponential map and the right Jacobian share the form
+ *
+ *     F(phi) = I + a(s) Omega + b(s) Omega^2,   Omega = skew(phi),   s = phi . phi,
+ *
+ * and differ only in the scalar coefficients a and b. The matrix derivatives
+ * are therefore implemented once for general coefficients.
+ *
+ * @see so3.h
+ */
+
 #include "so3.h"
 
 #include "vec_util.h"
 
 #include <cmath>
+
+#include <Eigen/Geometry>
 
 namespace fem::math::so3 {
 
@@ -10,7 +26,7 @@ namespace {
 
 using fem::math::skew;
 
-struct RotationCoefficients {
+struct MapCoefficients {
     Precision a     = Precision(0);
     Precision b     = Precision(0);
     Precision a_s   = Precision(0);
@@ -20,8 +36,8 @@ struct RotationCoefficients {
 };
 
 
-RotationCoefficients rotation_coefficients(Precision angle_squared) {
-    RotationCoefficients coefficients;
+MapCoefficients rotation_coefficients(Precision angle_squared) {
+    MapCoefficients coefficients;
 
     if (angle_squared < Precision(1e-4)) {
         const Precision s2 = angle_squared * angle_squared;
@@ -90,35 +106,70 @@ std::array<Mat3, 3> rotation_generators() {
     };
 }
 
-} // namespace
+/**
+ * @brief Evaluates the coefficients of the right Jacobian and their derivatives.
+ *
+ * With the exponential-map coefficients a = sin(t) / t and
+ * b = (1 - cos(t)) / t^2 the right Jacobian reads
+ *
+ *     J_r = I - b Omega + c Omega^2,   c = (1 - a) / s,   s = t^2.
+ *
+ * Differentiating c s = 1 - a with respect to s gives the recursion
+ *
+ *     c_s  = (-a_s  - c    ) / s,
+ *     c_ss = (-a_ss - 2 c_s) / s.
+ *
+ * Small angles use the Taylor series of c.
+ *
+ * @param angle_squared Squared rotation angle s.
+ * @return Coefficients of Omega and Omega^2 with first and second derivatives in s.
+ */
+MapCoefficients right_jacobian_coefficients(Precision angle_squared) {
+    const MapCoefficients rotation = rotation_coefficients(angle_squared);
 
+    // The linear coefficient is the negative quadratic one of the rotation
+    MapCoefficients coefficients;
+    coefficients.a    = -rotation.b;
+    coefficients.a_s  = -rotation.b_s;
+    coefficients.a_ss = -rotation.b_ss;
 
-Mat3 rotation_matrix(const Vec3& rotation_vector) {
-    const auto coefficients = rotation_coefficients(rotation_vector.squaredNorm());
+    // Series of c around the zero rotation
+    if (angle_squared < Precision(1e-4)) {
+        const Precision s2 = angle_squared * angle_squared;
 
-    const Mat3 omega         = skew(rotation_vector);
-    const Mat3 omega_squared = omega * omega;
+        coefficients.b    = Precision(1) / Precision(6)
+                          - angle_squared / Precision(120)
+                          + s2            / Precision(5040);
+        coefficients.b_s  = -Precision(1) / Precision(120)
+                          + angle_squared / Precision(2520)
+                          - s2            / Precision(120960);
+        coefficients.b_ss = Precision(1) / Precision(2520)
+                          - angle_squared / Precision(60480)
+                          + s2            / Precision(3326400);
+        return coefficients;
+    }
 
-    return Mat3::Identity()
-         + coefficients.a * omega
-         + coefficients.b * omega_squared;
+    // Closed form through the recursion
+    coefficients.b    = (Precision(1)   - rotation.a                      ) / angle_squared;
+    coefficients.b_s  = (-rotation.a_s  - coefficients.b                  ) / angle_squared;
+    coefficients.b_ss = (-rotation.a_ss - Precision(2) * coefficients.b_s) / angle_squared;
+    return coefficients;
 }
 
 
-void rotation_matrix_first_derivatives(
-    const Vec3&          rotation_vector,
-    Mat3&                rotation,
-    std::array<Mat3, 3>& first_derivatives
+void map_first_derivatives(
+    const MapCoefficients& coefficients,
+    const Vec3&            rotation_vector,
+    Mat3&                  value,
+    std::array<Mat3, 3>&   first_derivatives
 ) {
-    const Precision angle_squared = rotation_vector.squaredNorm();
-    const auto      coefficients  = rotation_coefficients(angle_squared);
-    const Mat3      omega         = skew(rotation_vector);
-    const Mat3      omega_squared = omega * omega;
-    const auto      generators    = rotation_generators();
+    const Mat3 omega         = skew(rotation_vector);
+    const Mat3 omega_squared = omega * omega;
+    const auto generators    = rotation_generators();
 
-    rotation = Mat3::Identity()
-             + coefficients.a * omega
-             + coefficients.b * omega_squared;
+    value = Mat3::Identity()
+          + coefficients.a * omega
+          + coefficients.b * omega_squared;
 
     for (Index i = 0; i < 3; ++i) {
         const Precision a_i = Precision(2)
@@ -139,23 +190,22 @@ void rotation_matrix_first_derivatives(
 }
 
 
-void rotation_matrix_second_derivatives(
+void map_second_derivatives(
+    const MapCoefficients&              coefficients,
     const Vec3&                         rotation_vector,
-    Mat3&                               rotation,
+    Mat3&                               value,
     std::array<Mat3, 3>&                first_derivatives,
     std::array<std::array<Mat3, 3>, 3>& second_derivatives
 ) {
-    const Precision angle_squared = rotation_vector.squaredNorm();
-    const auto      coefficients  = rotation_coefficients(angle_squared);
-    const Mat3      omega         = skew(rotation_vector);
-    const Mat3      omega_squared = omega * omega;
-    const auto      generators    = rotation_generators();
+    const Mat3 omega         = skew(rotation_vector);
+    const Mat3 omega_squared = omega * omega;
+    const auto generators    = rotation_generators();
 
     std::array<Mat3, 3> omega_squared_derivatives;
 
-    rotation = Mat3::Identity()
-             + coefficients.a * omega
-             + coefficients.b * omega_squared;
+    value = Mat3::Identity()
+          + coefficients.a * omega
+          + coefficients.b * omega_squared;
 
     for (Index i = 0; i < 3; ++i) {
         const Precision a_i = Precision(2)
@@ -219,6 +269,126 @@ void rotation_matrix_second_derivatives(
                  + generators[j] * generators[i]);
         }
     }
+}
+
+} // namespace
+
+
+Mat3 rotation_matrix(const Vec3& rotation_vector) {
+    const auto coefficients = rotation_coefficients(rotation_vector.squaredNorm());
+
+    const Mat3 omega         = skew(rotation_vector);
+    const Mat3 omega_squared = omega * omega;
+
+    return Mat3::Identity()
+         + coefficients.a * omega
+         + coefficients.b * omega_squared;
+}
+
+
+void rotation_matrix_first_derivatives(
+    const Vec3&          rotation_vector,
+    Mat3&                rotation,
+    std::array<Mat3, 3>& first_derivatives
+) {
+    map_first_derivatives(
+        rotation_coefficients(rotation_vector.squaredNorm()),
+        rotation_vector,
+        rotation,
+        first_derivatives
+    );
+}
+
+
+void rotation_matrix_second_derivatives(
+    const Vec3&                         rotation_vector,
+    Mat3&                               rotation,
+    std::array<Mat3, 3>&                first_derivatives,
+    std::array<std::array<Mat3, 3>, 3>& second_derivatives
+) {
+    map_second_derivatives(
+        rotation_coefficients(rotation_vector.squaredNorm()),
+        rotation_vector,
+        rotation,
+        first_derivatives,
+        second_derivatives
+    );
+}
+
+
+/**
+ * @brief Evaluates the rotation logarithm phi = Log(R).
+ *
+ * The rotation angle lies in [0, pi]. The logarithm is differentiable below
+ * 180 degrees; callers that need a unique axis have to stay below that angle.
+ *
+ * @param rotation Proper orthogonal matrix.
+ * @return Rotation vector, zero for the identity.
+ */
+Vec3 rotation_vector(const Mat3& rotation) {
+    const Eigen::AngleAxis<Precision> angle_axis(rotation);
+    return angle_axis.angle() * angle_axis.axis();
+}
+
+
+/**
+ * @brief Evaluates the right Jacobian of the exponential map.
+ *
+ * @param rotation_vector Rotation vector phi.
+ * @return J_r(phi) = I - b Omega + c Omega^2.
+ */
+Mat3 right_jacobian(const Vec3& rotation_vector) {
+    const auto coefficients = right_jacobian_coefficients(rotation_vector.squaredNorm());
+    const Mat3 omega        = skew(rotation_vector);
+
+    return Mat3::Identity()
+         + coefficients.a * omega
+         + coefficients.b * omega * omega;
+}
+
+
+/**
+ * @brief Evaluates the right Jacobian and its first derivatives.
+ *
+ * @param rotation_vector   Rotation vector phi.
+ * @param jacobian          Receives J_r(phi).
+ * @param first_derivatives Receives dJ_r / dphi_i.
+ */
+void right_jacobian_first_derivatives(
+    const Vec3&          rotation_vector,
+    Mat3&                jacobian,
+    std::array<Mat3, 3>& first_derivatives
+) {
+    map_first_derivatives(
+        right_jacobian_coefficients(rotation_vector.squaredNorm()),
+        rotation_vector,
+        jacobian,
+        first_derivatives
+    );
+}
+
+
+/**
+ * @brief Evaluates the right Jacobian with first and second derivatives.
+ *
+ * @param rotation_vector    Rotation vector phi.
+ * @param jacobian           Receives J_r(phi).
+ * @param first_derivatives  Receives dJ_r / dphi_i.
+ * @param second_derivatives Receives d2J_r / (dphi_i dphi_j).
+ */
+void right_jacobian_second_derivatives(
+    const Vec3&                         rotation_vector,
+    Mat3&                               jacobian,
+    std::array<Mat3, 3>&                first_derivatives,
+    std::array<std::array<Mat3, 3>, 3>& second_derivatives
+) {
+    map_second_derivatives(
+        right_jacobian_coefficients(rotation_vector.squaredNorm()),
+        rotation_vector,
+        jacobian,
+        first_derivatives,
+        second_derivatives
+    );
 }
 
 } // namespace fem::math::so3

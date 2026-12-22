@@ -3,6 +3,7 @@
 #include "../src/model/geometry/line/line2b.h"
 #include "../src/model/geometry/line/line3a.h"
 #include "../src/model/geometry/line/line3b.h"
+#include "../src/model/geometry/line/line4a.h"
 #include <Eigen/Dense>
 #include <gtest/gtest.h>
 #include <cstdlib>
@@ -15,7 +16,8 @@ typedef ::testing::Types<
     fem::model::Line2A,
     fem::model::Line2B,
     fem::model::Line3A,
-    fem::model::Line3B
+    fem::model::Line3B,
+    fem::model::Line4A
 > LineTypes;
 
 // Test fixture template
@@ -85,6 +87,10 @@ TYPED_TEST(LineTest, ShapeFunctionsAreOneAtNodes) {
     node_positions[1] = max_r;
     if (N == 3) {
         node_positions[2] = (min_r + max_r) / 2.0;
+    }
+    if (N == 4) {
+        node_positions[2] = min_r + (max_r - min_r) / 3.0;
+        node_positions[3] = max_r - (max_r - min_r) / 3.0;
     }
 
     for (Index i = 0; i < N; ++i) {
