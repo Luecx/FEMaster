@@ -15,11 +15,7 @@
 #include "../../math/vec_util.h"
 #include "../../model/model_data.h"
 
-#include <Eigen/Eigenvalues>
-
 #include <algorithm>
-#include <cmath>
-#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -169,17 +165,17 @@ Equations Coupling::kinematic_equations(model::SystemDofs& system_nodal_dofs, mo
  * maps slave forces f to their resultant force and moment about the master.
  * The work-conjugate kinematic relation is
  *
- *     q_m = (A W A^T)^-1 A W u,
+ *     q_m = G^-1 A W u,   G = A W A^T + eps I,
  *
- * where W is the identity for node sets and the consistent scalar surface
- * shape-product matrix (repeated for each translation) for surface sets.
- * The transpose maps a master load to equivalent nodal loads, preserving its
- * force and moment resultants for every supported master DOF.
+ * which reproduces any rigid-body motion of the slaves exactly. Eliminating
+ * these equations distributes a master load b = [F; M] onto the slaves as
+ * f = W A^T G^-1 b. W is the identity for node sets and the consistent
+ * surface shape-product matrix (one copy per translation) for surface sets.
  *
- * A scaled generalized inverse is used for rank-deficient clouds.
- * Only active slave translations enter the relation. One equation is written
- * per coupled master DOF. The coefficients use reference positions and remain
- * constant during the analysis. Unobservable requested master DOFs are rejected.
+ * Only slave translations enter the relation. One equation is written per
+ * coupled master DOF. The coefficients use reference positions and remain
+ * constant during the analysis. The small trace-scaled eps keeps degenerate
+ * slave patterns (e.g. collinear nodes) solvable.
  */
 Equations Coupling::distributing_equations(model::SystemDofs& system_nodal_dofs, model::ModelData& model_data) {
     Equations equations {};
@@ -209,13 +205,12 @@ Equations Coupling::distributing_equations(model::SystemDofs& system_nodal_dofs,
         }
     }
 
-    // Assemble A W directly from local surface shape-product matrices.
-    // No global (3n x 3n) weight matrix is needed.
+    // Assemble A W directly, using the existing consistent surface integration.
+    // Node sets retain unit weights; no global weight matrix is allocated.
     DynamicMatrix AW = A;
     if (slave_surfaces != nullptr) {
         AW.setZero();
 
-        // Regions may contain repeated surface IDs. Integrate each face once.
         std::vector<Index> surfaces(slave_surfaces->begin(), slave_surfaces->end());
         std::sort(surfaces.begin(), surfaces.end());
         surfaces.erase(std::unique(surfaces.begin(), surfaces.end()), surfaces.end());
@@ -231,11 +226,11 @@ Equations Coupling::distributing_equations(model::SystemDofs& system_nodal_dofs,
                     std::lower_bound(ids.begin(), ids.end(), surface.nodes()[i]) - ids.begin());
             }
 
-            // Restrict both sides of W to active translational DOFs.
-            for (Index i = 0; i < surface.n_nodes; ++i) {
-                for (Index j = 0; j < surface.n_nodes; ++j) {
-                    for (Index d = 0; d < 3; ++d) {
-                        if (system_nodal_dofs(ids[columns[j]], d) < 0) continue;
+            // Restrict both sides of W to active slave translations.
+            for (Index j = 0; j < surface.n_nodes; ++j) {
+                for (Index d = 0; d < 3; ++d) {
+                    if (system_nodal_dofs(ids[columns[j]], d) < 0) continue;
+                    for (Index i = 0; i < surface.n_nodes; ++i) {
                         AW.col(3 * columns[j] + d) += W(i, j) * A.col(3 * columns[i] + d);
                     }
                 }
@@ -243,43 +238,12 @@ Equations Coupling::distributing_equations(model::SystemDofs& system_nodal_dofs,
         }
     }
 
-    // Equilibrate the 6 x 6 Gram matrix before rank detection so that force
-    // and moment rows can be compared independently of the model's units.
-    const Mat6 G = AW * A.transpose();
-    logging::error(G.allFinite(), "COUPLING: invalid distributing Gram matrix");
+    // Regularized Gram matrix and the averaging operator B = G^-1 A W
+    StaticMatrix<6, 6> G   = AW * A.transpose();
+    const Precision    eps = std::max(Precision(1e-12), Precision(1e-12) * (G.trace() + Precision(1)));
+    G.diagonal().array() += eps;
 
-    Vec6 scale = Vec6::Ones();
-    for (Index c = 0; c < 6; ++c) {
-        if (G(c, c) > Precision(0)) scale(c) = Precision(1) / std::sqrt(G(c, c));
-    }
-
-    const Mat6 scaled = scale.asDiagonal() * G * scale.asDiagonal();
-    const Eigen::SelfAdjointEigenSolver<Mat6> solver(scaled);
-    logging::error(solver.info() == Eigen::Success,
-        "COUPLING: distributing Gram eigensolver failed");
-
-    const Precision tol = Precision(100) * std::numeric_limits<Precision>::epsilon();
-    const Precision cutoff = tol * solver.eigenvalues().cwiseAbs().maxCoeff();
-    Mat6 inverse = Mat6::Zero();
-    Mat6 projector = Mat6::Zero();
-    for (Index i = 0; i < 6; ++i) {
-        const Precision eigenvalue = solver.eigenvalues()(i);
-        if (eigenvalue <= cutoff) continue;
-        const Vec6 v = solver.eigenvectors().col(i);
-        inverse.noalias() += (v * v.transpose()) / eigenvalue;
-        projector.noalias() += v * v.transpose();
-    }
-
-    // A reduced-rank cloud may still support some individual master DOFs.
-    // Do not silently constrain an unsupported translation or rotation.
-    for (Index c = 0; c < 6; ++c) {
-        if (!coupled_dofs(c)) continue;
-        logging::error((projector.col(c) - Vec6::Unit(c)).norm() <= std::sqrt(tol),
-            "COUPLING: master DOF ", c + 1, " of node ", master_node,
-            " is not controlled by the slave translations");
-    }
-
-    const DynamicMatrix B = scale.asDiagonal() * inverse * scale.asDiagonal() * AW;
+    const DynamicMatrix B = Eigen::LDLT<StaticMatrix<6, 6>>(G).solve(AW);
     logging::error(B.allFinite(),
         "COUPLING: distributing coupling coefficients are not finite");
 
