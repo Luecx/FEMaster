@@ -302,8 +302,8 @@ void Model::add_section(Section::Ptr section) {
  * transformed with the rigid instance placement where required. Part-local
  * constraints are copied the same way with remapped nodes and regions.
  *
- * Finally, sections are bound to dense elements, element-nodal/IP/MP offsets are
- * initialized and the semantic topology is frozen. Recompilation is unsupported
+ * Finally, sections are bound to dense elements, the element field layouts are
+ * built and the semantic topology is frozen. Recompilation is unsupported
  * because it would invalidate every assembly-level field, region and reference.
  */
 void Model::compile() {
@@ -496,16 +496,14 @@ void Model::compile() {
         }
 
         // copy() preserves the concrete element type and topology-specific
-        // configuration. Assembly-owned ids, offsets, section assignment and
+        // configuration. Assembly-owned ids, layout entries, section assignment and
         // ModelData binding are always rebuilt explicitly here.
         compile_entities(source->elements, _data->elements, _data->elem_sets.all(), element_map, next_element, "element",
             [&](ElementPtr& element, Index global_id, Index local_id) {
-                element->elem_id           = global_id;
-                element->elem_nodal_offset = 0;
-                element->elem_ip_offset    = 0;
-                element->elem_mp_offset    = 0;
-                element->_section          = nullptr;
-                element->_model_data       = _data.get();
+                element->elem_id     = global_id;
+                element->field_entry = 0;
+                element->_section    = nullptr;
+                element->_model_data = _data.get();
 
                 _data->element_mapping[global_id] = {instance, local_id};
                 return element->n_nodes();

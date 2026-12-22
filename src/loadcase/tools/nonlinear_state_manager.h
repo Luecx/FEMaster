@@ -75,8 +75,8 @@ private:
     // Model whose nonlinear state is coordinated
     model::Model& model_;
 
-    // Uniform constitutive history width; zero denotes stateless materials
-    Index material_state_size_ = 0;
+    // false for models whose material points own no state values
+    bool has_material_state_ = false;
 };
 
 } // namespace tools

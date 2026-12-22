@@ -126,7 +126,7 @@ typename FRTShell<N>::CurrentState FRTShell<N>::current_state_from_displacement(
 ) const {
     logging::error(displacement.domain == FieldDomain::NODE,
                    "FRTShell: displacement field must use NODE domain");
-    logging::error(displacement.components >= dofs_per_node,
+    logging::error(displacement.components() >= dofs_per_node,
                    "FRTShell: displacement field requires six components");
 
     const auto& ref = reference_data();
@@ -162,7 +162,7 @@ typename FRTShell<N>::Vec6N FRTShell<N>::element_displacement_vector(
 ) const {
     logging::error(displacement.domain == FieldDomain::NODE,
                    "FRTShell: displacement field must use NODE domain");
-    logging::error(displacement.components >= dofs_per_node,
+    logging::error(displacement.components() >= dofs_per_node,
                    "FRTShell: displacement field requires six components");
 
     Vec6N q;
@@ -626,8 +626,6 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
             using Component = ShellGeneralizedStrain::Component;
             constexpr Index gamma_12 = static_cast<Index>(Component::GammaXY);
 
-            const Index state_stride = this->_model_data->material_state_old->components;
-
             for (Index ip = 0; ip < static_cast<Index>(reference_data_->ip_points.size()); ++ip) {
                 ReferencePoint& point = reference_data_->ip_points[ip];
                 ShellGeneralizedStrain zero_strain(Vec8::Zero());
@@ -635,11 +633,9 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
                 Mat8                   H0;
                 Mat3                   basis = point.basis;
 
-                const Index      state_row = this->mp_index(ip, 0);
-                const Precision* old_material_state =
-                    &(*this->_model_data->material_state_old)(state_row, 0);
+                const ConstFieldView old_material_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
 
-                shell_section()->evaluate(reference_position(point.r, point.s), basis, zero_strain, old_material_state, nullptr, state_stride, zero_resultants, H0);
+                shell_section()->evaluate(reference_position(point.r, point.s), basis, zero_strain, old_material_state, FieldView{}, zero_resultants, H0);
 
                 point.drill_stiffness_base = drill_scale * std::abs(H0(gamma_12, gamma_12));
             }

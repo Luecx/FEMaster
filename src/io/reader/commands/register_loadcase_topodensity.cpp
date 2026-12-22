@@ -47,7 +47,7 @@ void register_loadcase_topodensity(fem::io::dsl::Registry& registry, Parser& par
             auto field = parser.model()._data->get_field(field_name);
             logging::error(field != nullptr,
                 "TOPODENSITY field '", field_name, "' does not exist");
-            logging::error(field->domain == model::FieldDomain::ELEMENT && field->components == 1,
+            logging::error(field->domain == model::FieldDomain::ELEMENT && field->components() == 1,
                 "TOPODENSITY field '", field_name, "' must be ELEMENT domain with 1 component");
             lc->density = field;
         });

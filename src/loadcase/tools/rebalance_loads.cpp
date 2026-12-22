@@ -112,9 +112,9 @@ void rebalance_loads(model::ModelData& model_data, model::Field& global_load_mat
 
     auto& positions = *model_data.positions;
 
-    logging::error(global_load_mat.rows == positions.rows,
-        "RigidBodyRebalancing: global_load_mat.rows != positions.rows (", global_load_mat.rows, " vs ", positions.rows, ")");
-    logging::error(global_load_mat.components >= 3,
+    logging::error(global_load_mat.rows() == positions.rows(),
+        "RigidBodyRebalancing: global_load_mat.rows != positions.rows (", global_load_mat.rows(), " vs ", positions.rows(), ")");
+    logging::error(global_load_mat.components() >= 3,
         "RigidBodyRebalancing: global_load_mat.components must be >= 3");
 
     /**
@@ -131,10 +131,10 @@ void rebalance_loads(model::ModelData& model_data, model::Field& global_load_mat
         Vec3 resultant_force  = Vec3::Zero();
         Vec3 resultant_moment = Vec3::Zero();
 
-        const bool has_nodal_moments = loads.components >= 6;
+        const bool has_nodal_moments = loads.components() >= 6;
 
         // Reduce every nodal load to the selected global reference point
-        for (Index node = 0; node < loads.rows; ++node) {
+        for (Index node = 0; node < loads.rows(); ++node) {
             const Vec3 nodal_force{
                 loads(node, 0),
                 loads(node, 1),
@@ -254,7 +254,7 @@ void rebalance_loads(model::ModelData& model_data, model::Field& global_load_mat
     //
     // TODO: Replace the uniform weights with lumped nodal masses if the
     // correction should follow the physical mass distribution.
-    const DynamicVector basis_weights = DynamicVector::Ones(positions.rows);
+    const DynamicVector basis_weights = DynamicVector::Ones(positions.rows());
 
     /**
      * Evaluates one of the six rigid-load basis forces at a selected node.
@@ -302,7 +302,7 @@ void rebalance_loads(model::ModelData& model_data, model::Field& global_load_mat
         Vec3 resultant_moment = Vec3::Zero();
 
         // Reduce the complete nodal basis pattern to the center of gravity
-        for (Index node = 0; node < positions.rows; ++node) {
+        for (Index node = 0; node < positions.rows(); ++node) {
             const Vec3 position    = positions.row_vec3(node);
             const Vec3 radius      = position - center_of_gravity;
             const Vec3 nodal_force = evaluate_basis_force(node, basis);
@@ -411,7 +411,7 @@ void rebalance_loads(model::ModelData& model_data, model::Field& global_load_mat
     // Construct and apply the nodal force correction. The basis definition is
     // reused here so the applied load field remains exactly consistent with
     // the matrix used to determine the coefficients.
-    for (Index node = 0; node < positions.rows; ++node) {
+    for (Index node = 0; node < positions.rows(); ++node) {
         Vec3 correction_force = Vec3::Zero();
 
         // Superimpose all six rigid-load basis patterns according to the solved

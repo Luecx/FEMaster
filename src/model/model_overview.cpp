@@ -163,7 +163,7 @@ void Model::print_overview() const {
     }
 
     // Report the dense solver-facing assembly created by Model::compile()
-    const Index node_count = model_data.positions ? model_data.positions->rows : Index(0);
+    const Index node_count = model_data.positions ? model_data.positions->rows() : Index(0);
 
     logging::info(true, "");
     logging::info(true, "Compiled assembly");

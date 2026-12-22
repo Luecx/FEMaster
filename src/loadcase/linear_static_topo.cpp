@@ -96,7 +96,7 @@ void LinearStaticTopo::prepare() {
     // Penalized element stiffness scale rho^p
     model::Field::Ptr stiffness = model->_data->create_field("TOPO_DENSITY_STIFFNESS", model::FieldDomain::ELEMENT, 1, false, false);
 
-    for (Index i = 0; i < stiffness->rows; ++i) {
+    for (Index i = 0; i < stiffness->rows(); ++i) {
         if (!std::isnan((*density)(i)) && std::isfinite((*density)(i))) {
             (*stiffness)(i) = std::pow((*density)(i), exponent);
         }

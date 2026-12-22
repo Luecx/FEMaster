@@ -54,7 +54,7 @@ void register_loadcase_initialvelocity(fem::io::dsl::Registry& registry, Parser&
                     "Initial velocity field ", field, " does not exist");
                 logging::error(fptr->domain == fem::model::FieldDomain::NODE,
                     "Initial velocity field ", field, " must be a node field");
-                logging::error(fptr->components == 6,
+                logging::error(fptr->components() == 6,
                     "Initial velocity field ", field, " must have exactly 6 components");
                 lc->initial_velocity = fptr;
                 return;

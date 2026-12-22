@@ -201,7 +201,7 @@ void NonlinearStatic::execute() {
         const model::Field* base_temperature = model->_data->temperature.get();
         bool changed = (step_temperature == nullptr) != (base_temperature == nullptr);
         if (!changed && step_temperature) {
-            for (Index i = 0; i < step_temperature->rows; ++i) {
+            for (Index i = 0; i < step_temperature->rows(); ++i) {
                 if ((*step_temperature)(i, 0) != (*base_temperature)(i, 0)) {
                     changed = true;
                     break;

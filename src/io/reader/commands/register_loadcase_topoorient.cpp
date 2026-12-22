@@ -44,7 +44,7 @@ void register_loadcase_topoorient(fem::io::dsl::Registry& registry, Parser& pars
             auto field = parser.model()._data->get_field(field_name);
             logging::error(field != nullptr,
                 "TOPOORIENT field '", field_name, "' does not exist");
-            logging::error(field->domain == model::FieldDomain::ELEMENT && field->components == 3,
+            logging::error(field->domain == model::FieldDomain::ELEMENT && field->components() == 3,
                 "TOPOORIENT field '", field_name, "' must be ELEMENT domain with 3 components");
             lc->orientation = field;
         });

@@ -85,7 +85,7 @@ Precision estimate_eigenvalue_ritz(
         "Ritz estimator: invalid constraint transformation dimensions");
     logging::error(transformer.has_dof_locations(),
         "Ritz estimator requires initialized transformer DOF locations");
-    logging::error(positions.components >= 3,
+    logging::error(positions.components() >= 3,
         "Ritz estimator requires three-dimensional positions");
 
     if (A.rows() == 0) return invalid;
@@ -96,7 +96,7 @@ Precision estimate_eigenvalue_ritz(
     Vec3 maximum = -minimum;
 
     for (Index node : transformer.active_nodes()) {
-        logging::error(node >= 0 && node < positions.rows,
+        logging::error(node >= 0 && node < positions.rows(),
             "Ritz estimator: active node outside position field: ", node);
 
         const Vec3 x(positions(node, 0), positions(node, 1), positions(node, 2));

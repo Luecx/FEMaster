@@ -198,9 +198,8 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     PK2Stress stress_target_base;
     Mat6      material_tangent = Mat6::Zero();
 
-    const Index      state_row = this->mp_index(0);
     const Precision* old_state =
-        &(*this->_model_data->material_state_old)(state_row, 0);
+        this->material_state(*this->_model_data->material_state_old, 0);
 
     elasticity->evaluate_uniaxial_stress(
         mechanical_strain_base,
@@ -351,10 +350,7 @@ void T3::compute_stress_strain(
  * directly from material_state_old.
  */
 bool T3::compute_peeq(Field& peeq) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
-
-    logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components == 1,
+    logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components() == 1,
         "T3: PEEQ recovery requires scalar ELEMENT_NODAL output");
 
     // Equivalent plastic strain is available only for the J2 material model.
@@ -370,15 +366,16 @@ bool T3::compute_peeq(Field& peeq) {
     Precision value = Precision(0);
     const auto& state = this->_model_data->material_state_old;
 
-    if (state && state->components >= j2->state_size()) {
-        const Precision* old_state = &(*state)(this->mp_index(0), 0);
+    if (state) {
+        const Precision* old_state = this->material_state(*state, 0);
         value = j2->equivalent_plastic_strain(old_state);
     }
 
     // The material-point value is constant over the truss and is therefore
     // written to both element-nodal result rows.
-    peeq(offset + 0, 0) = value;
-    peeq(offset + 1, 0) = value;
+    const FieldView peeq_nodal = peeq.view(field_entry);
+    peeq_nodal(0, 0) = value;
+    peeq_nodal(1, 0) = value;
 
     return true;
 }
@@ -459,8 +456,9 @@ bool T3::compute_section_forces(
     const Field* base_displacement,
     const Field* base_temperature
 ) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
+    // element-nodal rows of this element
+    const FieldView forces  = section_forces .view(this->field_entry);
+    const FieldView moments = section_moments.view(this->field_entry);
 
     const Precision stress_value =
         evaluate_axial_response(
@@ -474,16 +472,14 @@ bool T3::compute_section_forces(
 
     // The axial section force is constant over the two-node truss.
     for (Index node = 0; node < N; ++node) {
-        const Index row = offset + node;
-
-        for (Index component = 0; component < section_forces.components; ++component) {
-            section_forces(row, component) = Precision(0);
+        for (Index component = 0; component < forces.components(); ++component) {
+            forces(node, component) = Precision(0);
         }
-        for (Index component = 0; component < section_moments.components; ++component) {
-            section_moments(row, component) = Precision(0);
+        for (Index component = 0; component < moments.components(); ++component) {
+            moments(node, component) = Precision(0);
         }
 
-        section_forces(row, 0) = axial_force;
+        forces(node, 0) = axial_force;
     }
 
     return true;

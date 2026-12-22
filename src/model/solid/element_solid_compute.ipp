@@ -152,8 +152,7 @@ void SolidElement<N>::compute_stress_strain(
     for (Index ip = 0; ip < scheme.count(); ++ip) {
         const auto point = scheme.get_point(ip);
 
-        const Index      state_row = this->mp_index(ip);
-        const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
+        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
 
         // Recover finite kinematics at the exact state or at the affine expansion point
         Precision det0;
@@ -232,8 +231,8 @@ void SolidElement<N>::compute_stress_strain(
  * extrapolation matrix used by stress recovery maps the scalar IP values to
  * element-nodal output.
  *
- * A J2 material whose nonlinear state storage has not been initialized yet
- * contributes zero PEEQ at all element nodes. Non-J2 materials return false and
+ * A J2 material whose state storage has not been allocated yet contributes
+ * zero PEEQ at all element nodes. Non-J2 materials return false and
  * are excluded from the subsequent model-wide nodal average.
  *
  * @param peeq Scalar ELEMENT_NODAL output field.
@@ -241,11 +240,11 @@ void SolidElement<N>::compute_stress_strain(
  */
 template<Index N>
 bool SolidElement<N>::compute_peeq(Field& peeq) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
-
-    logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components == 1,
+    logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components() == 1,
         "SolidElement: PEEQ recovery requires scalar ELEMENT_NODAL output");
+
+    // element-nodal rows of this element
+    const FieldView peeq_nodal = peeq.view(this->field_entry);
 
     auto mat = get_section()->material_;
     if (!mat || !mat->has_elasticity()) return false;
@@ -253,11 +252,11 @@ bool SolidElement<N>::compute_peeq(Field& peeq) {
     const auto* j2 = mat->elasticity()->template as<material::IsotropicJ2Elasticity>();
     if (!j2) return false;
 
-    // A J2 material that has not entered a nonlinear analysis is still virgin.
+    // A J2 material without allocated history is still virgin.
     const auto& state = this->_model_data->material_state_old;
-    if (!state || state->components < j2->state_size()) {
+    if (!state) {
         for (Index node = 0; node < N; ++node) {
-            peeq(offset + node, 0) = Precision(0);
+            peeq_nodal(node, 0) = Precision(0);
         }
         return true;
     }
@@ -267,8 +266,7 @@ bool SolidElement<N>::compute_peeq(Field& peeq) {
     RowMatrix ip_peeq  = RowMatrix::Zero(scheme.count(), 1);
 
     for (Index ip = 0; ip < scheme.count(); ++ip) {
-        const Index state_row      = this->mp_index(ip);
-        const Precision* old_state = &(*state)(state_row, 0);
+        const Precision* old_state = this->material_state(*state, ip);
         ip_peeq(ip, 0)             = j2->equivalent_plastic_strain(old_state);
     }
 
@@ -279,7 +277,7 @@ bool SolidElement<N>::compute_peeq(Field& peeq) {
 
     const RowMatrix nodal_peeq = E * ip_peeq;
     for (Index node = 0; node < N; ++node) {
-        peeq(offset + node, 0) = nodal_peeq(node, 0);
+        peeq_nodal(node, 0) = nodal_peeq(node, 0);
     }
 
     return true;
@@ -337,7 +335,7 @@ MapMatrix SolidElement<N>::evaluate(
         "SolidElement: internal force evaluation requires displacement");
     logging::error(!with_force || internal_force->domain == FieldDomain::ELEMENT_NODAL,
         "SolidElement: internal force output must use ELEMENT_NODAL domain");
-    logging::error(!with_force || internal_force->components >= D,
+    logging::error(!with_force || internal_force->components() >= D,
         "SolidElement: internal force requires at least three nodal components");
     logging::error(!update_state ||
         (base_displacement != nullptr && target_displacement == base_displacement &&
@@ -460,9 +458,8 @@ MapMatrix SolidElement<N>::evaluate(
         // and access its constitutive history. old_state contains the previously
         // committed material variables, while new_state provides writable storage
         // for the updated state when update_state is enabled.
-        const Index      state_row = this->mp_index(ip);
-        const Precision* old_state =                &(*this->_model_data->material_state_old)(state_row, 0);
-        Precision*       new_state = update_state ? &(*this->_model_data->material_state_new)(state_row, 0) : nullptr;
+        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
+        Precision*       new_state = update_state ? this->material_state(*this->_model_data->material_state_new, ip) : nullptr;
 
         // Evaluate the constitutive response at the current integration point.
         // stress stores the second Piola-Kirchhoff stress S associated with the
@@ -549,9 +546,10 @@ MapMatrix SolidElement<N>::evaluate(
     // Apply the affine increment only after assembling the complete tangent
     if (affine_force) force.noalias() += tangent * delta;
     if (with_force) {
+        const FieldView nodal_force = internal_force->view(this->field_entry);
         for (Index a = 0; a < N; ++a) {
             for (Index d = 0; d < D; ++d) {
-                (*internal_force)(elem_nodal_offset + a, d) += force(D * a + d);
+                nodal_force(a, d) += force(D * a + d);
             }
         }
     }
@@ -600,16 +598,15 @@ void SolidElement<N>::compute_heat_flux(Field& heat_flux, const Field& temperatu
     // gathering any element-local data.
     logging::error(temperature.domain == FieldDomain::NODE,
         "SolidElement: temperature field must use the NODE domain");
-    logging::error(temperature.components == 1,
+    logging::error(temperature.components() == 1,
         "SolidElement: temperature field must have exactly one component");
     logging::error(heat_flux.domain == FieldDomain::ELEMENT_NODAL,
         "SolidElement: heat-flux field must use the ELEMENT_NODAL domain");
-    logging::error(heat_flux.components >= D,
+    logging::error(heat_flux.components() >= D,
         "SolidElement: heat-flux field requires at least three components");
 
-    const Index offset = this->elem_nodal_offset;
-    logging::error(offset + N <= heat_flux.rows,
-        "SolidElement: heat-flux field is too small for element ", this->label());
+    // element-nodal rows of this element
+    const FieldView nodal_heat_flux = heat_flux.view(this->field_entry);
 
     // Gather reference geometry, scalar nodal temperatures and conductivity once
     // for the complete recovery operation.
@@ -659,9 +656,8 @@ void SolidElement<N>::compute_heat_flux(Field& heat_flux, const Field& temperatu
     // Write only the element-owned disjoint rows. Model-level OpenMP recovery can
     // therefore evaluate different elements without synchronization.
     for (Index local_node = 0; local_node < N; ++local_node) {
-        const Index row = offset + local_node;
         for (Index component = 0; component < D; ++component) {
-            heat_flux(row, component) = nodal_flux(local_node, component);
+            nodal_heat_flux(local_node, component) = nodal_flux(local_node, component);
         }
     }
 }
@@ -711,7 +707,7 @@ void SolidElement<N>::compute_compliance_angle_derivative(Field& displacement, F
     }
 
     auto angles_field                       = this->_model_data->material_orientation;
-    logging::error(angles_field->components == 3,
+    logging::error(angles_field->components() == 3,
         "Field '", angles_field->name, "': material orientation requires 3 components");
 
     const Index row    = this->elem_id;
@@ -750,8 +746,7 @@ void SolidElement<N>::compute_compliance_angle_derivative(Field& displacement, F
         // Evaluate transformation derivatives at the physical reference point
         // from committed material history without producing a trial state.
         const Vec3 position_reference = this->interpolate<D>(reference_coords, point.r, point.s, point.t);
-        const Index      state_row    = this->mp_index(n);
-        const Precision* old_state    = &(*this->_model_data->material_state_old)(state_row, 0);
+        const Precision* old_state    = this->material_state(*this->_model_data->material_state_old, n);
 
         const auto tangent_derivatives = get_section()->tangent_rotation_derivatives(
             position_reference,

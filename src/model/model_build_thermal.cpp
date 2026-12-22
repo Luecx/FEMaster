@@ -57,7 +57,7 @@ SystemDofs Model::build_thermal_dofs() {
     logging::error(_data->positions != nullptr,
         "Model: POSITION field is not initialized");
 
-    const Index node_count    = _data->positions->rows;
+    const Index node_count    = _data->positions->rows();
     const Index element_count = static_cast<Index>(_data->elements.size());
 
     // Several neighboring thermal elements may activate the same node
@@ -149,7 +149,7 @@ SparseMatrix Model::build_thermal_conductivity_matrix(
 ) {
     logging::error(_data->positions != nullptr,
         "Model: POSITION field is not initialized");
-    logging::error(system_dof_ids.nodes() == _data->positions->rows,
+    logging::error(system_dof_ids.nodes() == _data->positions->rows(),
         "Model: thermal DOF map does not match the nodal domain");
     logging::error(system_dof_ids.width() == 1,
         "Model: thermal DOF map must contain exactly one component");
@@ -256,7 +256,7 @@ SparseMatrix Model::build_thermal_boundary_matrix(const SystemDofs& system_dof_i
     // Validate the scalar equation numbering and compiled nodal domain
     logging::error(_data->positions != nullptr,
         "Model: POSITION field is not initialized");
-    logging::error(system_dof_ids.nodes() == _data->positions->rows,
+    logging::error(system_dof_ids.nodes() == _data->positions->rows(),
         "Model: thermal DOF map does not match the nodal domain");
     logging::error(system_dof_ids.width() == 1,
         "Model: thermal DOF map must contain exactly one component");

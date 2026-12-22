@@ -361,7 +361,7 @@ void register_imperfection(fem::io::dsl::Registry& registry, model::Model& model
                     const Vec3  delta = Vec3(dx, dy, dz);
 
                     // Validate the complete nodal contribution before changing geometry
-                    logging::error(id >= 0 && id < model._data->positions_reference->rows,
+                    logging::error(id >= 0 && id < model._data->positions_reference->rows(),
                         "IMPERFECTION: unknown node ", node);
                     logging::error(delta.allFinite(),
                         "IMPERFECTION: non-finite nodal offset");
@@ -446,7 +446,7 @@ void register_imperfection(fem::io::dsl::Registry& registry, model::Model& model
                 "IMPERFECTION: FILE must be a RES or FRD result");
 
             std::vector<Vec3> offsets(
-                model._data->positions_reference->rows, Vec3::Zero());
+                model._data->positions_reference->rows(), Vec3::Zero());
 
             if (extension == ".RES") {
                 read_res(filename.string(), step, *scales, model, offsets);
@@ -458,7 +458,7 @@ void register_imperfection(fem::io::dsl::Registry& registry, model::Model& model
             auto& reference = *model._data->positions_reference;
             auto& current   = *model._data->positions;
 
-            for (Index node = 0; node < reference.rows; ++node) {
+            for (Index node = 0; node < reference.rows(); ++node) {
                 for (Index d = 0; d < 3; ++d) {
                     const Precision delta = offsets[node](d);
                     reference(node, d) += delta;

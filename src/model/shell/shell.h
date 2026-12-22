@@ -155,9 +155,6 @@ struct ShellElement : StructuralElement {
     Index num_ip() const override {
         return integration_scheme().count();
     }
-    Index num_mp_per_ip() const override {
-        return get_section()->num_mp_per_ip();
-    }
 
     ElDofs dofs() const override {
         return ElDofs{true, true, true, true, true, true};
@@ -204,7 +201,7 @@ struct ShellElement : StructuralElement {
     StaticMatrix<N, K> nodal_data(const Field& full_data, Index offset = 0, Index stride = 1) {
         StaticMatrix<N, K> res {};
         runtime_assert(
-            full_data.components >= offset + stride * (K - 1) + 1,
+            full_data.components() >= offset + stride * (K - 1) + 1,
             "cannot extract this many elements from the data"
         );
 

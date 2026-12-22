@@ -37,7 +37,7 @@ struct PointElement : StructuralElement {
     std::array<Index, N> node_ids{};
 
     // Construct the persistent point-element definition from element id and
-    // connectivity. Section assignment, compiled offsets and ModelData binding
+    // connectivity. Section assignment, layout entry and ModelData binding
     // are supplied later during model compilation.
     PointElement(Index elem_id, std::array<Index, N> nodes);
 

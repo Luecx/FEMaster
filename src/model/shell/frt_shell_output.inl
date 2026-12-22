@@ -21,7 +21,6 @@
 #include "../../continuum/strain/strain_green_lagrange.h"
 #include "../../continuum/stress/stress_cauchy.h"
 #include "../../core/logging.h"
-#include "../../material/isotropic_j2_elasticity.h"
 #include "../../math/extrapolate.h"
 #include "../../math/vec_util.h"
 
@@ -38,23 +37,17 @@ Precision FRTShell<N>::thermal_strain_at(
     Precision    r,
     Precision    s
 ) const {
-    // Sections guarantee one common expansion law for all material points.
-    const auto material = this->get_section()->material_at(0);
-    if (!temperature_field || !material || !material->has_thermal_expansion()) {
-        return Precision(0);
-    }
+    if (!temperature_field) return Precision(0);
 
-    const Precision zero  = material->get_thermal_zero_temperature();
-    const Precision alpha = material->get_thermal_expansion();
-    const VecN shape      = shape_function(r, s);
-
-    Precision free_strain = Precision(0);
+    // temperature interpolated at (r, s)
+    const VecN shape       = shape_function(r, s);
+    Precision  temperature = Precision(0);
     for (Index node = 0; node < num_nodes; ++node) {
-        const Precision temperature = (*temperature_field)(this->node_ids[node], 0);
-        free_strain += shape(node) * alpha * (temperature - zero);
+        temperature += shape(node) * (*temperature_field)(this->node_ids[node], 0);
     }
 
-    return free_strain;
+    // sections guarantee one common expansion law for all material points
+    return this->get_section()->thermal_strain(temperature);
 }
 
 /**
@@ -269,8 +262,7 @@ void FRTShell<N>::physical_stress_strain_at(
     const Mat3 deformation_gradient_increment =
         deformation_gradient_increment_at(data, displacement_increment, r, s, z);
 
-    const Index      state_row = this->mp_index(ip, 0);
-    const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
+    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
 
     const ShellGeneralizedStrain zero_increment(Vec8::Zero());
     const Mat3 zero_deformation_increment = Mat3::Zero();
@@ -284,7 +276,6 @@ void FRTShell<N>::physical_stress_strain_at(
         ShellGeneralizedStrain(generalized_base),
         ShellGeneralizedStrain(generalized_increment),
         old_state,
-        this->_model_data->material_state_old->components,
         z,
         deformation_gradient_base,
         deformation_gradient_increment
@@ -307,7 +298,6 @@ void FRTShell<N>::physical_stress_strain_at(
         ShellGeneralizedStrain(generalized_target),
         zero_increment,
         old_state,
-        this->_model_data->material_state_old->components,
         z,
         deformation_gradient_base,
         zero_deformation_increment
@@ -319,7 +309,6 @@ void FRTShell<N>::physical_stress_strain_at(
         ShellGeneralizedStrain(generalized_base),
         zero_increment,
         old_state,
-        this->_model_data->material_state_old->components,
         z,
         deformation_gradient_base,
         zero_deformation_increment
@@ -494,29 +483,19 @@ const RowMatrix& FRTShell<N>::extrapolation_matrix() {
  */
 template<Index N>
 bool FRTShell<N>::compute_peeq(Field& peeq) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
-
-    logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components == 1,
+    logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components() == 1,
         "FRTShell: PEEQ recovery requires scalar ELEMENT_NODAL output");
 
     const ShellSection* section         = this->get_section();
     const Index         material_points = this->num_mp_per_ip();
 
     // Layered sections may combine J2 and elastic material points.
-    bool has_j2 = false;
-    for (Index mp = 0; mp < material_points; ++mp) {
-        const auto mp_material = section->material_at(mp);
-        has_j2 |= mp_material && mp_material->has_elasticity()
-               && mp_material->elasticity()->template as<material::IsotropicJ2Elasticity>() != nullptr;
-    }
-    if (!has_j2) return false;
+    if (!section->has_plasticity()) return false;
 
     const RowMatrix ip_rst    = this->stress_strain_ip_rst();
     RowMatrix ip_peeq         = RowMatrix::Zero(ip_rst.rows(), 1);
 
-    // A virgin J2 shell has zero accumulated plastic strain before nonlinear
-    // state storage has been expanded to the constitutive state width.
+    // A shell without allocated material history has zero accumulated plastic strain.
     const auto& state = this->_model_data->material_state_old;
     if (state) {
         // Reduce the through-thickness history to its maximum at each in-plane IP.
@@ -524,24 +503,19 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
             Precision maximum = Precision(0);
 
             for (Index mp = 0; mp < material_points; ++mp) {
-                const auto mp_material = section->material_at(mp);
-                const auto* j2 = mp_material && mp_material->has_elasticity()
-                    ? mp_material->elasticity()->template as<material::IsotropicJ2Elasticity>()
-                    : nullptr;
-                if (!j2 || state->components < j2->state_size()) continue;
-
-                const Index state_row = this->mp_index(ip, mp);
-                const Precision* old_state = &(*state)(state_row, 0);
-                maximum = std::max(maximum, j2->equivalent_plastic_strain(old_state));
+                const Precision* old_state = this->material_state(*state, ip, mp);
+                maximum = std::max(maximum, section->equivalent_plastic_strain(mp, old_state));
             }
 
             ip_peeq(ip, 0) = maximum;
         }
     }
 
+    // element-nodal rows of this element
+    const FieldView peeq_nodal = peeq.view(this->field_entry);
     const RowMatrix nodal_peeq = this->extrapolation_matrix() * ip_peeq;
     for (Index node = 0; node < N; ++node) {
-        peeq(offset + node, 0) = nodal_peeq(node, 0);
+        peeq_nodal(node, 0) = nodal_peeq(node, 0);
     }
 
     return true;
@@ -571,9 +545,9 @@ bool FRTShell<N>::compute_section_forces(
     const Field* base_displacement,
     const Field* base_temperature
 ) {
-    logging::error(section_forces.domain == FieldDomain::ELEMENT_NODAL && section_forces.components == 6,
+    logging::error(section_forces.domain == FieldDomain::ELEMENT_NODAL && section_forces.components() == 6,
         "FRTShell: section forces require six-component ELEMENT_NODAL output");
-    logging::error(section_moments.domain == FieldDomain::ELEMENT_NODAL && section_moments.components == 3,
+    logging::error(section_moments.domain == FieldDomain::ELEMENT_NODAL && section_moments.components() == 3,
         "FRTShell: section moments require three-component ELEMENT_NODAL output");
 
     const RowMatrix rst = this->stress_strain_nodal_rst();
@@ -592,6 +566,10 @@ bool FRTShell<N>::compute_section_forces(
     ShellSection* section = shell_section();
     const Precision scale = topology_stiffness_scale();
     const auto& points = reference_data().ip_points;
+
+    // element-nodal output rows of this element
+    const FieldView forces  = section_forces .view(this->field_entry);
+    const FieldView moments = section_moments.view(this->field_entry);
 
     // Recover one generalized resultant vector at every natural element node.
     // Temperature is evaluated exactly at q0, while displacement is continued
@@ -635,8 +613,7 @@ bool FRTShell<N>::compute_section_forces(
             }
         }
 
-        const Index      state_row = this->mp_index(state_ip, 0);
-        const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
+        const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[state_ip];
 
         ShellStressResultants resultants_base;
         ShellStressResultants resultants_target;
@@ -651,8 +628,7 @@ bool FRTShell<N>::compute_section_forces(
             shell_basis,
             ShellGeneralizedStrain(strain_base),
             old_state,
-            nullptr,
-            this->_model_data->material_state_old->components,
+            FieldView{},
             resultants_base,
             tangent_base
         );
@@ -665,8 +641,7 @@ bool FRTShell<N>::compute_section_forces(
                 shell_basis,
                 ShellGeneralizedStrain(strain_target),
                 old_state,
-                nullptr,
-                this->_model_data->material_state_old->components,
+                FieldView{},
                 resultants_target,
                 discarded_tangent
             );
@@ -717,18 +692,16 @@ bool FRTShell<N>::compute_section_forces(
 
         // Preserve one value per element-local node, even at shared nodes.
         // Resultants are ordered [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qx, Qy]
-        const Index row = this->elem_nodal_offset + node;
+        forces (node, 0) = values(0);
+        forces (node, 1) = values(1);
+        forces (node, 2) = values(2);
+        forces (node, 3) = values(6);
+        forces (node, 4) = values(7);
+        forces (node, 5) = Precision(0);
 
-        section_forces (row, 0) = values(0);
-        section_forces (row, 1) = values(1);
-        section_forces (row, 2) = values(2);
-        section_forces (row, 3) = values(6);
-        section_forces (row, 4) = values(7);
-        section_forces (row, 5) = Precision(0);
-
-        section_moments(row, 0) = values(3);
-        section_moments(row, 1) = values(4);
-        section_moments(row, 2) = values(5);
+        moments(node, 0) = values(3);
+        moments(node, 1) = values(4);
+        moments(node, 2) = values(5);
     }
 
     return true;

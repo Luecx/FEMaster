@@ -65,9 +65,8 @@ struct CompositeShellSection : ShellSection {
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_shell,
-        const Precision*              old_material_state,
-        Precision*                    new_material_state,
-        Index                         material_state_stride,
+        model::ConstFieldView         old_material_state,
+        model::FieldView              new_material_state,
         ShellStressResultants&        resultants_shell,
         Mat8&                         tangent_shell
     ) const override;
@@ -79,8 +78,7 @@ struct CompositeShellSection : ShellSection {
         const Mat3&                   shell_basis_global,
         const ShellGeneralizedStrain& strain_base,
         const ShellGeneralizedStrain& strain_increment,
-        const Precision*              old_material_state,
-        Index                         material_state_stride,
+        model::ConstFieldView         old_material_state,
         Precision                     z,
         const Mat3&                   deformation_gradient_base,
         const Mat3&                   deformation_gradient_increment
@@ -91,10 +89,8 @@ struct CompositeShellSection : ShellSection {
                              const Mat3&               rotation,
                              const Vec3&               translation) const override;
 
-    // Layer-wise material point lookup, state width and thickness-averaged density
-    [[nodiscard]] material::Material::Ptr material_at(Index mp) const override;
-    [[nodiscard]] Index                   material_state_size() const override;
-    [[nodiscard]] Precision               density() const override;
+    // thickness-averaged density
+    [[nodiscard]] Precision density() const override;
 
     // Sum of the Simpson points of all layers
     [[nodiscard]] Index num_mp_per_ip() const override { return num_mp_; }
@@ -103,6 +99,9 @@ struct CompositeShellSection : ShellSection {
 
 private:
     Index num_mp_ = 0;
+
+    // Material of the layer containing the material point mp
+    [[nodiscard]] material::Material::Ptr material_at(Index mp) const override;
 };
 
 } // namespace fem

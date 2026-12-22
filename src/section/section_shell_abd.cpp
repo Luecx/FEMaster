@@ -100,15 +100,13 @@ ABDShellSection::ABDShellSection(
  * element assembly.
  *
  * The formulation is linear elastic and contains no material-point history.
- * Consequently, the state rows and their stride do not change the prescribed
- * response.
+ * Consequently, the state views do not change the prescribed response.
  *
  * @param position_reference Physical reference position of the shell point.
  * @param shell_basis_global Geometric shell basis in global coordinates.
  * @param strain_shell Generalized strain in the geometric shell basis.
- * @param old_material_state Unused input state row.
- * @param new_material_state Unused output state row.
- * @param material_state_stride Unused state-row stride.
+ * @param old_material_state Unused input state view.
+ * @param new_material_state Unused output state view.
  * @param resultants_shell Generalized resultants in the geometric shell basis.
  * @param tangent_shell Constant generalized tangent in the geometric shell basis.
  */
@@ -116,16 +114,14 @@ void ABDShellSection::evaluate(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_shell,
-    const Precision*              old_material_state,
-    Precision*                    new_material_state,
-    Index                         material_state_stride,
+    model::ConstFieldView         old_material_state,
+    model::FieldView              new_material_state,
     ShellStressResultants&        resultants_shell,
     Mat8&                         tangent_shell
 ) const {
     // A prescribed linear generalized stiffness has no constitutive history.
     (void) old_material_state;
     (void) new_material_state;
-    (void) material_state_stride;
 
     // Without an orientation the prescribed matrices already act in the
     // geometric shell basis. Otherwise construct the projected section basis.
@@ -202,14 +198,12 @@ CauchyStress ABDShellSection::recover_stress(
     const Mat3&                   shell_basis_global,
     const ShellGeneralizedStrain& strain_base,
     const ShellGeneralizedStrain& strain_increment,
-    const Precision*              old_material_state,
-    Index                         material_state_stride,
+    model::ConstFieldView         old_material_state,
     Precision                     z,
     const Mat3&                   deformation_gradient_base,
     const Mat3&                   deformation_gradient_increment
 ) const {
     (void) old_material_state;
-    (void) material_state_stride;
 
     const Precision h = thickness_;
 

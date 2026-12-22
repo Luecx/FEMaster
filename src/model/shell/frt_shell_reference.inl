@@ -22,6 +22,7 @@
 #include "../../math/vec_util.h"
 
 #include <cmath>
+#include <utility>
 
 namespace fem::model {
 
@@ -166,12 +167,10 @@ typename FRTShell<N>::MatN3 FRTShell<N>::init_reference_directors(const MatN3& X
 
         if (has_element_normals) {
             // Use explicitly supplied element-nodal normals when available
-            const Field& normals = *this->_model_data->shell_element_nodal_normals;
-            // convert local node index to global element-nodal index
-            const Index row      = this->elem_nodal_offset + node;
+            const ConstFieldView normals = std::as_const(*this->_model_data->shell_element_nodal_normals).view(this->field_entry);
 
             // quick sanity check
-            director = normals.row_vec3(row);
+            director = Vec3(normals(node, 0), normals(node, 1), normals(node, 2));
             logging::error(director.allFinite() && director.norm() > Precision(0),
                 "FRTShell: invalid element-nodal shell normal for element ",
                 this->label()
@@ -436,7 +435,7 @@ Precision FRTShell<N>::topology_stiffness_scale() const {
 
     if (this->_model_data && this->_model_data->element_stiffness_scale) {
         const auto field = this->_model_data->element_stiffness_scale;
-        logging::error(field->components == 1,
+        logging::error(field->components() == 1,
             "Field '", field->name, "': element stiffness scale requires one component");
         scale = (*field)(this->elem_id);
     }
@@ -486,10 +485,9 @@ typename FRTShell<N>::Mat8 FRTShell<N>::resultant_stiffness(
         }
     }
 
-    const Index      state_row = this->mp_index(state_ip, 0);
-    const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
+    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[state_ip];
 
-    shell_section()->evaluate(reference_position(r, s), reference_basis_global(r, s), zero_strain, old_state, nullptr, this->_model_data->material_state_old->components, zero_resultants, H);
+    shell_section()->evaluate(reference_position(r, s), reference_basis_global(r, s), zero_strain, old_state, FieldView{}, zero_resultants, H);
 
     return topology_stiffness_scale() * H;
 }

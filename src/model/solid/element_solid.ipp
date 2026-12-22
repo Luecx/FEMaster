@@ -62,7 +62,7 @@ Mat3 SolidElement<N>::additional_material_rotation() const {
     }
 
     auto angles_field                       = this->_model_data->material_orientation;
-    logging::error(angles_field->components == 3,
+    logging::error(angles_field->components() == 3,
         "Field '", angles_field->name, "': material orientation requires 3 components");
 
     const Vec3 angles = angles_field->row_vec3(this->elem_id);
@@ -138,7 +138,7 @@ Precision SolidElement<N>::element_stiffness_scale() const {
     }
 
     auto scale_field                       = this->_model_data->element_stiffness_scale;
-    logging::error(scale_field->components == 1,
+    logging::error(scale_field->components() == 1,
         "Field '", scale_field->name, "': element stiffness scale requires 1 component");
     return (*scale_field)(this->elem_id);
 }
@@ -426,7 +426,7 @@ StaticMatrix<N, K> SolidElement<N>::nodal_data(
     StaticMatrix<N, K> res {};
     // Verify that every requested field component is available
     runtime_assert(
-        full_data.components >= offset + stride * (K - 1) + 1,
+        full_data.components() >= offset + stride * (K - 1) + 1,
         "cannot extract this many elements from the data"
     );
 

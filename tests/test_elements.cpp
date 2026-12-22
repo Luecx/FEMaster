@@ -108,8 +108,8 @@ TEST(Elements_QSPT, StiffnessMassAndShearFlowForUnitSquare) {
     displacement(3, 0) = 1.0;
 
     auto shear_flow = model.compute_shear_flow(displacement);
-    ASSERT_EQ(shear_flow.rows, 4);
-    ASSERT_EQ(shear_flow.components, 1);
+    ASSERT_EQ(shear_flow.rows(), 4);
+    ASSERT_EQ(shear_flow.components(), 1);
 
     const fem::Precision expected[4] {-5.0, 5.0, -5.0, 5.0};
     for (fem::Index i = 0; i < 4; ++i) {
@@ -315,10 +315,10 @@ TEST(Elements_Truss, UsesDedicatedTrussSectionArea) {
     displacement(1, 0) = 1.0;
 
     const auto [section_forces, section_moments] = model.compute_section_forces(displacement);
-    ASSERT_EQ(section_forces.rows, 2);
-    ASSERT_EQ(section_forces.components, 6);
-    ASSERT_EQ(section_moments.rows, 2);
-    ASSERT_EQ(section_moments.components, 3);
+    ASSERT_EQ(section_forces.rows(), 2);
+    ASSERT_EQ(section_forces.components(), 6);
+    ASSERT_EQ(section_moments.rows(), 2);
+    ASSERT_EQ(section_moments.components(), 3);
     EXPECT_NEAR(section_forces(0, 0), 12.0, 1e-12);
     EXPECT_NEAR(section_forces(1, 0), 12.0, 1e-12);
     for (fem::Index col = 1; col < 6; ++col) {

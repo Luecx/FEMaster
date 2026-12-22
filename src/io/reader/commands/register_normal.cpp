@@ -60,7 +60,7 @@ void register_normal(fem::io::dsl::Registry& registry, model::Model& model) {
                 "NORMAL: field '", field_name, "' does not exist");
             logging::error(field->domain == model::FieldDomain::ELEMENT_NODAL,
                 "NORMAL: field '", field_name, "' must use ELEMENT_NODAL domain");
-            logging::error(field->components == 3,
+            logging::error(field->components() == 3,
                 "NORMAL: field '", field_name, "' must have exactly three components");
 
             // Publish the field directly. Existing entries are interpreted by

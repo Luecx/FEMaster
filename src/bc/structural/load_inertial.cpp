@@ -143,8 +143,8 @@ void InertialLoad::apply(
         // Validate the section type and the node before indexing the positions
         logging::error(section != nullptr,
             "INERTIAL: point element ", point.label(), " has a non-point-mass section");
-        logging::error(node_id >= 0 && node_id < positions.rows,
-            "INERTIAL: point-element node ", node_id, " is outside positions field with ", positions.rows, " rows");
+        logging::error(node_id >= 0 && node_id < positions.rows(),
+            "INERTIAL: point-element node ", node_id, " is outside positions field with ", positions.rows(), " rows");
 
         // F = -m a(x) at the nodal position, including the effective step multiplier
         const Index node     = node_id;
@@ -162,7 +162,7 @@ void InertialLoad::apply(
         }
 
         // Moments require rotational DOFs in the load field
-        if (load.components < 6) return;
+        if (load.components() < 6) return;
 
         // Scale the complete Euler and gyroscopic moments at this point mass
         const Vec3 J_omega = section->rotary_inertia_.cwiseProduct(omega_);

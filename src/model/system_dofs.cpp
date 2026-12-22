@@ -64,8 +64,8 @@ void SystemDofs::numerate() {
 DynamicVector SystemDofs::reduce(const Field& field) const {
     logging::error(_numerated,
         "SystemDofs: reduce requires a numbering");
-    logging::error(field.rows == nodes() && field.components == width(),
-        "SystemDofs: field ", field.name, " is ", field.rows, "x", field.components,
+    logging::error(field.rows() == nodes() && field.components() == width(),
+        "SystemDofs: field ", field.name, " is ", field.rows(), "x", field.components(),
         ", numbering is ", nodes(), "x", width());
 
     DynamicVector vector(_size);

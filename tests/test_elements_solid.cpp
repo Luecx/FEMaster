@@ -104,10 +104,10 @@ TEST(Elements_C3D8, TopAndBottomStressAreNotFlipped) {
     const auto stress_top = element_top.nodal_avg(*model._data, "STRESS_TOP");
     const auto stress_bot = element_bot.nodal_avg(*model._data, "STRESS_BOT");
 
-    ASSERT_EQ(stress_top.rows, stress_bot.rows);
-    ASSERT_EQ(stress_top.components, stress_bot.components);
-    for (Index i = 0; i < stress_top.rows; ++i) {
-        for (Index j = 0; j < stress_top.components; ++j) {
+    ASSERT_EQ(stress_top.rows(), stress_bot.rows());
+    ASSERT_EQ(stress_top.components(), stress_bot.components());
+    for (Index i = 0; i < stress_top.rows(); ++i) {
+        for (Index j = 0; j < stress_top.components(); ++j) {
             EXPECT_NEAR(stress_top(i, j), stress_bot(i, j), 1e-12);
         }
     }
@@ -770,8 +770,8 @@ TEST(Elements_C3D8I, PlasticHistoryAndAuxiliaryStateNeutrality) {
         element->evaluate(nullptr, storage, nullptr, &displacement, nullptr, nullptr, nullptr, false);
         EXPECT_NO_THROW(model.compute_stress(displacement, &displacement));
         EXPECT_NO_THROW(model.compute_stress(displacement, nullptr, nullptr, nullptr));
-        for (Index row = 0; row < trial.rows; ++row) {
-            for (Index component = 0; component < trial.components; ++component) {
+        for (Index row = 0; row < trial.rows(); ++row) {
+            for (Index component = 0; component < trial.components(); ++component) {
                 EXPECT_DOUBLE_EQ((*model._data->material_state_old)(row, component), committed(row, component));
                 EXPECT_NEAR((*model._data->material_state_new)(row, component), trial(row, component), Precision(1e-12));
             }

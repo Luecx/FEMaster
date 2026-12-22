@@ -4,7 +4,7 @@
  *
  * The routines allocate result fields in their physical storage domains and
  * delegate element-specific evaluation to compiled structural elements.
- * Integration-point results use the offsets established during compilation;
+ * Integration-point results use the element layouts built during compilation;
  * element-nodal quantities are projected to global nodes only when required,
  * using Field::nodal_avg() to omit undefined element-local values.
  *
@@ -81,8 +81,8 @@ std::tuple<Field, Field> Model::compute_stress(
             if (!sel || sel->num_ip() == 0) return;
 
             sel->compute_stress_strain(
-                strain.view(sel->elem_ip_offset, sel->num_ip()),
-                stress.view(sel->elem_ip_offset, sel->num_ip()),
+                strain.view(sel->field_entry),
+                stress.view(sel->field_entry),
                 target_displacement,
                 target_temperature,
                 Precision(0),
@@ -116,7 +116,7 @@ std::tuple<Field, Field> Model::compute_stress(
  * Supporting structural elements read PEEQ directly from accepted constitutive
  * history and write one scalar value per element node. Solid and shell
  * formulations perform their integration-point extrapolation before this
- * model-level operation. The compiled element-nodal offsets keep those writes
+ * model-level operation. The element views of the element-nodal layout keep those writes
  * disjoint until a nodal projection is explicitly requested.
  *
  * Elements without a PEEQ-capable material or formulation retain NaN and do
@@ -125,10 +125,6 @@ std::tuple<Field, Field> Model::compute_stress(
  * @return Scalar ELEMENT_NODAL field named PEEQ.
  */
 Field Model::compute_peeq_element_nodal() {
-    // Validate and access the compiled element-nodal enumeration
-    logging::error(_data->element_nodal_offsets != nullptr,
-        "element nodal offset field has not been initialized");
-
     const Index element_count = static_cast<Index>(_data->elements.size());
 
     // Unsupported element-local PEEQ rows remain unwritten (NaN)
@@ -196,7 +192,7 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
 
             sel->compute_stress_strain(
                 {},
-                bot.view(sel->elem_ip_offset, sel->num_ip()),
+                bot.view(sel->field_entry),
                 target_displacement,
                 target_temperature,
                 Precision(-1),
@@ -204,7 +200,7 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
                 base_temperature);
             sel->compute_stress_strain(
                 {},
-                top.view(sel->elem_ip_offset, sel->num_ip()),
+                top.view(sel->field_entry),
                 target_displacement,
                 target_temperature,
                 Precision(1),
@@ -326,9 +322,6 @@ std::tuple<Field, Field> Model::compute_section_forces(
     const Field* base_displacement,
     const Field* base_temperature
 ) {
-    logging::error(_data->element_nodal_offsets != nullptr,
-        "Model: element-nodal offsets are required for section forces");
-
     const Index element_count = static_cast<Index>(_data->elements.size());
 
     Field forces  = _data->create_field_("SECTION_FORCES" , FieldDomain::ELEMENT_NODAL, 6);
@@ -354,7 +347,7 @@ std::tuple<Field, Field> Model::compute_section_forces(
  * Recovers scalar shear flow at element nodes.
  *
  * Supporting structural formulations write one shear-flow value into every
- * element-local nodal row addressed by the compiled offset field. Parallel
+ * element-local nodal row of its view in the element-nodal layout. Parallel
  * element evaluation uses the same nested-thread suppression as the other
  * element-nodal recovery operations.
  *
@@ -362,10 +355,6 @@ std::tuple<Field, Field> Model::compute_section_forces(
  * @return Scalar `ELEMENT_NODAL` shear-flow field.
  */
 Field Model::compute_shear_flow(Field& displacement) {
-    // Validate and access the compiled element-nodal enumeration
-    logging::error(_data->element_nodal_offsets != nullptr,
-        "element nodal offset field has not been initialized");
-
     const Index element_count       = static_cast<Index>(_data->elements.size());
 
     // Keep unsupported element rows as NaN rather than diluting nodal averages.
@@ -410,13 +399,10 @@ Field Model::compute_heat_flux(const Field& temperature) {
     // required by the parallel local recovery path.
     logging::error(temperature.domain == FieldDomain::NODE,
         "Model: temperature field must use the NODE domain");
-    logging::error(temperature.components == 1,
+    logging::error(temperature.components() == 1,
         "Model: temperature field must have exactly one component");
-    logging::error(temperature.rows == _data->field_rows(FieldDomain::NODE),
+    logging::error(temperature.rows() == _data->field_rows(FieldDomain::NODE),
         "Model: temperature field does not match the compiled nodal domain");
-    logging::error(_data->element_nodal_offsets != nullptr,
-        "Model: element nodal offsets are not initialized");
-
     const Index element_count = static_cast<Index>(_data->elements.size());
 
     // Thermal elements write their values; unsupported rows remain NaN

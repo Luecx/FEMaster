@@ -997,7 +997,7 @@ void FrdWriter::write_model_data(const model::ModelData& model_data) {
         "FrdWriter: cannot write model data: file is not open");
     logging::error(model_data.positions != nullptr,
         "FrdWriter: model_data.positions is not initialized");
-    logging::error(static_cast<Index>(model_data.node_mapping.size()) == model_data.positions->rows,
+    logging::error(static_cast<Index>(model_data.node_mapping.size()) == model_data.positions->rows(),
         "FrdWriter: node mapping does not match positions field");
 
     if (model_data_written) {
@@ -1105,25 +1105,25 @@ void FrdWriter::write_field(const model::Field& field,
 void FrdWriter::write_nodes(const model::ModelData& model_data) {
     const auto& positions = *model_data.positions;
 
-    logging::error(static_cast<Index>(node_ids.size()) == positions.rows,
+    logging::error(static_cast<Index>(node_ids.size()) == positions.rows(),
         "FrdWriter: node id mapping does not match positions field");
 
     // Write the block header before the parallel node data
     std::string header;
     header.reserve(128);
-    append_node_block_header(header, positions.rows);
+    append_node_block_header(header, positions.rows());
     file_path.write(header.data(), static_cast<std::streamsize>(header.size()));
 
     // Format contiguous node ranges independently
-    const Index num_threads = output_thread_count(positions.rows);
+    const Index num_threads = output_thread_count(positions.rows());
     auto thread_buffers = create_thread_buffers(num_threads);
 
     parallel::for_index(num_threads, num_threads,
         [&](Index thread, Index /*worker*/) {
             auto& buffer = thread_buffers[thread];
 
-            const Index begin = positions.rows * thread       / num_threads;
-            const Index end   = positions.rows * (thread + 1) / num_threads;
+            const Index begin = positions.rows() * thread       / num_threads;
+            const Index end   = positions.rows() * (thread + 1) / num_threads;
 
             for (Index row = begin; row < end; ++row) {
                 append_node_line(
@@ -1346,14 +1346,14 @@ void FrdWriter::write_result_header(const std::string& field_name,
 void FrdWriter::write_nodal_field(const model::Field& field,
                                   const std::string& field_name,
                                   Precision frame_value) {
-    logging::error(static_cast<Index>(node_ids.size()) == field.rows,
+    logging::error(static_cast<Index>(node_ids.size()) == field.rows(),
         "FrdWriter: node id mapping does not match field rows");
 
     // Preserve partially masked reaction vectors, but omit entirely NaN rows
     const FRDField& frd = frd_field(field_name);
 
     // Format contiguous node-result ranges independently
-    const Index num_threads = output_thread_count(field.rows);
+    const Index num_threads = output_thread_count(field.rows());
     auto thread_buffers = create_thread_buffers(num_threads);
     std::vector<Index> row_counts(num_threads, 0);
 
@@ -1361,8 +1361,8 @@ void FrdWriter::write_nodal_field(const model::Field& field,
         [&](Index thread, Index /*worker*/) {
             auto& buffer = thread_buffers[thread];
 
-            const Index begin = field.rows * thread       / num_threads;
-            const Index end   = field.rows * (thread + 1) / num_threads;
+            const Index begin = field.rows() * thread       / num_threads;
+            const Index end   = field.rows() * (thread + 1) / num_threads;
 
             for (Index row = begin; row < end; ++row) {
                 if (field.is_nan_row(row)) continue;
@@ -1398,15 +1398,10 @@ void FrdWriter::write_element_nodal_field(const model::Field& field,
                                           const std::string& field_name,
                                           const model::ModelData& model_data,
                                           Precision frame_value) {
-    logging::error(model_data.element_nodal_offsets != nullptr,
-        "FrdWriter: element-nodal offsets are not initialized");
-
-    const Index element_count = static_cast<Index>(model_data.elements.size());
-    logging::error(model_data.element_nodal_offsets->rows == element_count + 1,
-        "FrdWriter: element-nodal offsets do not match compiled elements");
-    const Index expected_rows = model_data.field_rows(model::FieldDomain::ELEMENT_NODAL);
-    logging::error(field.rows == expected_rows,
-        "FrdWriter: element-nodal field row count does not match offsets");
+    const Index               element_count = static_cast<Index>(model_data.elements.size());
+    const model::FieldLayout& layout        = *field.layout();
+    logging::error(layout == *model_data.layout(model::FieldDomain::ELEMENT_NODAL),
+        "FrdWriter: element-nodal field does not match the element-nodal layout");
 
     const FRDField& frd = frd_field(field_name);
 
@@ -1429,8 +1424,7 @@ void FrdWriter::write_element_nodal_field(const model::Field& field,
                 const Index type = frd_element_type(*element);
                 if (type == 0) continue;
 
-                const Index offset = static_cast<Index>(
-                    (*model_data.element_nodal_offsets)(elem_row, 0));
+                const Index offset = layout.leaf_begin(elem_row);
 
                 std::vector<Index> connectivity;
                 connectivity.reserve(element->n_nodes());

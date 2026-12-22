@@ -4,7 +4,7 @@
  *
  * The model-data implementation allocates row-major scalar vectors, converts
  * checked row/component indices into storage offsets and exposes non-owning data
- * access. Field arithmetic checks domain and dimensions when combining fields.
+ * access. Field arithmetic checks domain, layout and components when combining fields.
  * Compound operators modify their left operand, while binary operators return
  * independent results retaining the metadata of the left operand.
  *
@@ -208,43 +208,100 @@ Index FieldMatrix::offset(Index row, Index col) const {
 // Field metadata, access and arithmetic
 
 /**
- * @brief Constructs a named, zero-initialized field in a model domain.
+ * @brief Constructs a named, zero-initialized field with a flat layout.
  *
- * The field owns a dense matrix of the requested shape. Both dimensions must
- * be positive. Values are not converted between units or coordinate bases.
+ * The field gets its own one-level layout with one entry per row. Values are
+ * not converted between units or coordinate bases.
  *
- * @param field_name Name used to identify the field.
- * @param field_domain Domain associated with its rows.
- * @param row_count Number of field rows.
+ * @param field_name      Name used to identify the field.
+ * @param field_domain    Domain associated with its rows.
+ * @param row_count       Number of field rows.
  * @param component_count Number of scalar components per row.
  */
-Field::Field(std::string field_name,
-             FieldDomain field_domain,
-             Index       row_count,
-             Index       component_count)
-    : name      (std::move(field_name)),
-      domain    (field_domain),
-      rows      (row_count),
-      components(component_count),
-      values    (rows, components) {
-    // Sized fields require a nonempty rectangular layout.
-    logging::error(rows > 0,
-        "Field '", name, "': rows must be positive");
-    logging::error(components > 0,
+Field::Field(
+    std::string field_name,
+    FieldDomain field_domain,
+    Index       row_count,
+    Index       component_count)
+    : Field(std::move(field_name),
+            field_domain,
+            std::make_shared<const FieldLayout>(row_count),
+            component_count) {}
+
+/**
+ * @brief Constructs a named, zero-initialized field on a shared layout.
+ *
+ * The field owns one row per leaf of the layout. The layout itself is shared,
+ * so all fields built from the same pointer describe the same structure.
+ * Layouts without leaves give empty fields.
+ *
+ * @param field_name      Name used to identify the field.
+ * @param field_domain    Domain associated with its rows.
+ * @param field_layout    Shared index structure of the rows.
+ * @param component_count Number of scalar components per row.
+ */
+Field::Field(
+    std::string      field_name,
+    FieldDomain      field_domain,
+    FieldLayout::Ptr field_layout,
+    Index            component_count)
+    : name       (std::move(field_name)),
+      domain     (field_domain),
+      layout_    (std::move(field_layout)),
+      components_(component_count) {
+    // the layout defines the rows, the components must be positive
+    logging::error(layout_ != nullptr,
+        "Field '", name, "': layout must not be null");
+    logging::error(components_ > 0,
         "Field '", name, "': components must be positive");
+
+    values = FieldMatrix(layout_->leaves(), components_);
+}
+
+/**
+ * @brief Returns the number of rows.
+ *
+ * Rows are the leaves of the layout.
+ *
+ * @return Index Number of rows.
+ */
+Index Field::rows() const {
+    return layout_->leaves();
+}
+
+/**
+ * @brief Returns the number of components per row.
+ *
+ * All rows of a field have the same number of components.
+ *
+ * @return Index Components per row.
+ */
+Index Field::components() const {
+    return components_;
+}
+
+/**
+ * @brief Returns the shared layout of the field.
+ *
+ * Fields created from the same layout share this pointer.
+ *
+ * @return const FieldLayout::Ptr& Layout describing the rows.
+ */
+const FieldLayout::Ptr& Field::layout() const {
+    return layout_;
 }
 
 /**
  * @brief Creates an independent zero-filled field with the same layout.
  *
- * Copies the domain, row count and component count but uses the requested name.
+ * Shares the layout and copies domain and component count but uses the requested name.
  * The source field and its values are not modified.
  *
  * @param field_name Name assigned to the new field.
  * @return New field with zero-initialized storage.
  */
 Field Field::zeros_like(std::string field_name) const {
-    return Field(std::move(field_name), domain, rows, components);
+    return Field(std::move(field_name), domain, layout_, components_);
 }
 
 /**
@@ -299,7 +356,7 @@ Precision Field::operator()(Index row, Index component) const {
  * @return Reference to the row value.
  */
 Precision& Field::operator()(Index row) {
-    logging::error(components == 1,
+    logging::error(components() == 1,
         "Field '", name, "': scalar access requires exactly one component");
 
     return values(row, 0);
@@ -314,7 +371,7 @@ Precision& Field::operator()(Index row) {
  * @return Copy of the row value.
  */
 Precision Field::operator()(Index row) const {
-    logging::error(components == 1,
+    logging::error(components() == 1,
         "Field '", name, "': scalar access requires exactly one component");
 
     return values(row, 0);
@@ -343,61 +400,54 @@ const Precision* Field::data() const {
 }
 
 /**
- * @brief Returns a writable view of consecutive rows.
+ * @brief Returns a writable view on the complete field.
  *
- * The view covers the rows `[offset, offset + count)` and shares the field
- * storage, so writes through local row `i` modify global row `offset + i`.
- * No values are copied. An empty range yields an empty view.
+ * The view covers all entries of the outermost layout level and shares the
+ * field storage. No values are copied.
  *
- * @param offset First global row of the view.
- * @param count Number of rows in the view.
- * @return Writable view with the domain and component count of this field.
+ * @return FieldView Writable view on all rows.
  */
-FieldView Field::view(Index offset, Index count) & {
-    validate_range(offset, count);
-
-    // Select the row-major value range of the requested rows
+FieldView Field::view() & {
     const std::span<Precision> storage(data(), static_cast<std::size_t>(values.size()));
-    return {storage.subspan(static_cast<std::size_t>(offset * components),
-                            static_cast<std::size_t>(count  * components)),
-            domain, count, components};
+    return {storage, domain, layout_.get(), 0, 0, layout_->level(0).size(), components_};
 }
 
 /**
- * @brief Returns a read-only view of consecutive rows.
+ * @brief Returns a read-only view on the complete field.
  *
- * Read-only counterpart of the writable overload with identical row selection.
+ * Read-only counterpart of the writable overload.
  *
- * @param offset First global row of the view.
- * @param count Number of rows in the view.
- * @return Read-only view with the domain and component count of this field.
+ * @return ConstFieldView Read-only view on all rows.
  */
-ConstFieldView Field::view(Index offset, Index count) const & {
-    validate_range(offset, count);
-
-    // Select the row-major value range of the requested rows
+ConstFieldView Field::view() const & {
     const std::span<const Precision> storage(data(), static_cast<std::size_t>(values.size()));
-    return {storage.subspan(static_cast<std::size_t>(offset * components),
-                            static_cast<std::size_t>(count  * components)),
-            domain, count, components};
+    return {storage, domain, layout_.get(), 0, 0, layout_->level(0).size(), components_};
 }
 
 /**
- * @brief Validates a row range of this field.
+ * @brief Returns a writable view on one entry of the outermost layout level.
  *
- * A range is valid if `0 <= offset <= rows` and `0 <= count <= rows - offset`.
- * Empty ranges, including one starting at `rows`, are accepted.
+ * For element layouts the entry is the element's position in the layout, so the
+ * view covers exactly the rows of that element, e.g. its IPs. Writes through
+ * the view modify the field.
  *
- * @param offset First row of the range.
- * @param count Number of rows in the range.
+ * @param entry Entry on the outermost level.
+ * @return FieldView Writable view on the rows below the entry.
  */
-void Field::validate_range(Index offset, Index count) const {
-    logging::error(offset >= 0 && offset <= rows,
-        "Field '", name, "': view offset ", offset, " is outside the field");
-    logging::error(count >= 0,
-        "Field '", name, "': view row count ", count, " is negative");
-    logging::error(count <= rows - offset,
-        "Field '", name, "': view of ", count, " rows at offset ", offset, " exceeds the field");
+FieldView Field::view(Index entry) & {
+    return view()[entry];
+}
+
+/**
+ * @brief Returns a read-only view on one entry of the outermost layout level.
+ *
+ * Read-only counterpart of the writable overload with identical selection.
+ *
+ * @param entry Entry on the outermost level.
+ * @return ConstFieldView Read-only view on the rows below the entry.
+ */
+ConstFieldView Field::view(Index entry) const & {
+    return view()[entry];
 }
 
 /**
@@ -448,7 +498,7 @@ bool Field::has_any_finite() const {
  * @return True when every component of the row is finite.
  */
 bool Field::has_valid_row(Index row) const {
-    logging::error(row >= 0 && row < rows,
+    logging::error(row >= 0 && row < rows(),
         "Field '", name, "': row ", row, " is outside the field");
 
     // Classify the complete row before reporting invalid numerical values
@@ -456,7 +506,7 @@ bool Field::has_valid_row(Index row) const {
     bool any_nan      = false;
     bool any_infinite = false;
 
-    for (Index component = 0; component < components; ++component) {
+    for (Index component = 0; component < components(); ++component) {
         const Precision value = (*this)(row, component);
         any_finite   |= std::isfinite(value);
         any_nan      |= std::isnan(value);
@@ -473,10 +523,10 @@ bool Field::has_valid_row(Index row) const {
 }
 
 bool Field::is_nan_row(Index row) const {
-    logging::error(row >= 0 && row < rows,
+    logging::error(row >= 0 && row < rows(),
         "Field '", name, "': row ", row, " is outside the field");
-    const auto* begin = data() + row * components;
-    return std::all_of(begin, begin + components,
+    const auto* begin = data() + row * components();
+    return std::all_of(begin, begin + components(),
         [](Precision value) { return std::isnan(value); });
 }
 
@@ -507,8 +557,8 @@ bool Field::is_nan(Index row, Index component) const {
  */
 void Field::check_finite(const std::string& label) const {
     // Check each component so diagnostics identify its precise location.
-    for (Index row = 0; row < rows; ++row) {
-        for (Index component = 0; component < components; ++component) {
+    for (Index row = 0; row < rows(); ++row) {
+        for (Index component = 0; component < components(); ++component) {
             logging::error(std::isfinite(static_cast<double>(values(row, component))),
                 label, " row ", row, " has invalid value at component ", component);
         }
@@ -525,7 +575,7 @@ void Field::check_finite(const std::string& label) const {
  * @return Independent three-component vector.
  */
 Vec3 Field::row_vec3(Index row) const {
-    logging::error(components >= 3,
+    logging::error(components() >= 3,
         "Field '", name, "': row_vec3 requires at least three components");
 
     return Vec3(
@@ -545,7 +595,7 @@ Vec3 Field::row_vec3(Index row) const {
  * @return Independent six-component vector.
  */
 Vec6 Field::row_vec6(Index row) const {
-    logging::error(components >= 6,
+    logging::error(components() >= 6,
         "Field '", name, "': row_vec6 requires at least six components");
 
     return Vec6(
@@ -719,8 +769,8 @@ Field& Field::operator/=(const Field& other) {
     validate_compatible(other, "/=");
 
     // Check each component so diagnostics identify its precise location.
-    for (Index row = 0; row < rows; ++row) {
-        for (Index component = 0; component < components; ++component) {
+    for (Index row = 0; row < rows(); ++row) {
+        for (Index component = 0; component < components(); ++component) {
             // A zero in a later component leaves earlier divisions applied.
             const Precision denominator = other(row, component);
             logging::error(denominator != Precision(0),
@@ -801,8 +851,10 @@ Field Field::operator/(const Field& other) const {
 /**
  * @brief Validates layouts before componentwise field operations.
  *
- * Requires identical domains, row counts and component counts. Names, units,
- * coordinate bases and physical component meanings are not compared.
+ * Requires identical domains, layouts and component counts. Layouts are
+ * compared structurally, so fields with separately built but equal layouts are
+ * compatible. Names, units, coordinate bases and physical component meanings
+ * are not compared.
  *
  * @param other Field whose metadata is compared.
  * @param operation Operator name used in an error message.
@@ -815,10 +867,11 @@ void Field::validate_compatible(const Field& other,
         static_cast<Index>(domain), " vs ", static_cast<Index>(other.domain), ")"
     );
 
-    logging::error(rows == other.rows && components == other.components,
-        "Field '", name, "': size mismatch in '", operation, "' (",
-        rows, "x", components, " vs ", other.rows, "x", other.components, ")"
-    );
+    logging::error(*layout_ == *other.layout_,
+        "Field '", name, "': layout mismatch in '", operation, "' with '", other.name, "'");
+    logging::error(components() == other.components(),
+        "Field '", name, "': component mismatch in '", operation, "' (",
+        components(), " vs ", other.components(), ")");
 }
 
 /**
@@ -832,7 +885,7 @@ void Field::validate_compatible(const Field& other,
  * with `E` of size `n_nodes x num_ip`. Elements without an operator or without
  * a complete source block leave their output rows undefined (NaN).
  *
- * @param model_data Compiled elements and their IP and element-nodal offsets.
+ * @param model_data Compiled elements and the shared element field layouts.
  * @param target_name Optional output field name, defaults to the source name.
  * @return ELEMENT_NODAL field with the same number of components.
  */
@@ -851,7 +904,7 @@ Field Field::ip_extrapolate(const ModelData& model_data, const std::string& targ
  * volume weighting is applied. Elements without weights or without a complete
  * source block leave their output row undefined (NaN).
  *
- * @param model_data Compiled elements and their IP offsets.
+ * @param model_data Compiled elements and the shared element field layouts.
  * @param target_name Optional output field name, defaults to the source name.
  * @return ELEMENT field with the same number of components.
  */
@@ -862,13 +915,12 @@ Field Field::ip_avg(const ModelData& model_data, const std::string& target_name)
 /**
  * @brief Projects integration-point blocks with element-supplied operators.
  *
- * Each element reads its IP block `[elem_ip_offset, elem_ip_offset + num_ip)`
- * through a local view and writes either its element-nodal rows (extrapolation)
+ * Each element reads the view of its entry in the ELEMENT_IP layout and writes either its element-nodal rows (extrapolation)
  * or its single element row (averaging). The row ranges of different elements
  * are disjoint, so the elements are processed in parallel without locking.
  * Blocks containing an unwritten row are skipped as a whole.
  *
- * @param model_data Compiled elements and their IP and element-nodal offsets.
+ * @param model_data Compiled elements and the shared element field layouts.
  * @param target_name Optional output field name, defaults to the source name.
  * @param average Average with integration weights; otherwise extrapolate.
  * @return ELEMENT field when averaging, ELEMENT_NODAL field otherwise.
@@ -879,13 +931,13 @@ Field Field::ip_project(const ModelData&   model_data,
     // Validate the source layout against the compiled IP enumeration
     logging::error(domain == FieldDomain::ELEMENT_IP,
         "Field '", name, "': IP projection requires ELEMENT_IP input");
-    logging::error(rows == model_data.field_rows(FieldDomain::ELEMENT_IP),
-        "Field '", name, "': row count does not match element IP offsets");
+    logging::error(*layout_ == *model_data.layout(FieldDomain::ELEMENT_IP),
+        "Field '", name, "': layout does not match the element IP layout");
 
     // Undefined rows stay NaN for elements without operator or complete source
     const FieldDomain target_domain = average ? FieldDomain::ELEMENT : FieldDomain::ELEMENT_NODAL;
     const std::string result_name   = target_name.empty() ? name : target_name;
-    Field             output        = model_data.create_field_(result_name, target_domain, components);
+    Field             output        = model_data.create_field_(result_name, target_domain, components());
 
     parallel::for_index(static_cast<Index>(model_data.elements.size()), global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
@@ -893,7 +945,7 @@ Field Field::ip_project(const ModelData&   model_data,
             if (!element || element->num_ip() == 0) return;
 
             const Index ip_count  = element->num_ip();
-            const Index ip_offset = element->elem_ip_offset;
+            const Index first_row = layout_->leaf_begin(elem_idx);
 
             // Query the element operator; an empty operator means unsupported
             const RowMatrix* E          = nullptr;
@@ -924,17 +976,17 @@ Field Field::ip_project(const ModelData&   model_data,
 
             // Skip blocks with unwritten rows instead of propagating partial values
             for (Index ip = 0; ip < ip_count; ++ip) {
-                if (!has_valid_row(ip_offset + ip)) return;
+                if (!has_valid_row(first_row + ip)) return;
             }
 
             // Map the local source and target blocks without copying
-            const auto source = view(ip_offset, ip_count);
+            const auto source = view(elem_idx);
             const auto target = average
-                ? output.view(elem_idx, 1)
-                : output.view(element->elem_nodal_offset, element->n_nodes());
+                ? output.view(elem_idx)
+                : output.view(element->field_entry);
 
-            Eigen::Map<const RowMatrix> values(source.values.data(), source.rows, source.components);
-            Eigen::Map<RowMatrix>       result(target.values.data(), target.rows, target.components);
+            Eigen::Map<const RowMatrix> values(source.data(), source.leaves(), source.components());
+            Eigen::Map<RowMatrix>       result(target.data(), target.leaves(), target.components());
 
             // S_avg = w^T S_ip / sum(w)  or  S_nodal = E S_ip
             if (average) {
@@ -953,7 +1005,7 @@ Field Field::ip_project(const ModelData&   model_data,
  * Nodes with no valid contributing element remain NaN, distinguishing missing
  * results from zero.
  *
- * @param model_data Compiled element connectivity and element-local offsets.
+ * @param model_data Compiled element connectivity and element field layouts.
  * @param target_name Optional output field name, defaults to the source name.
  * @return Global nodal field with the same number of components.
  */
@@ -967,7 +1019,7 @@ Field Field::nodal_avg(const ModelData& model_data, const std::string& target_na
  * Used for element-nodal force contributions such as internal forces. Nodes
  * with no valid contributing element are zero.
  *
- * @param model_data Compiled element connectivity and element-local offsets.
+ * @param model_data Compiled element connectivity and element field layouts.
  * @param target_name Optional output field name, defaults to the source name.
  * @return Global nodal field with the same number of components.
  */
@@ -979,11 +1031,11 @@ Field Field::nodal_sum(const ModelData& model_data, const std::string& target_na
  * Gathers element-local nodal rows at their global nodes.
  *
  * Dense elements and auxiliary point elements are both visited through their
- * `elem_nodal_offset`. Uncomputed element-local rows remain all NaN and are
+ * entry in the ELEMENT_NODAL layout. Uncomputed element-local rows remain all NaN and are
  * omitted. Fully finite rows participate, including values equal to zero. The
  * compact node gather permits independent parallel reduction per global node.
  *
- * @param model_data Compiled element connectivity and element-local offsets.
+ * @param model_data Compiled element connectivity and element field layouts.
  * @param target_name Optional output field name, defaults to the source name.
  * @param average Divide by the number of contributions; otherwise sum.
  * @return Global nodal field with the same number of components.
@@ -994,30 +1046,13 @@ Field Field::nodal_gather(const ModelData&   model_data,
     // Validate source domain and the compiled model topology
     logging::error(domain == FieldDomain::ELEMENT_NODAL,
         "Field '", name, "': nodal projection requires ELEMENT_NODAL input");
-    logging::error(model_data.element_nodal_offsets != nullptr,
-        "Field '", name, "': element-nodal offsets are not initialized");
     logging::error(model_data.positions != nullptr,
         "Field '", name, "': model positions are not initialized");
+    logging::error(*layout_ == *model_data.layout(FieldDomain::ELEMENT_NODAL),
+        "Field '", name, "': layout does not match the element-nodal layout");
 
-    const Index       element_count = static_cast<Index>(model_data.elements.size());
-    const Index       node_count    = model_data.positions->rows;
-    const Field&      offsets       = *model_data.element_nodal_offsets;
-    const std::string result_name   = target_name.empty() ? name : target_name;
-
-    logging::error(offsets.rows == element_count + 1,
-        "Field '", name, "': element-nodal offsets have unexpected length");
-    logging::error(rows == model_data.field_rows(FieldDomain::ELEMENT_NODAL),
-        "Field '", name, "': row count does not match element-nodal offsets");
-
-    for (Index elem_idx = 0; elem_idx < element_count; ++elem_idx) {
-        const auto& element = model_data.elements[elem_idx];
-        if (!element) continue;
-
-        const Index offset = static_cast<Index>(offsets(elem_idx, 0));
-        const Index end    = static_cast<Index>(offsets(elem_idx + 1, 0));
-        logging::error(end >= offset && end - offset == element->n_nodes(),
-            "Field '", name, "': invalid element-nodal row span at element ", elem_idx);
-    }
+    const Index       node_count  = model_data.positions->rows();
+    const std::string result_name = target_name.empty() ? name : target_name;
 
     // Visits every valid element-local row of dense and point elements once
     auto for_each_row = [&](auto&& visit) {
@@ -1025,7 +1060,7 @@ Field Field::nodal_gather(const ModelData&   model_data,
             for (const auto& element : *list) {
                 if (!element) continue;
 
-                const Index offset = element->elem_nodal_offset;
+                const Index offset = layout_->leaf_begin(element->field_entry);
                 for (Index local = 0; local < element->n_nodes(); ++local) {
                     if (!has_valid_row(offset + local)) continue;
 
@@ -1057,7 +1092,7 @@ Field Field::nodal_gather(const ModelData&   model_data,
 
     // Independent global-node reductions; no atomics or worker-local fields.
     // Averages leave uncovered nodes NaN, sums leave them zero.
-    Field nodal = model_data.create_field_(result_name, FieldDomain::NODE, components, average);
+    Field nodal = model_data.create_field_(result_name, FieldDomain::NODE, components(), average);
 
     parallel::for_index(node_count, global_config.max_threads,
         [&](Index node, Index /*worker*/) {
@@ -1065,13 +1100,13 @@ Field Field::nodal_gather(const ModelData&   model_data,
             const Index end   = node_offsets[node + 1];
             if (begin == end) return;
 
-            for (Index component = 0; component < components; ++component) {
+            for (Index component = 0; component < components(); ++component) {
                 nodal(node, component) = Precision(0);
             }
 
             for (Index entry = begin; entry < end; ++entry) {
                 const Index source = source_rows[entry];
-                for (Index component = 0; component < components; ++component) {
+                for (Index component = 0; component < components(); ++component) {
                     nodal(node, component) += (*this)(source, component);
                 }
             }
@@ -1079,7 +1114,7 @@ Field Field::nodal_gather(const ModelData&   model_data,
             if (!average) return;
 
             const Precision count = static_cast<Precision>(end - begin);
-            for (Index component = 0; component < components; ++component) {
+            for (Index component = 0; component < components(); ++component) {
                 nodal(node, component) /= count;
             }
         }, Index(256));

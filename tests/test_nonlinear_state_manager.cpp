@@ -42,6 +42,11 @@ struct StatefulElasticity final : material::Elasticity {
 };
 
 struct TestSection final : Section {
+    // two material points per integration point
+    Index num_mp_per_ip() const override {
+        return 2;
+    }
+
     Section::Ptr instantiate(model::ElementRegion::Ptr region,
                              const Mat3&               rotation,
                              const Vec3&               translation) const override {
@@ -87,10 +92,6 @@ struct TestElement final : model::ElementInterface {
         return 2;
     }
 
-    Index num_mp_per_ip() const override {
-        return 2;
-    }
-
     const Index* nodes() const override {
         return node_ids.data();
     }
@@ -130,39 +131,49 @@ TEST(NonlinearStateManager, SeparatesResetsAndCommitsMaterialState) {
         EXPECT_NE(model._data->material_state_old, model._data->material_state_new);
         EXPECT_EQ(model._data->material_state_old, enumerated_state_old);
         EXPECT_EQ(model._data->material_state_new, enumerated_state_new);
+        // four material points with three state values each, one value per row
         EXPECT_EQ(model._data->material_state_old->domain, model::FieldDomain::ELEMENT_MP);
-        EXPECT_EQ(model._data->material_state_old->rows, 4);
-        EXPECT_EQ(model._data->material_state_old->components, 3);
+        EXPECT_EQ(model._data->material_state_old->rows(), 12);
+        EXPECT_EQ(model._data->material_state_old->components(), 1);
+        EXPECT_EQ(model._data->material_state_old->layout(), model._data->material_state_new->layout());
 
-        for (Index row = 0; row < 4; ++row) {
-            EXPECT_EQ((*model._data->material_state_old)(row, 0), Precision(1));
-            EXPECT_EQ((*model._data->material_state_old)(row, 1), Precision(2));
-            EXPECT_EQ((*model._data->material_state_old)(row, 2), Precision(3));
-            EXPECT_EQ((*model._data->material_state_new)(row, 0), Precision(1));
-            EXPECT_EQ((*model._data->material_state_new)(row, 1), Precision(2));
-            EXPECT_EQ((*model._data->material_state_new)(row, 2), Precision(3));
+        for (Index ip = 0; ip < 2; ++ip) {
+            for (Index mp = 0; mp < 2; ++mp) {
+                const Precision* old_values = element->material_state(*model._data->material_state_old, ip, mp);
+                const Precision* new_values = element->material_state(*model._data->material_state_new, ip, mp);
+                EXPECT_EQ(old_values[0], Precision(1));
+                EXPECT_EQ(old_values[1], Precision(2));
+                EXPECT_EQ(old_values[2], Precision(3));
+                EXPECT_EQ(new_values[0], Precision(1));
+                EXPECT_EQ(new_values[1], Precision(2));
+                EXPECT_EQ(new_values[2], Precision(3));
+            }
         }
 
-        const Index row = element->mp_index(1, 0);
-        const Precision* old_state = &(*model._data->material_state_old)(row, 0);
-        Precision*       new_state = &(*model._data->material_state_new)(row, 0);
+        const Precision* old_state = element->material_state(*model._data->material_state_old, 1, 0);
+        Precision*       new_state = element->material_state(*model._data->material_state_new, 1, 0);
         EXPECT_EQ(old_state[1], Precision(2));
         EXPECT_EQ(new_state[1], Precision(2));
 
         new_state[1] = Precision(99);
         EXPECT_EQ(old_state[1], Precision(2));
-        state.reset_material_state();
-        EXPECT_EQ((*model._data->material_state_new)(row, 1), Precision(2));
+        // material point (1, 0) of the current state fields; commits swap the fields
+        const auto value = [&](const model::Field::Ptr& field) -> Precision& {
+            return element->material_state(*field, 1, 0)[1];
+        };
 
-        (*model._data->material_state_new)(row, 1) = Precision(7);
+        state.reset_material_state();
+        EXPECT_EQ(value(model._data->material_state_new), Precision(2));
+
+        value(model._data->material_state_new) = Precision(7);
         state.commit_material_state();
-        EXPECT_EQ((*model._data->material_state_old)(row, 1), Precision(7));
-        EXPECT_EQ((*model._data->material_state_new)(row, 1), Precision(7));
+        EXPECT_EQ(value(model._data->material_state_old), Precision(7));
+        EXPECT_EQ(value(model._data->material_state_new), Precision(7));
 
-        (*model._data->material_state_new)(row, 1) = Precision(42);
+        value(model._data->material_state_new) = Precision(42);
         state.reset_material_state();
-        EXPECT_EQ((*model._data->material_state_old)(row, 1), Precision(7));
-        EXPECT_EQ((*model._data->material_state_new)(row, 1), Precision(7));
+        EXPECT_EQ(value(model._data->material_state_old), Precision(7));
+        EXPECT_EQ(value(model._data->material_state_new), Precision(7));
 
         committed_state = model._data->material_state_old;
         trial_state     = model._data->material_state_new;

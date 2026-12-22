@@ -45,9 +45,9 @@ void ConcentratedHeatFlux::apply(
         "CFLUX: target node region is not set");
     logging::error(load.domain == model::FieldDomain::NODE,
         "CFLUX: target field must be a NODE field");
-    logging::error(load.components == 1,
+    logging::error(load.components() == 1,
         "CFLUX: target field must have exactly one component");
-    logging::error(system_dof_ids.nodes() == load.rows,
+    logging::error(system_dof_ids.nodes() == load.rows(),
         "CFLUX: thermal DOF numbering does not match the nodal domain");
     logging::error(system_dof_ids.width() == 1,
         "CFLUX: thermal DOF numbering must contain exactly one component");
@@ -59,7 +59,7 @@ void ConcentratedHeatFlux::apply(
     // Concentrated power is already a nodal load and needs no geometric measure
     for (const Index node : region_->data()) {
         // Validate the node before indexing the load and the DOF numbering
-        logging::error(node >= 0 && node < load.rows,
+        logging::error(node >= 0 && node < load.rows(),
             "CFLUX: node is outside the thermal RHS domain: ", node);
         logging::error(system_dof_ids(node, 0) >= 0,
             "CFLUX: node has no active temperature DOF: ", node);

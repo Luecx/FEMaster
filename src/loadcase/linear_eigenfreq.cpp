@@ -130,7 +130,7 @@ static DynamicMatrix build_mass_weighted_rigid_body_directions(const model::Syst
     // Construct rigid-body translations and rotations about the global origin
     DynamicMatrix R = DynamicMatrix::Zero(M.rows(), 6);
 
-    for (Index node = 0; node < positions.rows; ++node) {
+    for (Index node = 0; node < positions.rows(); ++node) {
         const Vec3 position = positions.row_vec3(node);
         const Precision x   = position(0);
         const Precision y   = position(1);

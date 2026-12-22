@@ -9,8 +9,8 @@
  * and result writers.
  *
  * The data root also owns shared material/profile definitions, compiled section
- * assignments, global field registration and prefix-sum enumerations for
- * element-nodal, integration-point and material-point storage. FEMaster-native
+ * assignments, global field registration and the shared field layouts of the
+ * element-nodal, integration-point and material-point domains. FEMaster-native
  * `POINTMASS` definitions are created only after compilation and are therefore
  * kept as auxiliary point elements outside the frozen dense topology.
  *
@@ -67,16 +67,18 @@ struct Instance;
  * nodes, elements, surfaces, lines, regions and section assignments.
  *
  * Dense element identifiers index `elements` directly. Every represented
- * element stores the corresponding global nodal connectivity and receives
- * prefix offsets into the model-wide `ELEMENT_NODAL`, `ELEMENT_IP` and
- * `ELEMENT_MP` domains. Each offset field has one terminal entry so the span of
- * element `e` is `[offset[e], offset[e + 1])`.
+ * element stores the corresponding global nodal connectivity. The element
+ * domains share one layout each, built once by initialize_element_enumeration():
+ * ELEMENT is [element], ELEMENT_NODAL [element, node], ELEMENT_IP
+ * [element, ip] and ELEMENT_MP [element, ip, mp]. Every element knows its entry
+ * on the outermost layout level, so `field.view(element->field_entry)` covers
+ * exactly its rows.
  *
  * `point_elements` are different only in ownership: they are synthesized from
  * FEMaster `POINTMASS, NSET=...` commands after the dense topology has already
  * been compiled. They participate in DOF, stiffness, mass and inertia assembly,
- * but do not alter dense element ids or ELSETs. Their element-nodal rows are
- * counted behind the dense `ELEMENT_NODAL` rows.
+ * but do not alter dense element ids or ELSETs. They are entries behind the
+ * dense elements in the `ELEMENT_NODAL` layout only.
  *
  * Named fields are owned through shared pointers in `fields`. Dedicated handles
  * expose fields with central solver meaning, such as current/reference nodal
@@ -116,10 +118,9 @@ struct ModelData {
     // Auxiliary point elements created from post-compile FEMaster POINTMASS
     // commands. They reference compiled node ids but stay outside the frozen
     // dense element namespace. Only their element-nodal rows are enumerated,
-    // behind all dense rows; point_nodal_rows counts them. Adding point
-    // elements requires initialize_element_enumeration() to run again.
+    // as entries behind all dense elements. Adding point elements requires
+    // initialize_element_enumeration() to run again.
     std::vector<ElementPtr> point_elements;
-    Index                   point_nodal_rows = 0;
 
     // Assembly section assignments and shared non-topological definitions.
     std::vector<Section::Ptr> sections;
@@ -134,8 +135,7 @@ struct ModelData {
     // Named global fields indexed by their physical FieldDomain
     std::unordered_map<std::string, Field::Ptr> fields;
 
-    // Solver-facing field handles. These may alias entries in `fields`; the
-    // element offset fields are internal prefix sums with one terminal row.
+    // Solver-facing field handles. These may alias entries in `fields`.
     Field::Ptr positions                   = nullptr;
     Field::Ptr positions_reference         = nullptr;
     Field::Ptr element_stiffness_scale     = nullptr;
@@ -149,13 +149,17 @@ struct ModelData {
     Field::Ptr temperature_target          = nullptr;
     Field::Ptr velocity                    = nullptr;
 
-    // offsets to access certain field types
-    Field::Ptr element_nodal_offsets       = nullptr;
-    Field::Ptr element_ip_offsets          = nullptr;
-    Field::Ptr element_mp_offsets          = nullptr;
+    // Shared layouts of the element domains, built by initialize_element_enumeration():
+    // [element], [element, node], [element, ip] and [element, ip, mp]
+    FieldLayout::Ptr element_layout       = nullptr;
+    FieldLayout::Ptr element_nodal_layout = nullptr;
+    FieldLayout::Ptr element_ip_layout    = nullptr;
+    FieldLayout::Ptr element_mp_layout    = nullptr;
 
     // Constitutive history read by the current evaluation and the separate
-    // output history produced by that evaluation.
+    // output history produced by that evaluation. Both share one layout
+    // [element, ip, mp, value] in which every material point owns exactly the
+    // state values of its constitutive law.
     Field::Ptr material_state_old = nullptr;
     Field::Ptr material_state_new = nullptr;
 
@@ -185,10 +189,12 @@ struct ModelData {
     // Construction
     ModelData() = default;
 
-    // Domain sizing and element-local enumeration. Variable-size element domains
-    // use terminal prefix offsets, whereas NODE and ELEMENT derive their row
-    // counts directly from compiled coordinate and topology storage.
-    Index field_rows(FieldDomain domain) const;
+    // Shared layout and row count of a domain. NODE uses the layout of the
+    // position field, the element domains their enumerated layouts.
+    FieldLayout::Ptr layout    (FieldDomain domain) const;
+    Index            field_rows(FieldDomain domain) const;
+
+    // Builds the layouts of all element domains
     void initialize_element_enumeration();
 
     // Named field lookup and allocation. Registered creation reuses a compatible

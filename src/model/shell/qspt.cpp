@@ -163,15 +163,13 @@ Precision QSPT::effective_shear_modulus() {
     ShellStressResultants  zero_resultants;
     Mat8                   tangent;
 
-    const Index      state_row = this->mp_index(0, 0);
-    const Precision* old_state = &(*this->_model_data->material_state_old)(state_row, 0);
+    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[0];
     this->get_section()->evaluate(
         center,
         shell_basis,
         zero_strain,
         old_state,
-        nullptr,
-        this->_model_data->material_state_old->components,
+        FieldView{},
         zero_resultants,
         tangent
     );
@@ -280,16 +278,17 @@ MapMatrix QSPT::evaluate(
     if (internal_force != nullptr) {
         logging::error(target_displacement != nullptr,
             "QSPT: internal force evaluation requires displacement");
-        logging::error(internal_force->components >= 3,
+        logging::error(internal_force->components() >= 3,
             "QSPT: internal force requires at least three nodal components");
 
         const StaticVector<12> u     = displacement_vector(*target_displacement);
         const StaticVector<12> force = K * u;
 
+        // element-nodal rows of this element
+        const FieldView nodal_force = internal_force->view(field_entry);
         for (Index node = 0; node < 4; ++node) {
-            const Index row = elem_nodal_offset + node;
             for (Index dof = 0; dof < 3; ++dof) {
-                (*internal_force)(row, dof) += force(3 * node + dof);
+                nodal_force(node, dof) += force(3 * node + dof);
             }
         }
     }
@@ -329,15 +328,15 @@ StaticVector<12> QSPT::displacement_vector(const Field& displacement) {
 
 bool QSPT::compute_shear_flow(Field& shear_flow,
                               const Field& displacement) {
-    // First element-nodal result row belonging to this element.
-    Index offset = this->elem_nodal_offset;
+    // element-nodal rows of this element
+    const FieldView flow = shear_flow.view(this->field_entry);
 
     const ShearState state = shear_state();
     const StaticVector<12> u = displacement_vector(displacement);
     const Precision beta = (state.fn.dot(u)) / state.flexibility;
 
     for (Index i = 0; i < 4; ++i) {
-        shear_flow(offset + i, 0) =
+        flow(i, 0) =
             state.q(i) / state.edge_lengths[i] * beta;
     }
     return true;
