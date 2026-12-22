@@ -556,7 +556,9 @@ void Parser::end_loadcase() {
 
     // Insert the selected collectors and hand both states to the analysis
     conditions_.finalize();
-    loadcase->initial_conditions = conditions_.initial();
+    // Independent analyses restore the reference geometry, so no previously
+    // committed load may act at the start of their load ramp.
+    loadcase->initial_conditions = loadcase->resume ? conditions_.initial() : bc::ConditionState{};
     loadcase->target_conditions  = conditions_.target();
 
     // Static amplitudes describe the path of newly activated loads only.
