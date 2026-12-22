@@ -259,6 +259,13 @@ TEST(Constraints_Coupling, DistributingSurfaceUnequalAreas) {
         EXPECT_NEAR(B(2, 3 * k + 1), 0.0, 1e-12);
         EXPECT_NEAR(B(2, 3 * k + 2), expected[k], 1e-12);
     }
+    // A unit My produces the linear traction tz = -(x - 1.5) / 2.25.
+    // These are its exact consistent nodal integrals, not point-sampled
+    // values multiplied by lumped areas.
+    const Precision expected_moment[] = {7./54., 1./18., -5./27., 7./54., 1./18., -5./27.};
+    for (Index k = 0; k < 6; ++k)
+        EXPECT_NEAR(B(4, 3 * k + 2), expected_moment[k], 1e-12);
+
     check_distributing_resultants(B, x);
 
     // Move the master away from the centroid: all six resultants must still
