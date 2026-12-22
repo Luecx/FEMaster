@@ -22,6 +22,9 @@
 #include "../src/constraints/types/coupling.h"
 #include "../src/math/vec_util.h"
 #include "../src/model/model.h"
+#include "../src/model/geometry/surface/surface4.h"
+#include "../src/model/geometry/surface/surface6.h"
+#include "../src/model/geometry/surface/surface8.h"
 #include "../src/cos/rectangular_system.h"
 
 #include <gtest/gtest.h>
@@ -197,6 +200,138 @@ TEST(Constraints_Coupling, DistributingRejectsMasterInsideCloud) {
     EXPECT_THROW(coupling.get_equations(ids, *mdl._data), std::runtime_error);
 }
 
+
+
+static DynamicMatrix distributing_operator(const constraint::Equations& eqs, Index nodes) {
+    DynamicMatrix B = DynamicMatrix::Zero(6, 3 * (nodes - 1));
+    for (const auto& eq : eqs) {
+        const Index c = eq.entries.front().dof;
+        for (Index i = 1; i < eq.entries.size(); ++i) {
+            const auto& e = eq.entries[i];
+            B(c, 3 * (e.node_id - 1) + e.dof) = -e.coeff;
+        }
+    }
+    return B;
+}
+
+static void check_distributing_resultants(const DynamicMatrix& B, const model::Field& x) {
+    // Every unit generalized master load must be recovered, including moments.
+    DynamicMatrix A = DynamicMatrix::Zero(6, B.cols());
+    for (Index k = 0; k < B.cols() / 3; ++k) {
+        A.block<3, 3>(0, 3 * k).setIdentity();
+        A.block<3, 3>(3, 3 * k) = math::skew(x.row_vec3(k + 1) - x.row_vec3(0));
+    }
+    EXPECT_NEAR((A * B.transpose() - Mat6::Identity()).norm(), 0.0, 1e-10);
+}
+
+TEST(Constraints_Coupling, DistributingSurfaceUnequalAreas) {
+    model::ModelData data;
+    data.positions_reference = std::make_shared<model::Field>("X", model::FieldDomain::NODE, 7, 3);
+    auto& x = *data.positions_reference;
+    const Vec3 points[] = {
+        {1.5, 0.5, 0}, {0, 0, 0}, {1, 0, 0}, {3, 0, 0},
+        {0, 1, 0}, {1, 1, 0}, {3, 1, 0}
+    };
+    for (Index i = 0; i < 7; ++i)
+        for (Index d = 0; d < 3; ++d) x(i, d) = points[i](d);
+
+    data.surfaces.push_back(std::make_shared<model::Surface4>(std::array<Index, 4>{1, 2, 5, 4}));
+    data.surfaces.push_back(std::make_shared<model::Surface4>(std::array<Index, 4>{2, 3, 6, 5}));
+    auto surface = std::make_shared<model::SurfaceRegion>("PATCH");
+    surface->add(0);
+    surface->add(1);
+    // Duplicate surface IDs must not change its area contribution.
+    surface->add(1);
+
+    Dofs coupled;
+    coupled.setConstant(true);
+    constraint::Coupling coupling(0, surface, coupled, constraint::CouplingType::STRUCTURAL);
+    auto ids = all_dofs_active(7);
+    const auto eqs = coupling.get_equations(ids, data);
+    ASSERT_EQ(eqs.size(), 6u);
+    const auto B = distributing_operator(eqs, 7);
+
+    // Fz through the area centroid corresponds to uniform unit-area traction.
+    // The left and right facets have areas 1 and 2; shared nodes sum both.
+    const Precision expected[] = {1./12., 1./4., 1./6., 1./12., 1./4., 1./6.};
+    for (Index k = 0; k < 6; ++k) {
+        EXPECT_NEAR(B(2, 3 * k + 0), 0.0, 1e-12);
+        EXPECT_NEAR(B(2, 3 * k + 1), 0.0, 1e-12);
+        EXPECT_NEAR(B(2, 3 * k + 2), expected[k], 1e-12);
+    }
+    check_distributing_resultants(B, x);
+
+    // Move the master away from the centroid: all six resultants must still
+    // be correct, now with nonzero force/moment cross-coupling.
+    x(0, 0) = 4;
+    x(0, 2) = 2;
+    check_distributing_resultants(distributing_operator(coupling.get_equations(ids, data), 7), x);
+}
+
+template<Index N, typename SurfaceType>
+static void check_quadratic_surface(const std::array<Vec3, N>& points,
+                                    const Vec3& centroid,
+                                    const std::array<Precision, N>& expected) {
+    model::ModelData data;
+    data.positions_reference = std::make_shared<model::Field>("X", model::FieldDomain::NODE, N + 1, 3);
+    auto& x = *data.positions_reference;
+    for (Index d = 0; d < 3; ++d) x(0, d) = centroid(d);
+    std::array<Index, N> connectivity;
+    for (Index i = 0; i < N; ++i) {
+        connectivity[i] = i + 1;
+        for (Index d = 0; d < 3; ++d) x(i + 1, d) = points[i](d);
+    }
+    data.surfaces.push_back(std::make_shared<SurfaceType>(connectivity));
+    auto surface = std::make_shared<model::SurfaceRegion>("PATCH");
+    surface->add(0);
+    Dofs coupled;
+    coupled.setConstant(true);
+    constraint::Coupling coupling(0, surface, coupled, constraint::CouplingType::STRUCTURAL);
+    auto ids = all_dofs_active(N + 1);
+    const auto eqs = coupling.get_equations(ids, data);
+    ASSERT_EQ(eqs.size(), 6u);
+    const auto B = distributing_operator(eqs, N + 1);
+
+    for (Index i = 0; i < N; ++i)
+        EXPECT_NEAR(B(2, 3 * i + 2), expected[i], 1e-12);
+    check_distributing_resultants(B, x);
+}
+
+TEST(Constraints_Coupling, DistributingSurface6ConsistentForces) {
+    check_quadratic_surface<6, model::Surface6>(
+        {Vec3(0,0,0), Vec3(1,0,0), Vec3(0,1,0),
+         Vec3(.5,0,0), Vec3(.5,.5,0), Vec3(0,.5,0)},
+        Vec3(1./3., 1./3., 0),
+        {0., 0., 0., 1./3., 1./3., 1./3.});
+}
+
+TEST(Constraints_Coupling, DistributingSurface8ConsistentForces) {
+    check_quadratic_surface<8, model::Surface8>(
+        {Vec3(-1,-1,0), Vec3(1,-1,0), Vec3(1,1,0), Vec3(-1,1,0),
+         Vec3(0,-1,0), Vec3(1,0,0), Vec3(0,1,0), Vec3(-1,0,0)},
+        Vec3(0,0,0),
+        {-1./12., -1./12., -1./12., -1./12., 1./3., 1./3., 1./3., 1./3.});
+}
+
+TEST(Constraints_Coupling, DistributingCollinearCloudRejectsUnsupportedRotation) {
+    model::Model mdl;
+    mdl.set_node(0, 0, 0, 0);
+    mdl.set_node(1, -1, 0, 0);
+    mdl.set_node(2, 1, 0, 0);
+    mdl.compile();
+
+    auto slaves = std::make_shared<model::NodeRegion>("LINE");
+    slaves->add(1);
+    slaves->add(2);
+    auto ids = all_dofs_active(3);
+    Dofs coupled;
+    coupled.setConstant(true);
+    constraint::Coupling coupling(0, slaves, coupled, constraint::CouplingType::STRUCTURAL);
+
+    EXPECT_THROW(coupling.get_equations(ids, *mdl._data), std::runtime_error);
+    coupling.coupled_dofs(3) = false;
+    EXPECT_EQ(coupling.get_equations(ids, *mdl._data).size(), 5u);
+}
 
 // Identical support and MPC rows share the multiplier; only the support part
 // is reported as reaction.
