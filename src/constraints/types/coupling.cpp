@@ -16,6 +16,7 @@
 #include "../../model/model_data.h"
 
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -165,17 +166,18 @@ Equations Coupling::kinematic_equations(model::SystemDofs& system_nodal_dofs, mo
  * maps slave forces f to their resultant force and moment about the master.
  * The work-conjugate kinematic relation is
  *
- *     q_m = G^-1 A W u,   G = A W A^T + eps I,
+ *     q_m = G^-1 A W u,   G = A W A^T + eps D,
  *
- * which reproduces any rigid-body motion of the slaves exactly. Eliminating
+ * where D contains the diagonal of A W A^T (unit entries for zero rows).
+ * Without regularization this reproduces every observable rigid-body motion. Eliminating
  * these equations distributes a master load b = [F; M] onto the slaves as
  * f = W A^T G^-1 b. W is the identity for node sets and the consistent
  * surface shape-product matrix (one copy per translation) for surface sets.
  *
  * Only slave translations enter the relation. One equation is written per
  * coupled master DOF. The coefficients use reference positions and remain
- * constant during the analysis. The small trace-scaled eps keeps degenerate
- * slave patterns (e.g. collinear nodes) solvable.
+ * constant during the analysis. The dimensionless regularization keeps the
+ * solve well-defined without favoring translation over rotation.
  */
 Equations Coupling::distributing_equations(model::SystemDofs& system_nodal_dofs, model::ModelData& model_data) {
     Equations equations {};
@@ -238,12 +240,19 @@ Equations Coupling::distributing_equations(model::SystemDofs& system_nodal_dofs,
         }
     }
 
-    // Regularized Gram matrix and the averaging operator B = G^-1 A W
-    StaticMatrix<6, 6> G   = AW * A.transpose();
-    const Precision    eps = std::max(Precision(1e-12), Precision(1e-12) * (G.trace() + Precision(1)));
-    G.diagonal().array() += eps;
+    // Equilibrate the Gram matrix before adding dimensionless regularization.
+    // Translation and rotation rows have different physical units.
+    const Mat6 G = AW * A.transpose();
+    Vec6 scale = Vec6::Ones();
+    for (Index i = 0; i < 6; ++i) {
+        if (G(i, i) > Precision(0)) scale(i) = Precision(1) / std::sqrt(G(i, i));
+    }
 
-    const DynamicMatrix B = Eigen::LDLT<StaticMatrix<6, 6>>(G).solve(AW);
+    Mat6 scaled = scale.asDiagonal() * G * scale.asDiagonal();
+    scaled.diagonal().array() += Precision(1e-12);
+
+    const DynamicMatrix B = scale.asDiagonal()
+        * Eigen::LDLT<Mat6>(scaled).solve(scale.asDiagonal() * AW);
     logging::error(B.allFinite(),
         "COUPLING: distributing coupling coefficients are not finite");
 
