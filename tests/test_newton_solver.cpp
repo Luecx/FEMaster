@@ -158,6 +158,62 @@ TEST(NewtonSolverConvergence, FirstIterationShortcutRespectsStricterResidualTole
 }
 
 
+TEST(NewtonSolverFailureDetection, CatastrophicGrowthAllowsPredictorRecovery) {
+    struct Case {
+        const char* name;
+        std::vector<Precision> residuals;
+        bool converged;
+        Index iterations;
+    };
+
+    const Case cases[] = {
+        {"decreasing after initial spike",
+         {Precision(1e-5), Precision(10), Precision(1), Precision(1e-4)}, true, 4},
+        {"tolerance floor",
+         {Precision(1e-5), Precision(2e-5), Precision(0.2), Precision(1e-4)}, true, 4},
+        {"catastrophic growth",
+         {Precision(1e-5), Precision(2e-5), Precision(10), Precision(1e-4)}, false, 3}
+    };
+
+    for (const auto& test : cases) {
+        SCOPED_TRACE(test.name);
+
+        NewtonSolver solver;
+        solver.maximum_iterations      = 4;
+        solver.residual_tolerance      = Precision(1e-3);
+        solver.correction_tolerance    = Precision(1e-2);
+        solver.line_search_enabled     = false;
+        solver.early_failure_detection = true;
+
+        DynamicVector x = DynamicVector::Zero(1);
+        Index evaluation = 0;
+
+        const bool converged = solver.solve(
+            x,
+            [&](const DynamicVector&, DynamicVector& residual, SparseMatrix& tangent) {
+                const Index index = std::min(
+                    evaluation++,
+                    static_cast<Index>(test.residuals.size() - 1)
+                );
+                residual = DynamicVector::Constant(1, test.residuals[index]);
+                tangent.resize(1, 1);
+            },
+            [](const SparseMatrix&, const DynamicVector&) {
+                return DynamicVector::Zero(1);
+            },
+            max_abs_norm(),
+            [&](const DynamicVector&, const DynamicVector&) {
+                // Prevent early convergence while the predictor is recovering.
+                return evaluation < 3 ? Precision(1) : Precision(0);
+            }
+        );
+
+        EXPECT_EQ(converged, test.converged);
+        EXPECT_EQ(solver.iterations(), test.iterations);
+        EXPECT_STREQ(solver.failure_reason(), test.converged ? "NONE" : "DIVERGENCE");
+    }
+}
+
 TEST(NewtonSolverFailureDetection, CutsPersistentSlowConvergenceFromRateForecast) {
     NewtonSolver solver;
     solver.maximum_iterations              = 20;
