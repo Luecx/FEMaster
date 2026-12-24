@@ -163,8 +163,9 @@ public:
     Index convergence_check_start       = 4;
     Index slow_convergence_check_start  = 8;
 
-    // Divergence is detected either by a catastrophic increase relative to the
-    // first residual or by a sustained move away from the best residual reached.
+    // Divergence is detected either by catastrophic growth relative to the
+    // initial residual, previous residual and tolerance, or by a sustained
+    // move away from the best residual reached.
     Precision divergence_factor          = Precision(1e3);
     Precision residual_growth_tolerance  = Precision(1e-2);
 

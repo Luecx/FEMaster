@@ -664,9 +664,13 @@ bool NewtonSolver::should_stop_early_() {
     const Precision safe_initial =
         std::max(initial_residual_norm_, epsilon);
 
-    // Catastrophic divergence can be detected immediately after the first step.
-    if (iterations_ > 1 &&
-        last_residual_norm_ > divergence_factor * safe_initial) {
+    // Detect catastrophic residual growth after the first two iterations.
+    // Use the previous residual and the tolerance to avoid false cutbacks
+    // when the predictor residual is unusually small.
+    if (iterations_ >= 3 &&
+        last_residual_norm_ > divergence_factor * std::max({
+            safe_initial, previous_residual_norm_, residual_tolerance
+        })) {
         failed_by_divergence_ = true;
         return true;
     }
