@@ -1046,12 +1046,12 @@ Field Field::nodal_gather(const ModelData&   model_data,
     // Validate source domain and the compiled model topology
     logging::error(domain == FieldDomain::ELEMENT_NODAL,
         "Field '", name, "': nodal projection requires ELEMENT_NODAL input");
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "Field '", name, "': model positions are not initialized");
     logging::error(*layout_ == *model_data.layout(FieldDomain::ELEMENT_NODAL),
         "Field '", name, "': layout does not match the element-nodal layout");
 
-    const Index       node_count  = model_data.positions->rows();
+    const Index       node_count  = model_data.state.positions->rows();
     const std::string result_name = target_name.empty() ? name : target_name;
 
     // Visits every valid element-local row of dense and point elements once

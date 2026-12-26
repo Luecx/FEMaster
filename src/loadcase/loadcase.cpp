@@ -85,10 +85,10 @@ void LoadCase::prepare_state() const {
 
     model->reset_displacement();
     const auto& reference_temperature = model->_data->temperature_reference;
-    model->_data->temperature = reference_temperature
+    model->_data->state.temperature = reference_temperature
         ? std::make_shared<model::Field>(*reference_temperature) : nullptr;
-    model->_data->material_state_old.reset();
-    model->_data->material_state_new.reset();
+    model->_data->state.material_state_old.reset();
+    model->_data->state.material_state_new.reset();
 
     for (const auto& contact : model->_data->contacts) {
         contact.reset_state();

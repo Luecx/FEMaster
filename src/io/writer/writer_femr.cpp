@@ -209,11 +209,11 @@ void FemrWriter::write_model_data(const model::ModelData& model_data) {
     write_chunk("INST", instances);
 
     Bytes payload;
-    const std::uint64_t node_count = model_data.positions
-        ? static_cast<std::uint64_t>(model_data.positions->rows()) : 0;
+    const std::uint64_t node_count = model_data.state.positions
+        ? static_cast<std::uint64_t>(model_data.state.positions->rows()) : 0;
     const std::uint64_t element_count = static_cast<std::uint64_t>(model_data.elements.size());
     append_uint(payload, node_count); append_uint(payload, element_count);
-    logging::error(model_data.positions != nullptr || node_count == 0,
+    logging::error(model_data.state.positions != nullptr || node_count == 0,
                    "FemrWriter: mesh nodes require a positions field");
     logging::error(static_cast<Index>(model_data.node_mapping.size()) == static_cast<Index>(node_count),
                    "FemrWriter: node mapping does not match NODE rows");
@@ -230,7 +230,7 @@ void FemrWriter::write_model_data(const model::ModelData& model_data) {
         append_i32(payload, static_cast<std::int32_t>(instance->instance_id));
         append_i32(payload, static_cast<std::int32_t>(local_id));
         for (Index component = 0; component < 3; ++component)
-            append_f64(payload, static_cast<double>((*model_data.positions)(row, component)));
+            append_f64(payload, static_cast<double>((*model_data.state.positions)(row, component)));
     }
     for (Index row = 0; row < static_cast<Index>(element_count); ++row) {
         const auto& element = model_data.elements[row];

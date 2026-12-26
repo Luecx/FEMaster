@@ -264,7 +264,7 @@ void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& resu
         // Differentiate only the constitutive orientation transformation while
         // reading the committed material-point history.
         const Vec3 position_reference = this->interpolate<D>(reference_coords, point.r, point.s, point.t);
-        const Precision* old_state    = this->material_state(*this->_model_data->material_state_old, ip);
+        const Precision* old_state    = this->material_state(*this->_model_data->state.material_state_old, ip);
 
         const auto tangent_derivatives = this->get_section()->tangent_rotation_derivatives(
             position_reference,
@@ -419,7 +419,7 @@ MapMatrix C3D8I::stiffness_geom(
             constitutive_strain_target.head<3>().array() -= free;
         }
 
-        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
+        const Precision* old_state = this->material_state(*this->_model_data->state.material_state_old, ip);
 
         PK2Stress stress_base;
         PK2Stress stress_target;
@@ -669,9 +669,9 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
         const GreenLagrangeStrain constitutive_strain(
             constitutive_strain_values);
 
-        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
+        const Precision* old_state = this->material_state(*this->_model_data->state.material_state_old, ip);
         Precision*       new_state = write_material_state
-            ? this->material_state(*this->_model_data->material_state_new, ip)
+            ? this->material_state(*this->_model_data->state.material_state_new, ip)
             : nullptr;
 
         PK2Stress stress;
@@ -1149,7 +1149,7 @@ void C3D8I::compute_stress_strain(
         }
 
         const Precision* old_state =
-            this->material_state(*this->_model_data->material_state_old, ip);
+            this->material_state(*this->_model_data->state.material_state_old, ip);
 
         PK2Stress stress_base;
         Mat6      tangent;

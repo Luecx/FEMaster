@@ -93,9 +93,9 @@ void register_initial_condition(fem::io::dsl::Registry& registry, model::Model& 
 
                 // Assign the same storage that subsequent inline data rows populate.
                 if (type == "TEMPERATURE") {
-                    model._data->temperature = *field;
+                    model._data->state.temperature = *field;
                 } else {
-                    model._data->velocity = *field;
+                    model._data->state.velocity = *field;
                 }
             });
 

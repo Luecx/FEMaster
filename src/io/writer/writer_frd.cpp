@@ -995,9 +995,9 @@ void FrdWriter::add_loadcase(Index id, WriterStepType step_type) {
 void FrdWriter::write_model_data(const model::ModelData& model_data) {
     logging::error(file_path.is_open(),
         "FrdWriter: cannot write model data: file is not open");
-    logging::error(model_data.positions != nullptr,
-        "FrdWriter: model_data.positions is not initialized");
-    logging::error(static_cast<Index>(model_data.node_mapping.size()) == model_data.positions->rows(),
+    logging::error(model_data.state.positions != nullptr,
+        "FrdWriter: model_data.state.positions is not initialized");
+    logging::error(static_cast<Index>(model_data.node_mapping.size()) == model_data.state.positions->rows(),
         "FrdWriter: node mapping does not match positions field");
 
     if (model_data_written) {
@@ -1103,7 +1103,7 @@ void FrdWriter::write_field(const model::Field& field,
  * @param model_data Compiled model providing the nodal position field.
  */
 void FrdWriter::write_nodes(const model::ModelData& model_data) {
-    const auto& positions = *model_data.positions;
+    const auto& positions = *model_data.state.positions;
 
     logging::error(static_cast<Index>(node_ids.size()) == positions.rows(),
         "FrdWriter: node id mapping does not match positions field");

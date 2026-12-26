@@ -91,9 +91,9 @@ std::vector<Index> Coupling::slave_node_ids(model::ModelData& model_data) const 
 Equations Coupling::kinematic_equations(model::SystemDofs& system_nodal_dofs, model::ModelData& model_data) {
     Equations equations {};
 
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "positions field not set in model data");
-    const auto& node_coords = *model_data.positions;
+    const auto& node_coords = *model_data.state.positions;
 
     const std::vector<Index> ids = slave_node_ids(model_data);
 

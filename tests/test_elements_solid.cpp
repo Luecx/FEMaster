@@ -754,12 +754,12 @@ TEST(Elements_C3D8I, PlasticHistoryAndAuxiliaryStateNeutrality) {
         }
 
         // Physical trial evaluations must be deterministic from the committed history
-        const model::Field committed = *model._data->material_state_old;
+        const model::Field committed = *model._data->state.material_state_old;
         model::NodeData forces("F", model::FieldDomain::ELEMENT_NODAL, 8, 6);
         forces.set_zero();
         Precision storage[24 * 24] {};
         const DynamicMatrix tangent = element->evaluate(storage, nullptr, &forces, &displacement, &displacement, nullptr, true);
-        const model::Field trial = *model._data->material_state_new;
+        const model::Field trial = *model._data->state.material_state_new;
         const model::Field original_force = forces;
         forces.set_zero();
         element->evaluate(nullptr, nullptr, &forces, &displacement, nullptr, &displacement, nullptr, true);
@@ -772,8 +772,8 @@ TEST(Elements_C3D8I, PlasticHistoryAndAuxiliaryStateNeutrality) {
         EXPECT_NO_THROW(model.compute_stress(displacement, nullptr, nullptr, nullptr));
         for (Index row = 0; row < trial.rows(); ++row) {
             for (Index component = 0; component < trial.components(); ++component) {
-                EXPECT_DOUBLE_EQ((*model._data->material_state_old)(row, component), committed(row, component));
-                EXPECT_NEAR((*model._data->material_state_new)(row, component), trial(row, component), Precision(1e-12));
+                EXPECT_DOUBLE_EQ((*model._data->state.material_state_old)(row, component), committed(row, component));
+                EXPECT_NEAR((*model._data->state.material_state_new)(row, component), trial(row, component), Precision(1e-12));
             }
             EXPECT_GE(trial(row, 6), committed(row, 6) - Precision(1e-12));
         }

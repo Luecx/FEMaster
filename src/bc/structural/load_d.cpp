@@ -73,7 +73,7 @@ void DLoad::apply(
     // Validate the definition and the configuration required by the flag
     logging::error(region_ != nullptr,
         "DLOAD: target surface region is not initialized");
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "DLOAD: current positions field is not initialized");
     logging::error(model_data.positions_reference != nullptr,
         "DLOAD: reference positions field is not initialized");
@@ -91,7 +91,7 @@ void DLoad::apply(
 
     // Dead traction acts on the reference surface, follower traction on the
     // current surface
-    const auto&  positions = follower_ ? *model_data.positions : *model_data.positions_reference;
+    const auto&  positions = follower_ ? *model_data.state.positions : *model_data.positions_reference;
     TripletList* tangent   = follower_ ? load_tangent : nullptr;
 
     // Global traction and its spatial gradient. A local traction is rotated

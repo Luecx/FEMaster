@@ -43,9 +43,9 @@ FieldLayout::Ptr ModelData::layout(FieldDomain domain) const {
                 "ModelData: UNKNOWN fields have no layout");
             return nullptr;
         case FieldDomain::NODE:
-            logging::error(positions != nullptr,
+            logging::error(state.positions != nullptr,
                 "ModelData: POSITION field is not initialized");
-            return positions->layout();
+            return state.positions->layout();
         case FieldDomain::ELEMENT:
             logging::error(enumerated,
                 "ModelData: element layouts are not initialized");
@@ -105,8 +105,8 @@ Index ModelData::field_rows(FieldDomain domain) const {
 void ModelData::initialize_element_enumeration() {
     // Reject enumerating again once fields depend on the current layouts
     logging::error(shell_element_nodal_normals == nullptr
-                && material_state_old          == nullptr
-                && material_state_new          == nullptr,
+                && state.material_state_old    == nullptr
+                && state.material_state_new    == nullptr,
         "ModelData: element enumeration cannot change after element fields exist");
     for (const auto& [field_name, field] : fields) {
         logging::error(!field || field->domain == FieldDomain::NODE

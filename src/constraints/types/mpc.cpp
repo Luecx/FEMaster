@@ -86,10 +86,10 @@ Equations Mpc::get_equations(model::SystemDofs& system_nodal_dofs, model::ModelD
     }
 
     // BEAM requires the geometric offset between dependent and master nodes
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "MPC BEAM: POSITION field is not initialized");
 
-    const auto& node_coords = *model_data.positions;
+    const auto& node_coords = *model_data.state.positions;
     const Vec3 r = node_coords.row_vec3(node_1_id_) - node_coords.row_vec3(node_2_id_);
 
     const Precision dx = r(0);

@@ -40,7 +40,7 @@ using fem::constraint::ConstraintTransformer;
  */
 void Transient::validate() const {
     // Resolve the initial velocity source and check its layout
-    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->velocity;
+    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->state.velocity;
     if (velocity_state) {
         logging::error(velocity_state->domain == fem::model::FieldDomain::NODE,
             "Initial velocity field must be a node field");
@@ -83,7 +83,7 @@ void Transient::prepare() {
 void Transient::execute() {
     // A loadcase-local INITIALVELOCITY overrides the persistent model initial
     // condition. Otherwise use ModelData::velocity as the model-state source.
-    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->velocity;
+    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->state.velocity;
 
     // (1) Unconstrained DOF index
     auto system_dofs = Timer::measure(

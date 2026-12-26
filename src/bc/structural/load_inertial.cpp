@@ -102,7 +102,7 @@ void InertialLoad::apply(
     // Validate the definition and the configuration required by the flag
     logging::error(region_ != nullptr,
         "INERTIAL: target element region is not initialized");
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "INERTIAL: current positions field is not initialized");
     logging::error(model_data.positions_reference != nullptr,
         "INERTIAL: reference positions field is not initialized");
@@ -114,7 +114,7 @@ void InertialLoad::apply(
 
     // Dead loads use the reference positions, follower loads the current ones
     const auto& reference = *model_data.positions_reference;
-    const auto& positions = follower_ ? *model_data.positions : reference;
+    const auto& positions = follower_ ? *model_data.state.positions : reference;
 
     // Evaluate complete centripetal and Euler acceleration before scaling.
     // Scaling omega itself would produce an incorrect quadratic contribution.

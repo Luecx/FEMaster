@@ -54,10 +54,10 @@ namespace fem::model {
  * @return Node-by-one numbering of the thermal system DOFs.
  */
 SystemDofs Model::build_thermal_dofs() {
-    logging::error(_data->positions != nullptr,
+    logging::error(_data->state.positions != nullptr,
         "Model: POSITION field is not initialized");
 
-    const Index node_count    = _data->positions->rows();
+    const Index node_count    = _data->state.positions->rows();
     const Index element_count = static_cast<Index>(_data->elements.size());
 
     // Several neighboring thermal elements may activate the same node
@@ -147,9 +147,9 @@ SystemDofs Model::build_thermal_dofs() {
 SparseMatrix Model::build_thermal_conductivity_matrix(
     const SystemDofs& system_dof_ids
 ) {
-    logging::error(_data->positions != nullptr,
+    logging::error(_data->state.positions != nullptr,
         "Model: POSITION field is not initialized");
-    logging::error(system_dof_ids.nodes() == _data->positions->rows(),
+    logging::error(system_dof_ids.nodes() == _data->state.positions->rows(),
         "Model: thermal DOF map does not match the nodal domain");
     logging::error(system_dof_ids.width() == 1,
         "Model: thermal DOF map must contain exactly one component");
@@ -209,7 +209,7 @@ SparseMatrix Model::build_thermal_conductivity_matrix(
 Field Model::build_thermal_load_matrix(const bc::ConditionState& target,
                                       Precision time, Precision step_progress) {
     // Validate the scalar nodal domain before preparing common assembly outputs
-    logging::error(_data->positions != nullptr,
+    logging::error(_data->state.positions != nullptr,
         "Model: POSITION field is not initialized");
 
     Field rhs = _data->create_field_("THERMAL_LOAD", FieldDomain::NODE, 1, false);
@@ -254,9 +254,9 @@ Field Model::build_thermal_load_matrix(const bc::ConditionState& target,
 SparseMatrix Model::build_thermal_boundary_matrix(const SystemDofs& system_dof_ids,
                                                   const bc::ConditionState& target, Precision time) {
     // Validate the scalar equation numbering and compiled nodal domain
-    logging::error(_data->positions != nullptr,
+    logging::error(_data->state.positions != nullptr,
         "Model: POSITION field is not initialized");
-    logging::error(system_dof_ids.nodes() == _data->positions->rows(),
+    logging::error(system_dof_ids.nodes() == _data->state.positions->rows(),
         "Model: thermal DOF map does not match the nodal domain");
     logging::error(system_dof_ids.width() == 1,
         "Model: thermal DOF map must contain exactly one component");

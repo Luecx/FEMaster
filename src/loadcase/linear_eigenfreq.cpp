@@ -381,7 +381,7 @@ void LinearEigenfrequency::execute() {
     CT->initialize_dof_locations(system_dofs);
     Precision lambda_estimate = Timer::measure(
         [&]() { return mattools::estimate_eigenvalue_ritz(
-            A, Mr, *model->_data->positions, *CT); },
+            A, Mr, *model->_data->state.positions, *CT); },
         "estimating lowest flexible omega^2 (quadratic Ritz)"
     );
 
@@ -456,7 +456,7 @@ void LinearEigenfrequency::execute() {
 
     // (8) Build mass-weighted rigid directions about the mass center or origin
     const DynamicMatrix MR = build_mass_weighted_rigid_body_directions(
-        system_dofs, *model->_data->positions, M
+        system_dofs, *model->_data->state.positions, M
     );
 
     // Project all mass-normalized modes onto the six rigid-body directions

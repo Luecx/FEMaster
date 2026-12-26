@@ -694,10 +694,10 @@ void Contact::assemble(
     // -------------------------------------------------------------------------
     logging::error(master_surfaces != nullptr && slave_surfaces != nullptr,
         "CONTACT: surface regions are not defined");
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "CONTACT: POSITION field is not set");
 
-    const model::Field& node_coords = *model_data.positions;
+    const model::Field& node_coords = *model_data.state.positions;
     auto&               surfaces    = model_data.surfaces;
     State&              current     = state();
 

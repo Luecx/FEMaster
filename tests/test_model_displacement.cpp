@@ -10,7 +10,9 @@ TEST(ModelDisplacement, TotalDisplacementAndReset) {
     model.set_node(1, -4, 5, 6);
     model.compile();
 
-    const auto positions = model._data->positions;
+    const auto positions = model._data->state.positions;
+    EXPECT_EQ(model._data->get_field("POSITION"), positions);
+    EXPECT_NE(model._data->positions_reference, positions);
     const auto reference = *model._data->positions_reference;
     const auto initial = model.get_displacement();
 
@@ -38,7 +40,7 @@ TEST(ModelDisplacement, TotalDisplacementAndReset) {
 
     model.reset_displacement();
     const auto reset = model.get_displacement();
-    EXPECT_EQ(model._data->positions, positions);
+    EXPECT_EQ(model._data->state.positions, positions);
     EXPECT_EQ(positions->name, "POSITION");
 
     for (Index node = 0; node < u.rows(); ++node) {

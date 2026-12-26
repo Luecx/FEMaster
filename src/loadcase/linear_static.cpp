@@ -127,7 +127,7 @@ void LinearStatic::execute() {
     // The solver evaluates thermal forces at the step's target temperature.
     model::Field* target_temperature = model->_data->temperature_target
         ? model->_data->temperature_target.get()
-        : model->_data->temperature.get();
+        : model->_data->state.temperature.get();
 
     // Enumerate the current structural system in global generalized coordinates
     auto system_dofs = Timer::measure(
@@ -184,7 +184,7 @@ void LinearStatic::execute() {
     // Tangent at (0,Tref) for ordinary statics or (u0,T0) for perturbation.
     // The internal-force anchor uses the target temperature.
     const model::Field* base_temperature = perturbation
-        ? model->_data->temperature.get()
+        ? model->_data->state.temperature.get()
         : model->_data->temperature_reference.get();
 
     auto K = Timer::measure(

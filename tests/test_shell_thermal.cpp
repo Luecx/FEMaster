@@ -83,7 +83,7 @@ void check_uniform_thermal_load(
         (*temperature)(i, 0) = 20.0 + free_strain / 0.01;
     }
 
-    model._data->temperature = temperature;
+    model._data->state.temperature = temperature;
 
     model::Field reference_displacement{
         "REFERENCE_DISPLACEMENT",
@@ -261,10 +261,10 @@ TEST(ShellPlasticity, PeeqUsesThicknessMaximumBeforeExtrapolation) {
     ASSERT_NE(shell, nullptr);
 
     // Allocate committed state on the J2 layout and initialize every shell material point
-    model._data->material_state_old = std::make_shared<model::Field>(
+    model._data->state.material_state_old = std::make_shared<model::Field>(
         "MATERIAL_STATE_OLD", model::FieldDomain::ELEMENT_MP, model.material_state_layout(), 1
     );
-    model.initialize_material_state(*model._data->material_state_old);
+    model.initialize_material_state(*model._data->state.material_state_old);
 
     const RowMatrix ip_rst = shell->stress_strain_ip_rst();
 
@@ -277,12 +277,12 @@ TEST(ShellPlasticity, PeeqUsesThicknessMaximumBeforeExtrapolation) {
                                  + Precision(0.04) * s + Precision(0.02) * r * s;
 
         for (Index mp = 0; mp < shell->num_mp_per_ip(); ++mp) {
-            shell->material_state(*model._data->material_state_old, ip, mp)[6] =
+            shell->material_state(*model._data->state.material_state_old, ip, mp)[6] =
                 expected - Precision(0.01) * static_cast<Precision>(mp + 1);
         }
 
         const Index maximum_mp = (ip + 2) % shell->num_mp_per_ip();
-        shell->material_state(*model._data->material_state_old, ip, maximum_mp)[6] = expected;
+        shell->material_state(*model._data->state.material_state_old, ip, maximum_mp)[6] = expected;
     }
 
     // The shell first reduces through thickness and then extrapolates the IP
@@ -448,7 +448,7 @@ TEST(ShellThermal, S8PlanarLinearTemperatureGradient) {
         }
     }
 
-    model._data->temperature = temperature;
+    model._data->state.temperature = temperature;
 
     model::Field reference_displacement{
         "REFERENCE_DISPLACEMENT",

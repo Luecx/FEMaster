@@ -369,7 +369,7 @@ void register_imperfection(fem::io::dsl::Registry& registry, model::Model& model
                     // Apply the same stress-free coordinate change to both position fields
                     for (Index d = 0; d < 3; ++d) {
                         (*model._data->positions_reference)(id, d) += delta(d);
-                        (*model._data->positions)(id, d) += delta(d);
+                        (*model._data->state.positions)(id, d) += delta(d);
                     }
                 })));
 
@@ -456,7 +456,7 @@ void register_imperfection(fem::io::dsl::Registry& registry, model::Model& model
 
             // Commit the accumulated imperfection as a stress-free reference geometry
             auto& reference = *model._data->positions_reference;
-            auto& current   = *model._data->positions;
+            auto& current   = *model._data->state.positions;
 
             for (Index node = 0; node < reference.rows(); ++node) {
                 for (Index d = 0; d < 3; ++d) {

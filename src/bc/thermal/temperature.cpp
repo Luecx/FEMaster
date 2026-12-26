@@ -80,11 +80,11 @@ void Temperature::apply(
         "TEMPERATURE: exactly one node, surface or element region must be configured");
     logging::error(std::isfinite(temperature_),
         "TEMPERATURE: prescribed temperature must be finite");
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "TEMPERATURE: model positions are not initialized");
 
     // Size of the compiled nodal domain
-    const Index node_count = model_data.positions->rows();
+    const Index node_count = model_data.state.positions->rows();
 
     // Atomic flags allow parallel region expansion even when multiple selected
     // elements or surfaces share the same physical node. Initialize all flags

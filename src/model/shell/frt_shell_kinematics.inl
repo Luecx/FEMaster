@@ -79,10 +79,10 @@ template<Index N>
 typename FRTShell<N>::MatN6 FRTShell<N>::node_coords_current_6() const {
     logging::error(this->_model_data            != nullptr,
                    "FRTShell: no model data assigned to element ", this->label());
-    logging::error(this->_model_data->positions != nullptr,
+    logging::error(this->_model_data->state.positions != nullptr,
                    "FRTShell: POSITION field is not set");
 
-    const auto& positions = *this->_model_data->positions;
+    const auto& positions = *this->_model_data->state.positions;
     MatN6      values;
 
     // Gather the element rows once in local nodal ordering
@@ -633,7 +633,7 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
                 Mat8                   H0;
                 Mat3                   basis = point.basis;
 
-                const ConstFieldView old_material_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
+                const ConstFieldView old_material_state = this->_model_data->state.material_state_old->view(this->field_entry)[ip];
 
                 shell_section()->evaluate(reference_position(point.r, point.s), basis, zero_strain, old_material_state, FieldView{}, zero_resultants, H0);
 

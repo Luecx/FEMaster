@@ -215,9 +215,9 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
 
     const model::Field* target_temperature = model_->_data->temperature_target
         ? model_->_data->temperature_target.get()
-        : model_->_data->temperature.get();
+        : model_->_data->state.temperature.get();
     const model::Field* base_temperature = linearization_base_
-        ? linearization_temperature_ : model_->_data->temperature.get();
+        ? linearization_temperature_ : model_->_data->state.temperature.get();
 
     // Linear perturbation fields are increments relative to the committed base
     if (perturbation_base_) {
