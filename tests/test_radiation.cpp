@@ -223,8 +223,8 @@ SKIN,0.8,300
         ASSERT_NO_THROW(parser.run(input, output));
 
         const auto& model = parser.model();
-        ASSERT_NE(model._data->temperature, nullptr);
-        const auto& temperature = *model._data->temperature;
+        ASSERT_NE(model._data->state.temperature, nullptr);
+        const auto& temperature = *model._data->state.temperature;
 
         // Prescribed face keeps 500 K, radiating face matches the 1D balance
         for (const auto node : model.resolve_node_region("HOT")->data()) {

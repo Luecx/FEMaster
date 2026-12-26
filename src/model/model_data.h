@@ -46,6 +46,7 @@
 #include "../section/profile.h"
 #include "../section/section.h"
 #include "instance.h"
+#include "state.h"
 
 #include <string>
 #include <tuple>
@@ -81,10 +82,10 @@ struct Instance;
  * dense elements in the `ELEMENT_NODAL` layout only.
  *
  * Named fields are owned through shared pointers in `fields`. Dedicated handles
- * expose fields with central solver meaning, such as current/reference nodal
- * positions, material history and shell reference normals. A dedicated handle
- * may also refer to a registered named field; the registry and handle therefore
- * share ownership rather than duplicate values.
+ * expose fields with central solver meaning, such as reference nodal positions
+ * and shell reference normals. The mutable solution fields live in State.
+ * A dedicated handle may also refer to a registered named field; the registry
+ * and handle therefore share ownership rather than duplicate values.
  *
  * Each load case supplies step-owned initial and target conditions for assembly.
  * ModelData retains reusable named collector definitions only.
@@ -135,19 +136,19 @@ struct ModelData {
     // Named global fields indexed by their physical FieldDomain
     std::unordered_map<std::string, Field::Ptr> fields;
 
-    // Solver-facing field handles. These may alias entries in `fields`.
-    Field::Ptr positions                   = nullptr;
+    // Mutable solution data. Its field handles may alias entries in `fields`.
+    State state;
+
+    // Model field handles. These may alias entries in `fields`.
     Field::Ptr positions_reference         = nullptr;
     Field::Ptr element_stiffness_scale     = nullptr;
     Field::Ptr material_orientation        = nullptr;
     Field::Ptr shell_element_nodal_normals = nullptr;
 
-    // Structural temperature states. The reference is immutable after input
-    // initialization; target is a per-step working copy.
+    // The reference temperature is immutable after input initialization.
+    // The target is a per-step working copy, not the current solution state.
     Field::Ptr temperature_reference       = nullptr;
-    Field::Ptr temperature                 = nullptr;
     Field::Ptr temperature_target          = nullptr;
-    Field::Ptr velocity                    = nullptr;
 
     // Shared layouts of the element domains, built by initialize_element_enumeration():
     // [element], [element, node], [element, ip] and [element, ip, mp]
@@ -155,13 +156,6 @@ struct ModelData {
     FieldLayout::Ptr element_nodal_layout = nullptr;
     FieldLayout::Ptr element_ip_layout    = nullptr;
     FieldLayout::Ptr element_mp_layout    = nullptr;
-
-    // Constitutive history read by the current evaluation and the separate
-    // output history produced by that evaluation. Both share one layout
-    // [element, ip, mp, value] in which every material point owns exactly the
-    // state values of its constitutive law.
-    Field::Ptr material_state_old = nullptr;
-    Field::Ptr material_state_new = nullptr;
 
     // Global assembly regions materialized from the compiled instances. Every
     // collection owns an aggregate *ALL region that receives all dense entities.

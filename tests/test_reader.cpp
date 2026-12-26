@@ -554,7 +554,7 @@ TEST(Reader_Conditions, NativeSupportSplitsNodalTransformsAndReplacesAllFragment
     std::array<bc::ConditionHistory::Conditions, 2> sources;
     const auto region = parser.model()._data->node_sets.get("BOTH");
     auto& model_data = *parser.model()._data;
-    auto rhs = *model_data.positions;
+    auto rhs = *model_data.state.positions;
 
     for (const auto& condition : *collector) {
         const auto support = std::dynamic_pointer_cast<bc::Support>(condition);

@@ -49,7 +49,7 @@ TEST(SolidThermal, FreeExpansionAndRestrainedPrestress) {
         (*temperature)(node, 0) = 40.0;
     }
 
-    model._data->temperature = temperature;
+    model._data->state.temperature = temperature;
 
     model::Field displacement{"DISPLACEMENT", model::FieldDomain::NODE, 8, 6};
     displacement.set_zero();

@@ -262,7 +262,7 @@ void FRTShell<N>::physical_stress_strain_at(
     const Mat3 deformation_gradient_increment =
         deformation_gradient_increment_at(data, displacement_increment, r, s, z);
 
-    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
+    const ConstFieldView old_state = this->_model_data->state.material_state_old->view(this->field_entry)[ip];
 
     const ShellGeneralizedStrain zero_increment(Vec8::Zero());
     const Mat3 zero_deformation_increment = Mat3::Zero();
@@ -496,7 +496,7 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
     RowMatrix ip_peeq         = RowMatrix::Zero(ip_rst.rows(), 1);
 
     // A shell without allocated material history has zero accumulated plastic strain.
-    const auto& state = this->_model_data->material_state_old;
+    const auto& state = this->_model_data->state.material_state_old;
     if (state) {
         // Reduce the through-thickness history to its maximum at each in-plane IP.
         for (Index ip = 0; ip < ip_rst.rows(); ++ip) {
@@ -613,7 +613,7 @@ bool FRTShell<N>::compute_section_forces(
             }
         }
 
-        const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[state_ip];
+        const ConstFieldView old_state = this->_model_data->state.material_state_old->view(this->field_entry)[state_ip];
 
         ShellStressResultants resultants_base;
         ShellStressResultants resultants_target;

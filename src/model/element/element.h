@@ -137,11 +137,11 @@ struct ElementInterface : public Castable {
     Vec3 node_position(Index local_id) const {
         logging::error(_model_data != nullptr,
             "no model data assigned to element ", label());
-        logging::error(_model_data->positions != nullptr,
+        logging::error(_model_data->state.positions != nullptr,
             "positions field not set in model data");
         logging::error(local_id >= 0 && local_id < n_nodes(),
             "local node id ", local_id, " out of range for element ", label());
-        return _model_data->positions->row_vec3(nodes()[local_id]);
+        return _model_data->state.positions->row_vec3(nodes()[local_id]);
     }
 };
 

@@ -376,12 +376,12 @@ void Model::compile() {
     // occupy the remaining components later during nonlinear analyses and start
     // at zero in both fields.
     _data->fields.clear();
-    _data->positions           = std::make_shared<Field>("POSITION"          , FieldDomain::NODE, total_nodes, 6);
-    _data->positions_reference = std::make_shared<Field>("POSITION_REFERENCE", FieldDomain::NODE, total_nodes, 6);
-    _data->positions          ->set_zero();
-    _data->positions_reference->set_zero();
-    _data->fields.emplace(_data->positions->name          , _data->positions);
-    _data->fields.emplace(_data->positions_reference->name, _data->positions_reference);
+    _data->state.positions           = std::make_shared<Field>("POSITION"          , FieldDomain::NODE, total_nodes, 6);
+    _data->positions_reference       = std::make_shared<Field>("POSITION_REFERENCE", FieldDomain::NODE, total_nodes, 6);
+    _data->state.positions          ->set_zero();
+    _data->positions_reference      ->set_zero();
+    _data->fields.emplace(_data->state.positions->name          , _data->state.positions);
+    _data->fields.emplace(_data->positions_reference->name      , _data->positions_reference);
 
     Index next_node    = 0;
     Index next_element = 0;
@@ -489,8 +489,8 @@ void Model::compile() {
             _data->node_mapping[global_id] = {instance, local_id};
 
             for (Index d = 0; d < 3; ++d) {
-                (*_data->positions          )(global_id, d) = position(d);
-                (*_data->positions_reference)(global_id, d) = position(d);
+                (*_data->state.positions          )(global_id, d) = position(d);
+                (*_data->positions_reference      )(global_id, d) = position(d);
             }
             _data->node_sets.all()->add(global_id);
         }

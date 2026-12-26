@@ -187,7 +187,7 @@ void LinearStaticTopo::execute() {
     model->build_internal_force(
         reference_internal,
         reference_displacement,
-        model->_data->temperature.get(),
+        model->_data->state.temperature.get(),
         nullptr,
         nullptr,
         false);

@@ -113,12 +113,12 @@ TEST(NonlinearStateManager, SeparatesResetsAndCommitsMaterialState) {
     element->_model_data = model._data.get();
     model._data->elements[0] = element;
     model._data->initialize_element_enumeration();
-    EXPECT_EQ(model._data->material_state_old, nullptr);
-    EXPECT_EQ(model._data->material_state_new, nullptr);
+    EXPECT_EQ(model._data->state.material_state_old, nullptr);
+    EXPECT_EQ(model._data->state.material_state_new, nullptr);
     model.step_begin();
 
-    auto enumerated_state_old = model._data->material_state_old;
-    auto enumerated_state_new = model._data->material_state_new;
+    auto enumerated_state_old = model._data->state.material_state_old;
+    auto enumerated_state_new = model._data->state.material_state_new;
 
     model::Field::Ptr committed_state;
     model::Field::Ptr trial_state;
@@ -126,21 +126,21 @@ TEST(NonlinearStateManager, SeparatesResetsAndCommitsMaterialState) {
     {
         loadcase::tools::NonlinearStateManager state(model);
 
-        ASSERT_NE(model._data->material_state_old, nullptr);
-        ASSERT_NE(model._data->material_state_new, nullptr);
-        EXPECT_NE(model._data->material_state_old, model._data->material_state_new);
-        EXPECT_EQ(model._data->material_state_old, enumerated_state_old);
-        EXPECT_EQ(model._data->material_state_new, enumerated_state_new);
+        ASSERT_NE(model._data->state.material_state_old, nullptr);
+        ASSERT_NE(model._data->state.material_state_new, nullptr);
+        EXPECT_NE(model._data->state.material_state_old, model._data->state.material_state_new);
+        EXPECT_EQ(model._data->state.material_state_old, enumerated_state_old);
+        EXPECT_EQ(model._data->state.material_state_new, enumerated_state_new);
         // four material points with three state values each, one value per row
-        EXPECT_EQ(model._data->material_state_old->domain, model::FieldDomain::ELEMENT_MP);
-        EXPECT_EQ(model._data->material_state_old->rows(), 12);
-        EXPECT_EQ(model._data->material_state_old->components(), 1);
-        EXPECT_EQ(model._data->material_state_old->layout(), model._data->material_state_new->layout());
+        EXPECT_EQ(model._data->state.material_state_old->domain, model::FieldDomain::ELEMENT_MP);
+        EXPECT_EQ(model._data->state.material_state_old->rows(), 12);
+        EXPECT_EQ(model._data->state.material_state_old->components(), 1);
+        EXPECT_EQ(model._data->state.material_state_old->layout(), model._data->state.material_state_new->layout());
 
         for (Index ip = 0; ip < 2; ++ip) {
             for (Index mp = 0; mp < 2; ++mp) {
-                const Precision* old_values = element->material_state(*model._data->material_state_old, ip, mp);
-                const Precision* new_values = element->material_state(*model._data->material_state_new, ip, mp);
+                const Precision* old_values = element->material_state(*model._data->state.material_state_old, ip, mp);
+                const Precision* new_values = element->material_state(*model._data->state.material_state_new, ip, mp);
                 EXPECT_EQ(old_values[0], Precision(1));
                 EXPECT_EQ(old_values[1], Precision(2));
                 EXPECT_EQ(old_values[2], Precision(3));
@@ -150,8 +150,8 @@ TEST(NonlinearStateManager, SeparatesResetsAndCommitsMaterialState) {
             }
         }
 
-        const Precision* old_state = element->material_state(*model._data->material_state_old, 1, 0);
-        Precision*       new_state = element->material_state(*model._data->material_state_new, 1, 0);
+        const Precision* old_state = element->material_state(*model._data->state.material_state_old, 1, 0);
+        Precision*       new_state = element->material_state(*model._data->state.material_state_new, 1, 0);
         EXPECT_EQ(old_state[1], Precision(2));
         EXPECT_EQ(new_state[1], Precision(2));
 
@@ -163,24 +163,24 @@ TEST(NonlinearStateManager, SeparatesResetsAndCommitsMaterialState) {
         };
 
         state.reset_material_state();
-        EXPECT_EQ(value(model._data->material_state_new), Precision(2));
+        EXPECT_EQ(value(model._data->state.material_state_new), Precision(2));
 
-        value(model._data->material_state_new) = Precision(7);
+        value(model._data->state.material_state_new) = Precision(7);
         state.commit_material_state();
-        EXPECT_EQ(value(model._data->material_state_old), Precision(7));
-        EXPECT_EQ(value(model._data->material_state_new), Precision(7));
+        EXPECT_EQ(value(model._data->state.material_state_old), Precision(7));
+        EXPECT_EQ(value(model._data->state.material_state_new), Precision(7));
 
-        value(model._data->material_state_new) = Precision(42);
+        value(model._data->state.material_state_new) = Precision(42);
         state.reset_material_state();
-        EXPECT_EQ(value(model._data->material_state_old), Precision(7));
-        EXPECT_EQ(value(model._data->material_state_new), Precision(7));
+        EXPECT_EQ(value(model._data->state.material_state_old), Precision(7));
+        EXPECT_EQ(value(model._data->state.material_state_new), Precision(7));
 
-        committed_state = model._data->material_state_old;
-        trial_state     = model._data->material_state_new;
+        committed_state = model._data->state.material_state_old;
+        trial_state     = model._data->state.material_state_new;
     }
 
-    EXPECT_EQ(model._data->material_state_old, committed_state);
-    EXPECT_EQ(model._data->material_state_new, trial_state);
+    EXPECT_EQ(model._data->state.material_state_old, committed_state);
+    EXPECT_EQ(model._data->state.material_state_new, trial_state);
 }
 
 TEST(NonlinearStateManager, KeepsInitializedStateForStatelessMaterials) {
@@ -198,23 +198,23 @@ TEST(NonlinearStateManager, KeepsInitializedStateForStatelessMaterials) {
     element->_model_data = model._data.get();
     model._data->elements[0] = element;
     model._data->initialize_element_enumeration();
-    EXPECT_EQ(model._data->material_state_old, nullptr);
-    EXPECT_EQ(model._data->material_state_new, nullptr);
+    EXPECT_EQ(model._data->state.material_state_old, nullptr);
+    EXPECT_EQ(model._data->state.material_state_new, nullptr);
     model.step_begin();
 
-    auto enumerated_state_old = model._data->material_state_old;
-    auto enumerated_state_new = model._data->material_state_new;
+    auto enumerated_state_old = model._data->state.material_state_old;
+    auto enumerated_state_new = model._data->state.material_state_new;
     ASSERT_NE(enumerated_state_old, nullptr);
     ASSERT_NE(enumerated_state_new, nullptr);
 
     {
         loadcase::tools::NonlinearStateManager state(model);
-        EXPECT_EQ(model._data->material_state_old, enumerated_state_old);
-        EXPECT_EQ(model._data->material_state_new, enumerated_state_new);
+        EXPECT_EQ(model._data->state.material_state_old, enumerated_state_old);
+        EXPECT_EQ(model._data->state.material_state_new, enumerated_state_new);
     }
 
-    EXPECT_EQ(model._data->material_state_old, enumerated_state_old);
-    EXPECT_EQ(model._data->material_state_new, enumerated_state_new);
+    EXPECT_EQ(model._data->state.material_state_old, enumerated_state_old);
+    EXPECT_EQ(model._data->state.material_state_new, enumerated_state_new);
 }
 
 } // namespace

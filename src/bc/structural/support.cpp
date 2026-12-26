@@ -201,15 +201,15 @@ void Support::apply(
 void Support::apply_to_node(model::ModelData& model_data, constraint::Equations& equations, Index node_id) {
     // Validate the geometric field and node identifier before evaluating a
     // potentially position-dependent local coordinate system
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "SUPPORT: positions field is not initialized");
-    logging::error(node_id >= 0 && node_id < model_data.positions->rows(),
+    logging::error(node_id >= 0 && node_id < model_data.state.positions->rows(),
         "SUPPORT: node ", node_id, " is outside the compiled node domain");
 
     // Evaluate the coordinate system at the global nodal position. The position
     // field may store generalized rows, but only the first three components are
     // geometric coordinates.
-    const Vec6 position_vec = model_data.positions->row_vec6(node_id);
+    const Vec6 position_vec = model_data.state.positions->row_vec6(node_id);
     const Vec3 position     = position_vec.head<3>();
 
     // Traverse translations first and rotations second in the common structural

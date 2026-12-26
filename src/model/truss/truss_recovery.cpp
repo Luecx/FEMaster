@@ -199,7 +199,7 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     Mat6      material_tangent = Mat6::Zero();
 
     const Precision* old_state =
-        this->material_state(*this->_model_data->material_state_old, 0);
+        this->material_state(*this->_model_data->state.material_state_old, 0);
 
     elasticity->evaluate_uniaxial_stress(
         mechanical_strain_base,
@@ -364,7 +364,7 @@ bool T3::compute_peeq(Field& peeq) {
     // T3 has one constitutive material point. Read the accumulated equivalent
     // plastic strain directly from the committed material history.
     Precision value = Precision(0);
-    const auto& state = this->_model_data->material_state_old;
+    const auto& state = this->_model_data->state.material_state_old;
 
     if (state) {
         const Precision* old_state = this->material_state(*state, 0);

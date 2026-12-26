@@ -142,10 +142,10 @@ Vec3 T3::node_position_current(Index local_node) const {
         "T3: local node index out of range in element ", this->label());
     logging::error(this->_model_data != nullptr,
         "T3: no model data assigned to element ", this->label());
-    logging::error(this->_model_data->positions != nullptr,
+    logging::error(this->_model_data->state.positions != nullptr,
         "T3: current positions field not set in model data");
 
-    return this->_model_data->positions->row_vec3(node_ids[local_node]);
+    return this->_model_data->state.positions->row_vec3(node_ids[local_node]);
 }
 
 /**

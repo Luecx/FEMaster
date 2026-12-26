@@ -186,7 +186,7 @@ void LinearBuckling::execute() {
             model->build_internal_force(
                 reference_internal,
                 reference_displacement,
-                model->_data->temperature.get(),
+                model->_data->state.temperature.get(),
                 nullptr,
                 nullptr,
                 false);
@@ -245,7 +245,7 @@ void LinearBuckling::execute() {
             return model->build_geom_stiffness_matrix(
                 system_dofs,
                 U_mat,
-                model->_data->temperature.get(),
+                model->_data->state.temperature.get(),
                 nullptr,
                 nullptr);
         },
@@ -272,7 +272,7 @@ void LinearBuckling::execute() {
         CT->initialize_dof_locations(system_dofs);
         const Precision lambda_est_raw = Timer::measure(
             [&]() { return mattools::estimate_eigenvalue_ritz(
-                A, Bneg, *model->_data->positions, *CT); },
+                A, Bneg, *model->_data->state.positions, *CT); },
             "estimating initial raw lambda (quadratic Ritz)"
         );
         logging::info(true, "Raw quadratic Ritz estimate = ",

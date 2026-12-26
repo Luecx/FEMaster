@@ -96,9 +96,9 @@ static bool add_if_available(Equation& equation,
 Equations Rbm::get_equations(model::SystemDofs& system_nodal_dofs, model::ModelData& model_data) const {
     Equations eqs;
 
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "RBM: positions field not set in model data");
-    const auto& X = *model_data.positions;
+    const auto& X = *model_data.state.positions;
 
     // Collect candidate nodes from all elements in the region.
     std::vector<Index> ids = collect_nodes(*this, model_data);

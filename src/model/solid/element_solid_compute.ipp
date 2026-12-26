@@ -152,7 +152,7 @@ void SolidElement<N>::compute_stress_strain(
     for (Index ip = 0; ip < scheme.count(); ++ip) {
         const auto point = scheme.get_point(ip);
 
-        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
+        const Precision* old_state = this->material_state(*this->_model_data->state.material_state_old, ip);
 
         // Recover finite kinematics at the exact state or at the affine expansion point
         Precision det0;
@@ -253,7 +253,7 @@ bool SolidElement<N>::compute_peeq(Field& peeq) {
     if (!j2) return false;
 
     // A J2 material without allocated history is still virgin.
-    const auto& state = this->_model_data->material_state_old;
+    const auto& state = this->_model_data->state.material_state_old;
     if (!state) {
         for (Index node = 0; node < N; ++node) {
             peeq_nodal(node, 0) = Precision(0);
@@ -458,8 +458,8 @@ MapMatrix SolidElement<N>::evaluate(
         // and access its constitutive history. old_state contains the previously
         // committed material variables, while new_state provides writable storage
         // for the updated state when update_state is enabled.
-        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
-        Precision*       new_state = update_state ? this->material_state(*this->_model_data->material_state_new, ip) : nullptr;
+        const Precision* old_state = this->material_state(*this->_model_data->state.material_state_old, ip);
+        Precision*       new_state = update_state ? this->material_state(*this->_model_data->state.material_state_new, ip) : nullptr;
 
         // Evaluate the constitutive response at the current integration point.
         // stress stores the second Piola-Kirchhoff stress S associated with the
@@ -746,7 +746,7 @@ void SolidElement<N>::compute_compliance_angle_derivative(Field& displacement, F
         // Evaluate transformation derivatives at the physical reference point
         // from committed material history without producing a trial state.
         const Vec3 position_reference = this->interpolate<D>(reference_coords, point.r, point.s, point.t);
-        const Precision* old_state    = this->material_state(*this->_model_data->material_state_old, n);
+        const Precision* old_state    = this->material_state(*this->_model_data->state.material_state_old, n);
 
         const auto tangent_derivatives = get_section()->tangent_rotation_derivatives(
             position_reference,

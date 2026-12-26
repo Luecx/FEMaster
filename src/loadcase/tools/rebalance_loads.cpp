@@ -107,10 +107,10 @@ void rebalance_loads(model::ModelData& model_data, model::Field& global_load_mat
 
     // Validate the model fields required for the resultant and center-of-gravity
     // calculations
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "RigidBodyRebalancing: positions not initialized");
 
-    auto& positions = *model_data.positions;
+    auto& positions = *model_data.state.positions;
 
     logging::error(global_load_mat.rows() == positions.rows(),
         "RigidBodyRebalancing: global_load_mat.rows != positions.rows (", global_load_mat.rows(), " vs ", positions.rows(), ")");

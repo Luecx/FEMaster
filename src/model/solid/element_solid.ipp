@@ -108,11 +108,11 @@ template<Index N>
 auto SolidElement<N>::node_coords_current() -> StaticMatrix<N, D> {
     logging::error(this->_model_data != nullptr,
         "no model data assigned to element ", this->label());
-    logging::error(this->_model_data->positions != nullptr,
+    logging::error(this->_model_data->state.positions != nullptr,
         "current positions field not set in model data");
 
     // Gather global positions in the element interpolation order
-    const auto& positions = *this->_model_data->positions;
+    const auto& positions = *this->_model_data->state.positions;
     StaticMatrix<N, D> coords {};
 
     for (Index i = 0; i < N; ++i) {

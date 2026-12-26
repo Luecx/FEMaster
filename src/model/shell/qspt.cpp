@@ -51,9 +51,9 @@ const math::quadrature::Quadrature& QSPT::integration_scheme() const {
 Precision QSPT::volume() {
     logging::error(this->_model_data != nullptr,
         "no model data assigned to element ", this->label());
-    logging::error(this->_model_data->positions != nullptr,
+    logging::error(this->_model_data->state.positions != nullptr,
         "positions field not set in model data");
-    return this->get_section()->thickness_ * geometry.area(*this->_model_data->positions);
+    return this->get_section()->thickness_ * geometry.area(*this->_model_data->state.positions);
 }
 
 QSPT::GeometryData QSPT::geometry_data() {
@@ -163,7 +163,7 @@ Precision QSPT::effective_shear_modulus() {
     ShellStressResultants  zero_resultants;
     Mat8                   tangent;
 
-    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[0];
+    const ConstFieldView old_state = this->_model_data->state.material_state_old->view(this->field_entry)[0];
     this->get_section()->evaluate(
         center,
         shell_basis,

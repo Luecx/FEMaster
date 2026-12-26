@@ -76,9 +76,9 @@ void FRTShell<N>::compute_material_resultants(EvaluationData& data) const {
 
         // Always read the committed through-thickness history. Only the physical
         // nonlinear tangent is allowed to write the corresponding trial state.
-        const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
+        const ConstFieldView old_state = this->_model_data->state.material_state_old->view(this->field_entry)[ip];
         const FieldView      new_state = data.write_material_state
-            ? this->_model_data->material_state_new->view(this->field_entry)[ip]
+            ? this->_model_data->state.material_state_new->view(this->field_entry)[ip]
             : FieldView{};
 
         // Supply the same pointwise global basis used by the strain transformation.
@@ -673,7 +673,7 @@ MapMatrix FRTShell<N>::evaluate(
                 thermal_strain_at(target_temperature, point.r, point.s);
             strain_values -= thermal_generalized_strain(point, free);
 
-            const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
+            const ConstFieldView old_state = this->_model_data->state.material_state_old->view(this->field_entry)[ip];
 
             ShellStressResultants resultants;
             Mat8 discarded_tangent;

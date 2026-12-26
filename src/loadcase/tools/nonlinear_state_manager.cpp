@@ -44,15 +44,15 @@ namespace tools {
 NonlinearStateManager::NonlinearStateManager(model::Model& model)
     : model_(model) {
     // Reuse the two fields initialized before element step caches are built.
-    logging::error(model_._data->material_state_old != nullptr,
+    logging::error(model_._data->state.material_state_old != nullptr,
         "Nonlinear material input state is not initialized");
-    logging::error(model_._data->material_state_new != nullptr,
+    logging::error(model_._data->state.material_state_new != nullptr,
         "Nonlinear material output state is not initialized");
-    logging::error(model_._data->material_state_old != model_._data->material_state_new,
+    logging::error(model_._data->state.material_state_old != model_._data->state.material_state_new,
         "Nonlinear material input and output states must use separate storage");
 
     // stateless models own no state values and need no transitions
-    has_material_state_ = model_._data->material_state_old->rows() > 0;
+    has_material_state_ = model_._data->state.material_state_old->rows() > 0;
 
     reset_material_state();
 }
@@ -67,7 +67,7 @@ NonlinearStateManager::NonlinearStateManager(model::Model& model)
 void NonlinearStateManager::reset_material_state() {
     if (!has_material_state_) return;
 
-    model_._data->material_state_new->values = model_._data->material_state_old->values;
+    model_._data->state.material_state_new->values = model_._data->state.material_state_old->values;
     name_material_states();
 }
 
@@ -81,8 +81,8 @@ void NonlinearStateManager::reset_material_state() {
 void NonlinearStateManager::commit_material_state() {
     if (!has_material_state_) return;
 
-    std::swap(model_._data->material_state_old, model_._data->material_state_new);
-    model_._data->material_state_new->values = model_._data->material_state_old->values;
+    std::swap(model_._data->state.material_state_old, model_._data->state.material_state_new);
+    model_._data->state.material_state_new->values = model_._data->state.material_state_old->values;
     name_material_states();
 }
 
@@ -159,8 +159,8 @@ bool NonlinearStateManager::update_contact_active_set() {
  * after their pointers have been swapped by a material-state commit.
  */
 void NonlinearStateManager::name_material_states() {
-    model_._data->material_state_old->name = "MATERIAL_STATE_OLD";
-    model_._data->material_state_new->name = "MATERIAL_STATE_NEW";
+    model_._data->state.material_state_old->name = "MATERIAL_STATE_OLD";
+    model_._data->state.material_state_new->name = "MATERIAL_STATE_NEW";
 }
 
 } // namespace tools

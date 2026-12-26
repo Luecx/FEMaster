@@ -81,7 +81,7 @@ void PLoad::apply(
         "PLOAD: target surface region is not initialized");
     logging::error(std::isfinite(pressure_),
         "PLOAD: pressure must be finite");
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "PLOAD: current positions field is not initialized");
     logging::error(model_data.positions_reference != nullptr,
         "PLOAD: reference positions field is not initialized");
@@ -94,7 +94,7 @@ void PLoad::apply(
 
     // Dead pressure acts on the reference surface, follower pressure follows
     // the normal and area of the current surface
-    const auto&  positions = follower_ ? *model_data.positions : *model_data.positions_reference;
+    const auto&  positions = follower_ ? *model_data.state.positions : *model_data.positions_reference;
     TripletList* tangent   = follower_ ? load_tangent : nullptr;
 
     // Element-local force vector and load tangent, reused for every surface

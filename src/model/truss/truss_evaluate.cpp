@@ -241,8 +241,8 @@ MapMatrix T3::evaluate(
     // T3 owns one constitutive material point. Every evaluation reads the
     // committed state. Trial history is writable only for an explicitly
     // requested exact state update.
-    const Precision* old_state = this->material_state(*this->_model_data->material_state_old, 0);
-    Precision*       new_state = update_state ? this->material_state(*this->_model_data->material_state_new, 0) : nullptr;
+    const Precision* old_state = this->material_state(*this->_model_data->state.material_state_old, 0);
+    Precision*       new_state = update_state ? this->material_state(*this->_model_data->state.material_state_new, 0) : nullptr;
 
     // -----------------------------------------------------------------------------
     // exact strain and material response at u0

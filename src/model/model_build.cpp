@@ -228,10 +228,10 @@ void Model::build_shell_element_normals(Precision equalize_angle_degrees) {
  * @return Node-by-six numbering of the unconstrained system DOFs.
  */
 SystemDofs Model::build_structural_dofs() {
-    logging::error(_data->positions != nullptr,
+    logging::error(_data->state.positions != nullptr,
         "Model: POSITION field is not initialized");
 
-    SystemDofs system_dofs{_data->positions->rows(), 6};
+    SystemDofs system_dofs{_data->state.positions->rows(), 6};
 
     // Activate generalized DOFs used by regular compiled elements
     for (auto& element : _data->elements) {

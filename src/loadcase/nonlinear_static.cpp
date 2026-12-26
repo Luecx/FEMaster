@@ -126,7 +126,7 @@ void NonlinearStatic::validate() const {
         "NONLINEARSTATIC supports only NULLSPACE and ELIMINATION constraints");
     logging::error(method == solver::DIRECT,
         "NONLINEARSTATIC currently supports only DIRECT solver method");
-    logging::error(model->_data->positions != nullptr,
+    logging::error(model->_data->state.positions != nullptr,
         "NonlinearStatic: positions field not initialized");
     logging::error(model->_data->positions_reference != nullptr,
         "NonlinearStatic: positions_reference field not initialized");
@@ -193,12 +193,12 @@ void NonlinearStatic::execute() {
     // evaluation; only structural loads follow the incremental load factor.
     model::Field* step_temperature = model->_data->temperature_target
         ? model->_data->temperature_target.get()
-        : model->_data->temperature.get();
+        : model->_data->state.temperature.get();
 
     // The temperature jump is not parameterized by the Riks load factor.
     // Allow Riks only when the prescribed field equals the carried base.
     if (control == NonlinearControl::ArcLength) {
-        const model::Field* base_temperature = model->_data->temperature.get();
+        const model::Field* base_temperature = model->_data->state.temperature.get();
         bool changed = (step_temperature == nullptr) != (base_temperature == nullptr);
         if (!changed && step_temperature) {
             for (Index i = 0; i < step_temperature->rows(); ++i) {
@@ -575,7 +575,7 @@ void NonlinearStatic::execute() {
         // A temperature jump can drive Newton even when the mechanical load
         // increment is zero. Retain the starting residual as the normalization
         // scale so its relative force residual remains finite.
-        if (step_temperature != model->_data->temperature.get()) {
+        if (step_temperature != model->_data->state.temperature.get()) {
             fixed_temperature_force = std::max(
                 fixed_temperature_force,
                 accepted_residual.lpNorm<Eigen::Infinity>());

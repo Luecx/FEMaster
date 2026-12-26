@@ -140,7 +140,7 @@ void register_thermal_conditions(fem::io::dsl::Registry& registry, Parser& parse
             if (keys.raw("OP") == "NEW") {
                 auto& data = *parser.model()._data;
                 const auto& base = active->resume
-                    ? data.temperature : data.temperature_reference;
+                    ? data.state.temperature : data.temperature_reference;
                 data.temperature_target = base
                     ? std::make_shared<model::Field>(*base) : nullptr;
             }

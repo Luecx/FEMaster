@@ -78,7 +78,7 @@ void CLoad::apply(
     // Validate the definition and the configuration required by the flag
     logging::error(region_ != nullptr,
         "CLOAD: target node region is not initialized");
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "CLOAD: current positions field is not initialized");
     logging::error(model_data.positions_reference != nullptr,
         "CLOAD: reference positions field is not initialized");
@@ -95,7 +95,7 @@ void CLoad::apply(
     if (values.isZero()) return;
 
     // Dead loads use the reference basis, follower loads the current one
-    const auto& positions = follower_ ? *model_data.positions : *model_data.positions_reference;
+    const auto& positions = follower_ ? *model_data.state.positions : *model_data.positions_reference;
 
     // Translational force and nodal moment blocks of the generalized load
     const Vec3 force  = values.head<3>();

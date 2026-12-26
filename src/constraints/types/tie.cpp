@@ -107,12 +107,12 @@ static std::vector<Index> collect_slave_nodes(const model::NodeRegion::Ptr&    s
 Equations Tie::get_surface_surface_equations(model::SystemDofs& system_nodal_dofs, model::ModelData& model_data) {
     logging::error(!adjust,
         "TIE: ADJUST is not supported for surface-surface mortar");
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "TIE: positions field not set in model data");
 
     constexpr Precision tolerance   = Precision(1e-12);
 
-    auto&               node_coords = *model_data.positions;
+    auto&               node_coords = *model_data.state.positions;
     auto&               surfaces    = model_data.surfaces;
 
     struct MasterPatch {
@@ -531,14 +531,14 @@ void Tie::adjust_geometry(model::ModelData& model_data) {
  * @copydoc Tie::get_equations
  */
 Equations Tie::get_equations(model::SystemDofs* system_nodal_dofs, model::ModelData& model_data) {
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "positions field not set in model data");
     if (adjust && system_nodal_dofs == nullptr) {
         logging::error(model_data.positions_reference != nullptr,
             "reference positions field not set in model data");
     }
 
-    auto&     node_coords = *model_data.positions;
+    auto&     node_coords = *model_data.state.positions;
     auto&     surfaces    = model_data.surfaces;
     auto&     lines       = model_data.lines;
 

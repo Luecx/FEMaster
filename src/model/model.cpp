@@ -71,7 +71,7 @@ Index parse_local_id(const std::string& source, const char* entity) {
  * reference coordinates; rotations are stored directly.
  */
 Field Model::get_displacement() const {
-    Field displacement = *_data->positions;
+    Field displacement = *_data->state.positions;
     displacement.name = "DISPLACEMENT";
     const auto& reference = *_data->positions_reference;
 
@@ -89,7 +89,7 @@ Field Model::get_displacement() const {
  * Reference geometry and field identity remain unchanged.
  */
 void Model::set_displacement(const Field& displacement) {
-    auto& current         = *_data->positions;
+    auto& current         = *_data->state.positions;
     const auto& reference = *_data->positions_reference;
 
     for (Index node = 0; node < current.rows(); ++node) {
@@ -106,7 +106,7 @@ void Model::set_displacement(const Field& displacement) {
  * Restores the reference configuration without replacing the position field.
  */
 void Model::reset_displacement() {
-    _data->positions->values = _data->positions_reference->values;
+    _data->state.positions->values = _data->positions_reference->values;
 }
 
 /**
@@ -135,19 +135,19 @@ void Model::step_begin() {
     // exactly the values of its elastic law.
     const FieldLayout::Ptr state_layout = material_state_layout();
 
-    if (!_data->material_state_old) {
-        _data->material_state_old = std::make_shared<Field>(
+    if (!_data->state.material_state_old) {
+        _data->state.material_state_old = std::make_shared<Field>(
             "MATERIAL_STATE_OLD", FieldDomain::ELEMENT_MP, state_layout, 1);
-        _data->material_state_new = std::make_shared<Field>(
+        _data->state.material_state_new = std::make_shared<Field>(
             "MATERIAL_STATE_NEW", FieldDomain::ELEMENT_MP, state_layout, 1);
 
-        initialize_material_state(*_data->material_state_old);
-        _data->material_state_new->values = _data->material_state_old->values;
+        initialize_material_state(*_data->state.material_state_old);
+        _data->state.material_state_new->values = _data->state.material_state_old->values;
     } else {
-        logging::error(_data->material_state_new != nullptr
-                    && _data->material_state_old != _data->material_state_new,
+        logging::error(_data->state.material_state_new != nullptr
+                    && _data->state.material_state_old != _data->state.material_state_new,
             "Model: material history requires separate old and new states");
-        logging::error(*_data->material_state_old->layout() == *state_layout,
+        logging::error(*_data->state.material_state_old->layout() == *state_layout,
             "Model: material history is incompatible with the current mesh or material");
     }
 
@@ -427,7 +427,7 @@ std::ostream& operator<<(std::ostream& ostream, const Model& model) {
     };
 
     // Use the compiled position field as the authoritative dense node count
-    const Index node_count = model_data.positions ? model_data.positions->rows() : Index(0);
+    const Index node_count = model_data.state.positions ? model_data.state.positions->rows() : Index(0);
 
     // Write a compact and side-effect-free summary with aligned labels
     ostream << "compiled  = " << (model_data.compiled ? "true" : "false") << '\n';

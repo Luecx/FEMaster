@@ -116,9 +116,9 @@ struct ShellElement : StructuralElement {
     StaticMatrix<N, 3> node_coords_global() {
         logging::error(this->_model_data != nullptr,
             "no model data assigned to element ", this->label());
-        logging::error(this->_model_data->positions != nullptr,
+        logging::error(this->_model_data->state.positions != nullptr,
             "positions field not set in model data");
-        const auto& positions = *this->_model_data->positions;
+        const auto& positions = *this->_model_data->state.positions;
         StaticMatrix<N, 3> res {};
         for (Index i = 0; i < N; i++) {
             const Index row = static_cast<Index>(this->node_ids[i]);

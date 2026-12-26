@@ -269,9 +269,9 @@ void Parser::process_deck(const io::dsl::Deck&                  deck,
 
     // Snapshot the parsed initial temperature independently of named FIELD
     // storage: RESUME=NO must recover it even after subsequent step commits.
-    if (model_->_data->temperature) {
+    if (model_->_data->state.temperature) {
         model_->_data->temperature_reference =
-            std::make_shared<model::Field>(*model_->_data->temperature);
+            std::make_shared<model::Field>(*model_->_data->state.temperature);
     }
 
     // Apply initial tie adjustments before geometry-derived reference fields are completed.
@@ -511,7 +511,7 @@ void Parser::begin_loadcase(loadcase::LoadCase::Ptr loadcase) {
     // execute. A fresh step starts from the original reference on RESUME=NO.
     auto& data = *model_->_data;
     const auto& temperature_base = loadcase->resume
-        ? data.temperature : data.temperature_reference;
+        ? data.state.temperature : data.temperature_reference;
     data.temperature_target = temperature_base
         ? std::make_shared<model::Field>(*temperature_base) : nullptr;
 
@@ -650,7 +650,7 @@ void Parser::end_loadcase() {
         last_committed_static_nonlinear_ = global_config.datacheck_only &&
                                            analysis_type == "NONLINEARSTATIC";
     }
-    model_->_data->temperature = std::move(model_->_data->temperature_target);
+    model_->_data->state.temperature = std::move(model_->_data->temperature_target);
 }
 
 /**

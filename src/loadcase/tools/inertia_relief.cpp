@@ -379,10 +379,10 @@ void apply_inertia_relief(model::ModelData& model_data,
     // Validate the model fields required by all subsequent calculations
     // ---------------------------------------------------------------------
 
-    logging::error(model_data.positions != nullptr,
+    logging::error(model_data.state.positions != nullptr,
         "InertiaRelief: positions not initialized");
 
-    auto& positions = *model_data.positions;
+    auto& positions = *model_data.state.positions;
 
     logging::error(global_load_mat.rows() == positions.rows(),
         "InertiaRelief: global_load_mat.rows != positions.rows (",

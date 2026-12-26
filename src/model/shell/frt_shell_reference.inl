@@ -485,7 +485,7 @@ typename FRTShell<N>::Mat8 FRTShell<N>::resultant_stiffness(
         }
     }
 
-    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[state_ip];
+    const ConstFieldView old_state = this->_model_data->state.material_state_old->view(this->field_entry)[state_ip];
 
     shell_section()->evaluate(reference_position(r, s), reference_basis_global(r, s), zero_strain, old_state, FieldView{}, zero_resultants, H);
 

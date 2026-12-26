@@ -140,7 +140,7 @@ C3D8R::GradientMatrix C3D8R::mean_reference_gradient(Precision& reference_volume
  * @return Mean material shear diagonal `(C44 + C55 + C66) / 3`.
  */
 Precision C3D8R::hourglass_material_scale() {
-    const Precision* old_state = this->material_state(*this->_model_data->material_state_old, 0);
+    const Precision* old_state = this->material_state(*this->_model_data->state.material_state_old, 0);
 
     const Mat6 material_tangent = material_tangent_reference(
         Precision(0), Precision(0), Precision(0), old_state, nullptr);

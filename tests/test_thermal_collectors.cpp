@@ -130,8 +130,8 @@ BC,MIXED
         io::reader::Parser parser;
         ASSERT_NO_THROW(parser.run(deck.input, deck.output));
         const auto& model = parser.model();
-        ASSERT_NE(model._data->temperature, nullptr);
-        const auto& temperature = *model._data->temperature;
+        ASSERT_NE(model._data->state.temperature, nullptr);
+        const auto& temperature = *model._data->state.temperature;
         for (const auto node : *model.resolve_node_region("BOTTOM")) {
             EXPECT_NEAR(temperature(node, 0), 300, tol);
         }
