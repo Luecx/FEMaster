@@ -68,48 +68,6 @@ void transform_in_plane_rows(
 } // namespace
 
 /**
- * Collects the current global nodal positions and total rotation vectors.
- *
- * The model POSITION field stores six values per shell node in the order
- * `[x, y, z, rx, ry, rz]` for the current nonlinear configuration.
- *
- * @return Matrix containing one current six-component nodal state per row.
- */
-template<Index N>
-typename FRTShell<N>::MatN6 FRTShell<N>::node_coords_current_6() const {
-    logging::error(this->_model_data            != nullptr,
-                   "FRTShell: no model data assigned to element ", this->label());
-    logging::error(this->_model_data->positions != nullptr,
-                   "FRTShell: POSITION field is not set");
-
-    const auto& positions = *this->_model_data->positions;
-    MatN6      values;
-
-    // Gather the element rows once in local nodal ordering
-    for (Index node = 0; node < num_nodes; ++node) {
-        values.row(node) = positions.row_vec6(this->node_ids[node]).transpose();
-    }
-
-    return values;
-}
-
-/**
- * Constructs the undeformed nodal state used by linear shell evaluation.
- *
- * @return Reference positions and directors with zero total rotations.
- */
-template<Index N>
-typename FRTShell<N>::CurrentState FRTShell<N>::reference_state() const {
-    const auto& ref = reference_data();
-
-    CurrentState state;
-    state.x = ref.X;
-    state.d = ref.d0;
-    state.theta.setZero();
-    return state;
-}
-
-/**
  * Constructs a trial shell state from the reference geometry and a supplied
  * nodal displacement field.
  *
@@ -507,10 +465,10 @@ void FRTShell<N>::transform_strain_to_local(
  * point and tying-point data stay in one topology-specific `thread_local`
  * workspace and never leave the element evaluation.
  *
- * `write_material_state` controls the only persistent side effect of this
- * preparation path. It is false for linear stiffness, geometric stiffness and
- * result recovery. The physical nonlinear tangent sets it true so every shell
- * section evaluates from committed history into the persistent trial state.
+ * `new_material` is the only persistent output of this preparation path. It is
+ * empty for linear stiffness, geometric stiffness and result recovery. The
+ * physical nonlinear evaluation supplies it so every shell section integrates
+ * from the previous history into the updated history.
  *
  * Depending on the requested quantities, the function performs the following
  * steps:
@@ -526,22 +484,25 @@ void FRTShell<N>::transform_strain_to_local(
  *  8. Evaluate generalized stress resultants locally when requested.
  *
  * @param state Current or trial nodal shell state.
+ * @param temperature Nodal temperature of this state, null if stress-free.
+ * @param old_material Material history of this element.
  * @param with_strain Request generalized strain values.
  * @param with_B Request first generalized strain derivatives.
  * @param with_G Request second rotation derivatives for the geometric tangent.
  * @param with_resultants Request generalized shell stress resultants.
- * @param write_material_state Allow the constitutive call to write trial state.
+ * @param new_material Rows for the updated history, empty if it is not written.
  * @return Non-owning view of all quantities prepared in the active workspace.
  */
 template<Index N>
 typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
     const CurrentState& state,
     const Field*        temperature,
+    ConstFieldView      old_material,
     bool                with_strain,
     bool                with_B,
     bool                with_G,
     bool                with_resultants,
-    bool                write_material_state
+    FieldView           new_material
 ) const {
     // First derivatives and resultants both depend on the generalized strain at
     // the same current/trial configuration.
@@ -580,7 +541,8 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
     data.with_B               = with_B;
     data.with_G               = with_G;
     data.with_resultants     = with_resultants;
-    data.write_material_state = write_material_state;
+    data.old_material         = old_material;
+    data.new_material         = new_material;
     data.state                = state;
     data.temperature          = temperature;
 
@@ -620,7 +582,7 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
 
     // Initialize the configuration-independent drilling modulus once for every
     // element. This is an auxiliary zero-strain tangent query and must never
-    // overwrite the physical trial material state.
+    // write a material history.
     if (with_B) {
         std::call_once(ref.drill_stiffness_once, [&]() {
             using Component = ShellGeneralizedStrain::Component;
@@ -633,7 +595,7 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
                 Mat8                   H0;
                 Mat3                   basis = point.basis;
 
-                const ConstFieldView old_material_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
+                const ConstFieldView old_material_state = old_material[ip];
 
                 shell_section()->evaluate(reference_position(point.r, point.s), basis, zero_strain, old_material_state, FieldView{}, zero_resultants, H0);
 
@@ -654,7 +616,7 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
         for (Index ip = 0; ip < num_ip; ++ip) {
             const Index           id    = ip;
             const ReferencePoint& point = ref.ip_points[id];
-            data.ip_tangent[id] = resultant_stiffness(point.r, point.s);
+            data.ip_tangent[id] = resultant_stiffness(point.r, point.s, old_material);
         }
     }
 
@@ -699,8 +661,8 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
     }
 
     // Generalized resultants are always evaluated locally from the supplied
-    // nodal state. The section call itself decides whether trial history may be
-    // written from data.write_material_state.
+    // nodal state. The updated history is written only if
+    // data.new_material is supplied.
     if (with_resultants) {
         compute_material_resultants(data);
     }

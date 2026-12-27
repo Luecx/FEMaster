@@ -71,7 +71,11 @@ void check_uniform_thermal_load(
     }
 
     model.compile();
-    model.step_begin();
+
+    // Reference state with zero displacement at the stress-free temperature
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, static_cast<Index>(N), 6);
+    model.step_begin(state);
 
     auto* element = model._data->elements[0]->as<Shell>();
     ASSERT_NE(element, nullptr);
@@ -85,23 +89,14 @@ void check_uniform_thermal_load(
 
     model._data->temperature = temperature;
 
-    model::Field reference_displacement{
-        "REFERENCE_DISPLACEMENT",
-        model::FieldDomain::NODE,
-        static_cast<Index>(N),
-        6
-    };
-    reference_displacement.set_zero();
+    // Zero displacement at the prescribed temperature
+    model::State heated;
+    heated.displacement = state.displacement;
+    heated.temperature  = temperature;
 
     model::Field element_internal = model._data->create_field_(
         "REFERENCE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
-    model.build_internal_force(
-        element_internal,
-        reference_displacement,
-        temperature.get(),
-        nullptr,
-        nullptr,
-        false);
+    model.build_internal_force(element_internal, state, state, heated);
     model::Field reference_internal = element_internal.nodal_sum(*model._data);
 
     // A homogeneous thermal free-expansion displacement produces exactly the
@@ -109,11 +104,7 @@ void check_uniform_thermal_load(
     // Comparing with K*u checks all six DOFs, correct sign, thickness factor,
     // topology-specific MITC B, and (for ABD) coupled nodal thermal moments.
     Precision matrix_storage[6 * N * 6 * N] {};
-    const DynamicMatrix K = element->evaluate(
-        matrix_storage, nullptr, nullptr,
-        nullptr, nullptr,
-        nullptr, nullptr,
-        false);
+    const DynamicMatrix K = element->evaluate(state, state, state, matrix_storage, nullptr, nullptr);
     StaticVector<6 * N> free_expansion = StaticVector<6 * N>::Zero();
     for (Index node = 0; node < static_cast<Index>(N); ++node) {
         free_expansion(6 * node + 0) = free_strain * coords[node].x();
@@ -146,9 +137,11 @@ void check_uniform_thermal_load(
             displacement(node, 2) = free_strain * coords[node].z();
         }
 
-        auto stress_strain =
-            model.compute_stress(
-                displacement, temperature.get(), nullptr, nullptr);
+        model::State target;
+        target.displacement = displacement;
+        target.temperature  = temperature;
+
+        auto stress_strain = model.compute_stress(state, state, target);
 
         const auto stress  = std::get<0>(stress_strain).nodal_avg(*model._data, "STRESS");
         const auto strain  = std::get<1>(stress_strain).nodal_avg(*model._data, "STRAIN");
@@ -170,8 +163,7 @@ void check_uniform_thermal_load(
         }
 
         const auto [forces, moments] =
-            model.compute_section_forces(
-                displacement, temperature.get(), nullptr, nullptr);
+            model.compute_section_forces(state, state, target);
         for (Index node = 0; node < static_cast<Index>(N); ++node) {
             for (Index component = 0; component < 6; ++component) {
                 EXPECT_NEAR(forces(node, component), 0.0, 1e-8)
@@ -185,20 +177,16 @@ void check_uniform_thermal_load(
 
         Precision kg_storage[6 * N * 6 * N] {};
         const DynamicMatrix Kg_free =
-            element->evaluate(
-                nullptr, kg_storage, nullptr,
-                &displacement, temperature.get(),
-                nullptr, nullptr,
-                false);
+            element->evaluate(state, state, target, nullptr, kg_storage, nullptr);
         EXPECT_LT(Kg_free.norm(), 1e-8);
 
-        displacement.set_zero();
+        target.displacement.set_zero();
 
         // Fully restrained planar expansion has equal biaxial compression:
         // sigma_x = sigma_y = -E * alpha * DeltaT / (1 - nu).
         if (planar_xy) {
             const auto restrained =
-                model.compute_stress(displacement);
+                model.compute_stress(state, state, target);
             const auto restrained_stress = std::get<0>(restrained).nodal_avg(*model._data, "STRESS");
             for (Index node = 0; node < static_cast<Index>(N); ++node) {
                 EXPECT_NEAR(restrained_stress(node, 0), -1000.0 * free_strain / 0.75, 1e-8);
@@ -210,7 +198,7 @@ void check_uniform_thermal_load(
         }
 
         const DynamicMatrix Kg_restrained =
-            element->evaluate(nullptr, kg_storage, nullptr, &displacement, nullptr, false);
+            element->evaluate(state, state, target, nullptr, kg_storage, nullptr);
         EXPECT_GT(Kg_restrained.norm(), 1e-6);
     }
 
@@ -218,13 +206,7 @@ void check_uniform_thermal_load(
     for (Index node = 0; node < static_cast<Index>(N); ++node) {
         (*temperature)(node, 0) = material->get_thermal_zero_temperature();
     }
-    model.build_internal_force(
-        element_internal,
-        reference_displacement,
-        temperature.get(),
-        nullptr,
-        nullptr,
-        false);
+    model.build_internal_force(element_internal, state, state, heated);
     reference_internal = element_internal.nodal_sum(*model._data);
     for (Index node = 0; node < static_cast<Index>(N); ++node) {
         for (Index dof = 0; dof < 6; ++dof) {
@@ -260,11 +242,9 @@ TEST(ShellPlasticity, PeeqUsesThicknessMaximumBeforeExtrapolation) {
     auto* shell = model._data->elements[0]->as<model::FRTShellS4>();
     ASSERT_NE(shell, nullptr);
 
-    // Allocate committed state on the J2 layout and initialize every shell material point
-    model._data->material_state_old = std::make_shared<model::Field>(
-        "MATERIAL_STATE_OLD", model::FieldDomain::ELEMENT_MP, model.material_state_layout(), 1
-    );
-    model.initialize_material_state(*model._data->material_state_old);
+    // Initialize the history of every shell material point on the J2 layout
+    model::State state;
+    model.step_begin(state);
 
     const RowMatrix ip_rst = shell->stress_strain_ip_rst();
 
@@ -277,17 +257,17 @@ TEST(ShellPlasticity, PeeqUsesThicknessMaximumBeforeExtrapolation) {
                                  + Precision(0.04) * s + Precision(0.02) * r * s;
 
         for (Index mp = 0; mp < shell->num_mp_per_ip(); ++mp) {
-            shell->material_state(*model._data->material_state_old, ip, mp)[6] =
+            shell->material_state(state.material, ip, mp)[6] =
                 expected - Precision(0.01) * static_cast<Precision>(mp + 1);
         }
 
         const Index maximum_mp = (ip + 2) % shell->num_mp_per_ip();
-        shell->material_state(*model._data->material_state_old, ip, maximum_mp)[6] = expected;
+        shell->material_state(state.material, ip, maximum_mp)[6] = expected;
     }
 
     // The shell first reduces through thickness and then extrapolates the IP
     // maxima to nodes. A bilinear source field must therefore be reproduced exactly.
-    const model::Field peeq = model.compute_peeq_nodal();
+    const model::Field peeq = model.compute_peeq_nodal(state);
     const RowMatrix nodal_rst = shell->stress_strain_nodal_rst();
 
     for (Index node = 0; node < nodal_rst.rows(); ++node) {
@@ -427,7 +407,11 @@ TEST(ShellThermal, S8PlanarLinearTemperatureGradient) {
     model.add_material(material);
     model.add_section(std::make_shared<IntegratedShellSection>(material, region, 0.2, nullptr));
     model.compile();
-    model.step_begin();
+
+    // Reference state with zero displacement at the stress-free temperature
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+    model.step_begin(state);
 
     // Match the linear temperature field with its analytical compatible motion
     constexpr Precision a = 0.001;
@@ -450,34 +434,21 @@ TEST(ShellThermal, S8PlanarLinearTemperatureGradient) {
 
     model._data->temperature = temperature;
 
-    model::Field reference_displacement{
-        "REFERENCE_DISPLACEMENT",
-        model::FieldDomain::NODE,
-        8,
-        6
-    };
-    reference_displacement.set_zero();
+    // Zero displacement at the prescribed temperature
+    model::State heated;
+    heated.displacement = state.displacement;
+    heated.temperature  = temperature;
 
     model::Field element_internal = model._data->create_field_(
         "REFERENCE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
-    model.build_internal_force(
-        element_internal,
-        reference_displacement,
-        temperature.get(),
-        nullptr,
-        nullptr,
-        false);
+    model.build_internal_force(element_internal, state, state, heated);
     model::Field reference_internal = element_internal.nodal_sum(*model._data);
 
     // Verify consistent nodal loads, including the independent drilling motion
     auto* element = model._data->elements[0]->as<model::FRTShellS8>();
     ASSERT_NE(element, nullptr);
     Precision storage[48*48]{};
-    const DynamicMatrix K = element->evaluate(
-        storage, nullptr, nullptr,
-        nullptr, nullptr,
-        nullptr, nullptr,
-        false);
+    const DynamicMatrix K = element->evaluate(state, state, state, storage, nullptr, nullptr);
     const StaticVector<48> expected = K * motion;
     for (Index node = 0; node < 8; ++node) {
         for (Index dof = 0; dof < 6; ++dof) {
@@ -486,8 +457,11 @@ TEST(ShellThermal, S8PlanarLinearTemperatureGradient) {
     }
 
     // Free compatible expansion must leave no recovered stress or prestress
-    const auto recovered = model.compute_stress(
-        displacement, temperature.get(), nullptr, nullptr);
+    model::State target;
+    target.displacement = displacement;
+    target.temperature  = temperature;
+
+    const auto recovered = model.compute_stress(state, state, target);
 
     const auto stress  = std::get<0>(recovered).nodal_avg(*model._data, "STRESS");
     for (Index node = 0; node < 8; ++node) {
@@ -496,11 +470,7 @@ TEST(ShellThermal, S8PlanarLinearTemperatureGradient) {
         }
     }
     Precision kg_storage[48*48]{};
-    const DynamicMatrix Kg = element->evaluate(
-        nullptr, kg_storage, nullptr,
-        &displacement, temperature.get(),
-        nullptr, nullptr,
-        false);
+    const DynamicMatrix Kg = element->evaluate(state, state, target, nullptr, kg_storage, nullptr);
     EXPECT_LT(Kg.norm(), 1e-8);
     model.step_end();
 }

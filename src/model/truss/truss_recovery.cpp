@@ -43,10 +43,7 @@ RowMatrix T3::stress_strain_ip_rst() {
 /**
  * Evaluates the axial strain and physical Cauchy stress at the requested state.
  *
- * The optional linearization field defines the exact base configuration u0.
- * Without one, the undeformed reference configuration is used,
- *
- *     u0 = 0.
+ * The base state defines the exact base configuration u0.
  *
  * The exact configuration at u0 is described by
  *
@@ -105,28 +102,23 @@ RowMatrix T3::stress_strain_ip_rst() {
  * The product Delta lambda Delta S is second order and is deliberately
  * omitted.
  *
- * @param displacement Requested displacement state u.
- * @param linearization Optional exact base state u0; null denotes u0 = 0.
+ * @param previous State supplying the material history.
+ * @param base Exact base state (u0,T0).
+ * @param target Requested state (u,T).
  * @return Pair containing axial strain and physical axial stress.
  */
 std::pair<Precision, Precision> T3::evaluate_axial_response(
-    const Field& target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target
 ) {
     const Vec3 X1 = node_position_reference(0);
     const Vec3 X2 = node_position_reference(1);
-    const Vec3 u1 = target_displacement.row_vec3(node_ids[0]);
-    const Vec3 u2 = target_displacement.row_vec3(node_ids[1]);
+    const Vec3 u1 = target.displacement.row_vec3(node_ids[0]);
+    const Vec3 u2 = target.displacement.row_vec3(node_ids[1]);
 
-    Vec3 u01 = Vec3::Zero();
-    Vec3 u02 = Vec3::Zero();
-
-    if (base_displacement) {
-        u01 = base_displacement->row_vec3(node_ids[0]);
-        u02 = base_displacement->row_vec3(node_ids[1]);
-    }
+    const Vec3 u01 = base.displacement.row_vec3(node_ids[0]);
+    const Vec3 u02 = base.displacement.row_vec3(node_ids[1]);
 
     const Vec3      reference_axis = X2 - X1;
     const Precision L0             = reference_axis.norm();
@@ -186,9 +178,9 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     // Only the axial component is prescribed; the uniaxial-stress reduction of
     // the material determines all lateral and shear strains.
     const GreenLagrangeStrain mechanical_strain_base(
-        Vec6((strain_base - thermal_strain(base_temperature)) * Vec6::Unit(0)));
+        Vec6((strain_base - thermal_strain(base.temperature.get())) * Vec6::Unit(0)));
     const GreenLagrangeStrain mechanical_strain_target(
-        Vec6((strain_base - thermal_strain(target_temperature)) * Vec6::Unit(0)));
+        Vec6((strain_base - thermal_strain(target.temperature.get())) * Vec6::Unit(0)));
 
     // -------------------------------------------------------------------------
     // material model evaluation
@@ -198,8 +190,7 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     PK2Stress stress_target_base;
     Mat6      material_tangent = Mat6::Zero();
 
-    const Precision* old_state =
-        this->material_state(*this->_model_data->material_state_old, 0);
+    const Precision* old_state = this->material_state(previous.material, 0);
 
     elasticity->evaluate_uniaxial_stress(
         mechanical_strain_base,
@@ -209,7 +200,7 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
         &material_tangent
     );
 
-    if (target_temperature == base_temperature) {
+    if (target.temperature == base.temperature) {
         stress_target_base = stress_base;
     } else {
         elasticity->evaluate_uniaxial_stress(
@@ -307,30 +298,23 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
  *
  * @param strain Optional local ELEMENT_IP strain view.
  * @param stress Optional local ELEMENT_IP stress view.
- * @param target_displacement Requested nodal displacement state u.
- * @param target_temperature Requested nodal temperature state T.
+ * @param previous State supplying the material history.
+ * @param base Base state (u0,T0) evaluated exactly.
+ * @param target Requested state (u,T).
  * @param zeta Unused thickness coordinate for truss elements.
- * @param base_displacement Base displacement state u0; null denotes zero.
- * @param base_temperature Base temperature state T0.
  */
 void T3::compute_stress_strain(
     FieldView    strain,
     FieldView    stress,
-    const Field& target_displacement,
-    const Field* target_temperature,
-    Precision    zeta,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target,
+    Precision    zeta
 ) {
     (void) zeta;
     this->validate_stress_views(strain, stress);
 
-    const auto [strain_value, stress_value] =
-        evaluate_axial_response(
-            target_displacement,
-            target_temperature,
-            base_displacement,
-            base_temperature);
+    const auto [strain_value, stress_value] = evaluate_axial_response(previous, base, target);
 
     // The axial strain and stress are constant over the two-node truss
     for (Index ip = 0; ip < num_ip(); ++ip) {
@@ -342,14 +326,17 @@ void T3::compute_stress_strain(
 }
 
 /**
- * Recovers accumulated equivalent plastic strain from committed J2 history.
+ * Recovers accumulated equivalent plastic strain from the J2 history of a state.
  *
  * T3 owns exactly one constitutive material point, hence PEEQ is constant over
  * the element and is copied to both element-nodal output rows. No constitutive
- * reevaluation is necessary: the accepted scalar history variable is read
- * directly from material_state_old.
+ * reevaluation is necessary: the scalar history variable is read directly.
+ *
+ * @param peeq Scalar ELEMENT_NODAL output field.
+ * @param state State supplying the material history.
+ * @return True when the truss material uses J2 plasticity.
  */
-bool T3::compute_peeq(Field& peeq) {
+bool T3::compute_peeq(Field& peeq, const State& state) {
     logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components() == 1,
         "T3: PEEQ recovery requires scalar ELEMENT_NODAL output");
 
@@ -362,14 +349,8 @@ bool T3::compute_peeq(Field& peeq) {
     if (!j2) return false;
 
     // T3 has one constitutive material point. Read the accumulated equivalent
-    // plastic strain directly from the committed material history.
-    Precision value = Precision(0);
-    const auto& state = this->_model_data->material_state_old;
-
-    if (state) {
-        const Precision* old_state = this->material_state(*state, 0);
-        value = j2->equivalent_plastic_strain(old_state);
-    }
+    // plastic strain directly from the material history.
+    const Precision value = j2->equivalent_plastic_strain(this->material_state(state.material, 0));
 
     // The material-point value is constant over the truss and is therefore
     // written to both element-nodal result rows.
@@ -388,19 +369,19 @@ bool T3::compute_peeq(Field& peeq) {
  * The stiffness request uses u0 = 0 and no force/geometric output, therefore
  * evaluate() returns the reference tangent only. This keeps compliance
  * consistent with the linear topology-optimization operator.
+ *
+ * @param reference State at zero displacement supplying the stiffness.
+ * @param displacement Global nodal displacement field.
+ * @param result ELEMENT field receiving the compliance contribution.
  */
-void T3::compute_compliance(Field& displacement, Field& result) {
+void T3::compute_compliance(State& reference, const Field& displacement, Field& result) {
     // The compliance contribution of one linear truss element is
     //
     //     J_e = u_e^T K_0 u_e,
     //
     // where K_0 is the tangent evaluated at the reference state u0 = 0.
     Precision buffer[N * 3 * N * 3] {};
-    const MapMatrix K = evaluate(
-        buffer, nullptr, nullptr,
-        nullptr, nullptr,
-        nullptr, nullptr,
-        false);
+    const MapMatrix K = evaluate(reference, reference, reference, buffer, nullptr, nullptr);
 
     // Gather the six translational element DOFs in local node-major ordering:
     //
@@ -420,10 +401,10 @@ void T3::compute_compliance(Field& displacement, Field& result) {
  * Recovers the axial section force from an exact base state followed by one
  * affine perturbation.
  *
- * The optional linearization field defines the exact base configuration u0.
- * Without one, u0 = 0 and the result is the ordinary reference-linearized
- * section force. For nonlinear output the caller supplies linearization =
- * displacement, so Delta u = 0 and the exact converged resultant is recovered.
+ * The base state defines the exact base configuration u0. With u0 = 0 the result
+ * is the ordinary reference-linearized section force. For nonlinear output the
+ * caller supplies the same state as base and target, so Delta u = 0 and the
+ * exact converged resultant is recovered.
  *
  * At the base state
  *
@@ -451,21 +432,15 @@ void T3::compute_compliance(Field& displacement, Field& result) {
 bool T3::compute_section_forces(
     Field&       section_forces,
     Field&       section_moments,
-    const Field& target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target
 ) {
     // element-nodal rows of this element
     const FieldView forces  = section_forces .view(this->field_entry);
     const FieldView moments = section_moments.view(this->field_entry);
 
-    const Precision stress_value =
-        evaluate_axial_response(
-            target_displacement,
-            target_temperature,
-            base_displacement,
-            base_temperature).second;
+    const Precision stress_value = evaluate_axial_response(previous, base, target).second;
 
     const Precision axial_force =
         get_section()->area_ * stress_value;

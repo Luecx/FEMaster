@@ -539,24 +539,21 @@ constraint::ConstraintGroups Model::collect_constraints(SystemDofs& system_dof_i
  * have no element-domain row.
  *
  * @param indices Active global DOF identifiers used for local-to-global mapping.
+ * @param base State at which the stiffness is evaluated. Its history is only read.
  * @param stiffness_scalar Optional one-component element stiffness scale.
  * @return Assembled sparse linear stiffness matrix.
  */
 SparseMatrix Model::build_stiffness_matrix(
-    SystemDofs&   indices,
-    const Field*  base_temperature,
-    const Field*  stiffness_scalar
+    SystemDofs&  indices,
+    State&       base,
+    const Field* stiffness_scalar
 ) {
     logging::error(_data->contacts.empty(),
         "CONTACT requires NONLINEARSTATIC; linear stiffness assembly cannot include contact");
 
     auto lambda = [&](const ElementPtr& element, Precision* storage) {
         if (auto structural = element->as<StructuralElement>()) {
-            MapMatrix stiffness = structural->evaluate(
-                storage, nullptr, nullptr,
-                nullptr, nullptr,
-                nullptr, base_temperature,
-                false);
+            MapMatrix stiffness = structural->evaluate(base, base, base, storage, nullptr, nullptr);
             if (stiffness_scalar) {
                 logging::error(stiffness_scalar->domain == FieldDomain::ELEMENT,
                     "stiffness scale field must use ELEMENT domain");
@@ -576,11 +573,7 @@ SparseMatrix Model::build_stiffness_matrix(
     if (!_data->point_elements.empty()) {
         auto point_lambda = [&](const ElementPtr& element, Precision* storage) {
             if (auto structural = element->as<StructuralElement>()) {
-                return structural->evaluate(
-                    storage, nullptr, nullptr,
-                    nullptr, nullptr,
-                    nullptr, base_temperature,
-                    false);
+                return structural->evaluate(base, base, base, storage, nullptr, nullptr);
             }
             MapMatrix matrix{storage, 0, 0};
             return matrix;
@@ -610,24 +603,21 @@ SparseMatrix Model::build_stiffness_matrix(
  * @param indices Active global DOF identifiers used for sparse assembly.
  * @param element_forces Six-component ELEMENT_NODAL field overwritten with the
  *                       element internal forces.
- * @param target_displacement Requested global nodal displacement field.
- * @param target_temperature Requested global nodal temperature field.
- * @param base_displacement Base displacement state used for linearization.
- * @param base_temperature Base temperature state used for linearization.
+ * @param previous State supplying the material history.
+ * @param base Linearization point. Receives the updated history if it is a
+ *             different object than previous.
+ * @param target Evaluation point.
  * @param stiffness_scalar Optional one-component element tangent scale.
- * @param update_state Whether element evaluations may write trial constitutive history.
  * @param pattern Optional compressed sparsity pattern for regular elements.
  * @return Assembled sparse nonlinear tangent matrix.
  */
 SparseMatrix Model::build_tangent_stiffness_matrix(
     SystemDofs&         indices,
     Field&              element_forces,
-    const Field&        target_displacement,
-    const Field*        target_temperature,
-    const Field&        base_displacement,
-    const Field*        base_temperature,
+    const State&        previous,
+    State&              base,
+    const State&        target,
     const Field*        stiffness_scalar,
-    bool                update_state,
     const SparseMatrix* pattern
 ) {
     logging::error(element_forces.domain == FieldDomain::ELEMENT_NODAL,
@@ -651,16 +641,7 @@ SparseMatrix Model::build_tangent_stiffness_matrix(
             return matrix;
         }
 
-        MapMatrix tangent = structural->evaluate(
-            storage,
-            nullptr,
-            &element_forces,
-            &target_displacement,
-            target_temperature,
-            &base_displacement,
-            base_temperature,
-            update_state
-        );
+        MapMatrix tangent = structural->evaluate(previous, base, target, storage, nullptr, &element_forces);
 
         // Point elements have negative ids and are never scaled
         if (stiffness_scalar && structural->elem_id >= 0) {
@@ -684,28 +665,24 @@ SparseMatrix Model::build_tangent_stiffness_matrix(
  * Evaluates element-nodal internal forces without retaining a tangent.
  *
  * Structural elements use the same physical `evaluate()` path as full
- * Newton assembly, but receive a null matrix buffer. They therefore update trial
- * material state and write their matching internal force without constructing
+ * Newton assembly, but receive a null matrix buffer. They therefore update the
+ * material history of the base state and write their matching internal force without constructing
  * tangent-only terms. Every element owns disjoint ELEMENT_NODAL rows, so regular
  * and point elements are evaluated in one parallel loop without private fields.
  * Contact is not included; see build_contact_force().
  *
  * @param element_forces Six-component ELEMENT_NODAL field overwritten with the
  *                       element internal forces.
- * @param target_displacement Requested global nodal displacement field.
- * @param target_temperature Requested global nodal temperature field.
- * @param base_displacement Optional base displacement state; nullptr denotes zero.
- * @param base_temperature Optional base temperature state; nullptr denotes the
- *                         material stress-free temperature.
- * @param update_state If the material state shall be updated or not
+ * @param previous State supplying the material history.
+ * @param base Linearization point. Receives the updated history if it is a
+ *             different object than previous.
+ * @param target Evaluation point.
  */
 void Model::build_internal_force(
-    Field&        element_forces,
-    const Field&  target_displacement,
-    const Field*  target_temperature,
-    const Field*  base_displacement,
-    const Field*  base_temperature,
-    bool          update_state
+    Field&       element_forces,
+    const State& previous,
+    State&       base,
+    const State& target
 ) {
     logging::error(element_forces.domain == FieldDomain::ELEMENT_NODAL,
         "internal force output must use ELEMENT_NODAL domain");
@@ -733,13 +710,7 @@ void Model::build_internal_force(
             auto* structural = element->as<StructuralElement>();
             if (!structural) return;
 
-            structural->evaluate(
-                nullptr, nullptr,
-                &element_forces,
-                &target_displacement, target_temperature,
-                base_displacement, base_temperature,
-                update_state
-            );
+            structural->evaluate(previous, base, target, nullptr, nullptr, &element_forces);
         },
         Index(64)
     );
@@ -787,8 +758,7 @@ void Model::build_contact_force(SystemDofs&   indices,
 /**
  * Assembles the global perturbation geometric stiffness between two states.
  *
- * Target displacement and temperature define (u,T), while base displacement
- * and temperature define (u0,T0). Each structural element forms the stress or
+ * The target state defines (u,T), while the base state defines (u0,T0). Each structural element forms the stress or
  * stress-resultant increment relative to the base state and assembles the
  * corresponding geometric stiffness locally. Stress already present at
  * (u0,T0) belongs to the complete tangent and is not repeated here.
@@ -798,33 +768,20 @@ void Model::build_contact_force(SystemDofs&   indices,
  * stiffness.
  *
  * @param indices Active global DOF identifiers used for sparse assembly.
- * @param target_displacement Requested global nodal displacement state u.
- * @param target_temperature Requested global nodal temperature state T.
- * @param base_displacement Optional base displacement state u0.
- * @param base_temperature Optional base temperature state T0.
+ * @param base Linearization point. Its history is only read.
+ * @param target Evaluation point.
  * @param stiffness_scalar Optional one-component element stiffness scale.
  * @return Assembled sparse perturbation geometric stiffness matrix.
  */
 SparseMatrix Model::build_geom_stiffness_matrix(
-    SystemDofs&   indices,
-    const Field&  target_displacement,
-    const Field*  target_temperature,
-    const Field*  base_displacement,
-    const Field*  base_temperature,
-    const Field*  stiffness_scalar
+    SystemDofs&  indices,
+    State&       base,
+    const State& target,
+    const Field* stiffness_scalar
 ) {
     auto lambda = [&](const ElementPtr& element, Precision* storage) -> MapMatrix {
         if (auto structural = element->as<StructuralElement>()) {
-            MapMatrix geometric_stiffness = structural->evaluate(
-                nullptr,
-                storage,
-                nullptr,
-                &target_displacement,
-                target_temperature,
-                base_displacement,
-                base_temperature,
-                false
-            );
+            MapMatrix geometric_stiffness = structural->evaluate(base, base, target, nullptr, storage, nullptr);
 
             if (stiffness_scalar) {
                 logging::error(stiffness_scalar->domain == FieldDomain::ELEMENT,

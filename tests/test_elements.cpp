@@ -87,8 +87,13 @@ TEST(Elements_QSPT, StiffnessMassAndShearFlowForUnitSquare) {
     auto* elem = model._data->elements[0]->as<fem::model::QSPT>();
     ASSERT_NE(elem, nullptr);
 
+    // Reference state with zero displacement
+    fem::model::State state;
+    state.displacement = fem::model::Field("U0", fem::model::FieldDomain::NODE, 4, 6);
+    model.step_begin(state);
+
     fem::Precision k_storage[12 * 12] {};
-    fem::DynamicMatrix K = elem->evaluate(k_storage, nullptr, nullptr, nullptr, nullptr, nullptr, false);
+    fem::DynamicMatrix K = elem->evaluate(state, state, state, k_storage, nullptr, nullptr);
     EXPECT_TRUE(K.isApprox(K.transpose(), 1e-12));
 
     fem::StaticVector<12> u = fem::StaticVector<12>::Zero();
@@ -107,7 +112,7 @@ TEST(Elements_QSPT, StiffnessMassAndShearFlowForUnitSquare) {
     displacement(2, 0) = 1.0;
     displacement(3, 0) = 1.0;
 
-    auto shear_flow = model.compute_shear_flow(displacement);
+    auto shear_flow = model.compute_shear_flow(state, displacement);
     ASSERT_EQ(shear_flow.rows(), 4);
     ASSERT_EQ(shear_flow.components(), 1);
 
@@ -116,7 +121,7 @@ TEST(Elements_QSPT, StiffnessMassAndShearFlowForUnitSquare) {
         EXPECT_NEAR(shear_flow(i, 0), expected[i], 1e-12);
     }
 
-    auto compliance = model.compute_compliance(displacement);
+    auto compliance = model.compute_compliance(state, displacement);
     EXPECT_NEAR(compliance(0, 0), 5.0, 1e-12);
 }
 
@@ -156,13 +161,15 @@ TEST(Elements_S4, ABDMaterialUsesMaterialDensityForMass) {
     model.compile();
 
     // Prepare the reference geometry required by shell evaluation
-    model.step_begin();
+    fem::model::State state;
+    state.displacement = fem::model::Field("U0", fem::model::FieldDomain::NODE, 4, 6);
+    model.step_begin(state);
 
     auto* elem = model._data->elements[0]->as<fem::model::FRTShellS4>();
     ASSERT_NE(elem, nullptr);
 
     fem::Precision k_storage[24 * 24] {};
-    fem::DynamicMatrix K = elem->evaluate(k_storage, nullptr, nullptr, nullptr, nullptr, nullptr, false);
+    fem::DynamicMatrix K = elem->evaluate(state, state, state, k_storage, nullptr, nullptr);
     EXPECT_TRUE(K.isApprox(K.transpose(), 1e-12));
 
     fem::Precision m_storage[24 * 24] {};
@@ -211,14 +218,19 @@ TEST(Elements_S4, ShellResultantsUseThirdOrientationAxisAsMaterialOne) {
     model.compile();
 
     // Prepare the reference geometry required by shell evaluation
-    model.step_begin();
+    fem::model::State state;
+    state.displacement = fem::model::Field("U0", fem::model::FieldDomain::NODE, 4, 6);
+    model.step_begin(state);
 
     fem::model::Field displacement{"U", fem::model::FieldDomain::NODE, 4, 6};
     displacement.set_zero();
     displacement(1, 0) = 1.0;
     displacement(2, 0) = 1.0;
 
-    auto [forces, moments] = model.compute_section_forces(displacement);
+    fem::model::State target;
+    target.displacement = displacement;
+
+    auto [forces, moments] = model.compute_section_forces(state, state, target);
     for (fem::Index node = 0; node < 4; ++node) {
         EXPECT_NEAR(forces(node, 0), 0.0, 1e-12);
         EXPECT_NEAR(forces(node, 1), 1.0, 1e-12);
@@ -259,14 +271,19 @@ TEST(Elements_S4, TransverseShearResultantsFollowShellXThenY) {
     model.compile();
 
     // Prepare the reference geometry required by shell evaluation
-    model.step_begin();
+    fem::model::State state;
+    state.displacement = fem::model::Field("U0", fem::model::FieldDomain::NODE, 4, 6);
+    model.step_begin(state);
 
     fem::model::Field displacement{"U", fem::model::FieldDomain::NODE, 4, 6};
     displacement.set_zero();
     displacement(2, 2) = 1.0;
     displacement(3, 2) = 1.0;
 
-    auto [forces, moments] = model.compute_section_forces(displacement);
+    fem::model::State target;
+    target.displacement = displacement;
+
+    auto [forces, moments] = model.compute_section_forces(state, state, target);
     for (fem::Index node = 0; node < 4; ++node) {
         EXPECT_NEAR(forces(node, 3), 0.0, 1e-12);
         EXPECT_NEAR(forces(node, 4), 3.0, 1e-12);
@@ -298,8 +315,13 @@ TEST(Elements_Truss, UsesDedicatedTrussSectionArea) {
     ASSERT_NE(elem->get_section(), nullptr);
     EXPECT_NEAR(elem->get_section()->area_, 2.0, 1e-12);
 
+    // Reference state with zero displacement
+    fem::model::State state;
+    state.displacement = fem::model::Field("U0", fem::model::FieldDomain::NODE, 2, 6);
+    model.step_begin(state);
+
     fem::Precision k_storage[6 * 6] {};
-    fem::DynamicMatrix K = elem->evaluate(k_storage, nullptr, nullptr, nullptr, nullptr, nullptr, false);
+    fem::DynamicMatrix K = elem->evaluate(state, state, state, k_storage, nullptr, nullptr);
     EXPECT_NEAR(K(0, 0), 12.0, 1e-12);
     EXPECT_NEAR(K(0, 3), -12.0, 1e-12);
     EXPECT_NEAR(K(3, 0), -12.0, 1e-12);
@@ -314,7 +336,10 @@ TEST(Elements_Truss, UsesDedicatedTrussSectionArea) {
     displacement.set_zero();
     displacement(1, 0) = 1.0;
 
-    const auto [section_forces, section_moments] = model.compute_section_forces(displacement);
+    fem::model::State target;
+    target.displacement = displacement;
+
+    const auto [section_forces, section_moments] = model.compute_section_forces(state, state, target);
     ASSERT_EQ(section_forces.rows(), 2);
     ASSERT_EQ(section_forces.components(), 6);
     ASSERT_EQ(section_moments.rows(), 2);

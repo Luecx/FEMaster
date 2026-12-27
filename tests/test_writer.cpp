@@ -154,14 +154,13 @@ TEST(Reader_Writer, WritesSectionForcesAndMomentsToFrd) {
     model.compile();
 
     // Shell recovery requires the initialized reference geometry
-    model.step_begin();
-
-    fem::model::Field displacement("U", fem::model::FieldDomain::NODE, 4, 6);
-    displacement.set_zero();
+    fem::model::State state;
+    state.displacement = fem::model::Field("U0", fem::model::FieldDomain::NODE, 4, 6);
+    model.step_begin(state);
 
     // Section forces and moments are recovered element-nodally and written
     // both unaveraged and as projected nodal values.
-    auto [element_forces, element_moments] = model.compute_section_forces(displacement);
+    auto [element_forces, element_moments] = model.compute_section_forces(state, state, state);
     fem::model::Field nodal_forces  = element_forces .nodal_avg(*model._data, "SECTION_FORCES");
     fem::model::Field nodal_moments = element_moments.nodal_avg(*model._data, "SECTION_MOMENTS");
 

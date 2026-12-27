@@ -82,7 +82,8 @@ struct Instance;
  *
  * Named fields are owned through shared pointers in `fields`. Dedicated handles
  * expose fields with central solver meaning, such as current/reference nodal
- * positions, material history and shell reference normals. A dedicated handle
+ * positions and shell reference normals. Solution states and their material
+ * history are not stored here, see State. A dedicated handle
  * may also refer to a registered named field; the registry and handle therefore
  * share ownership rather than duplicate values.
  *
@@ -155,13 +156,6 @@ struct ModelData {
     FieldLayout::Ptr element_nodal_layout = nullptr;
     FieldLayout::Ptr element_ip_layout    = nullptr;
     FieldLayout::Ptr element_mp_layout    = nullptr;
-
-    // Constitutive history read by the current evaluation and the separate
-    // output history produced by that evaluation. Both share one layout
-    // [element, ip, mp, value] in which every material point owns exactly the
-    // state values of its constitutive law.
-    Field::Ptr material_state_old = nullptr;
-    Field::Ptr material_state_new = nullptr;
 
     // Global assembly regions materialized from the compiled instances. Every
     // collection owns an aggregate *ALL region that receives all dense entities.

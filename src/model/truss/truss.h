@@ -114,17 +114,15 @@ struct T3 : StructuralElement {
     // Current geometric volume A0*l used by generic geometry/integration paths.
     Precision volume() override;
 
-    // Mechanical response through the common state-based interface. target_*
-    // defines (u,T), while base_* defines the linearization state (u0,T0).
+    // Mechanical response through the common state-based interface. target
+    // defines (u,T), while base defines the linearization state (u0,T0).
     MapMatrix evaluate(
+        const State& previous,
+        State&       base,
+        const State& target,
         Precision*   tangent,
         Precision*   geometric_tangent,
-        NodeData*    internal_force,
-        const Field* target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature,
-        bool         update_state
+        NodeData*    internal_force
     ) override;
     MapMatrix mass(Precision* buffer) override;
 
@@ -173,35 +171,33 @@ struct T3 : StructuralElement {
     // both, the section force computation and stress strain basically do the same
     // so its just delegated into the evaluate axial response function
     std::pair<Precision, Precision> evaluate_axial_response(
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature
+        const State& previous,
+        const State& base,
+        const State& target
     );
     void compute_stress_strain(
         FieldView    strain,
         FieldView    stress,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        Precision    zeta,
-        const Field* base_displacement,
-        const Field* base_temperature
+        const State& previous,
+        const State& base,
+        const State& target,
+        Precision    zeta
     ) override;
     bool compute_section_forces(
         Field&       section_forces,
         Field&       section_moments,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature  = nullptr
+        const State& previous,
+        const State& base,
+        const State& target
     ) override;
-    bool compute_peeq(Field& peeq) override;
+    bool compute_peeq(Field& peeq, const State& state) override;
 
     // Element-level scalar compliance contribution based on the current
     // displacement field and the truss stiffness operator.
     void compute_compliance(
-        Field& displacement,
-        Field& result
+        State&       reference,
+        const Field& displacement,
+        Field&       result
     ) override;
 };
 

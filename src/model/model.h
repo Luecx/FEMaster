@@ -41,6 +41,7 @@
 #include "model_data.h"
 #include "../bc/condition_state.h"
 #include "part.h"
+#include "state.h"
 #include "system_dofs.h"
 
 #include <ostream>
@@ -178,8 +179,9 @@ struct Model {
     // binds compiled elements to their section definitions, and shell-normal
     // construction prepares element-nodal reference geometry. step_begin() and
     // step_end() manage analysis-local element caches independently of the
-    // persistent topology created by compile().
-    void step_begin();
+    // persistent topology created by compile(). step_begin() also initializes
+    // the material history of the state if it has none yet.
+    void step_begin(State& state);
     void step_end();
     void build_shell_element_normals(Precision equalize_angle_degrees = Precision(20));
 
@@ -222,34 +224,31 @@ struct Model {
     // Element operators use active numbering and optional element scaling.
     // Internal forces are ELEMENT_NODAL and reduced by the caller with
     // Field::nodal_sum(); contact forces and tangents are assembled separately.
+    //
+    // previous, base and target follow the contract of
+    // StructuralElement::evaluate(). The identity of the passed objects matters.
     SparseMatrix build_stiffness_matrix(
-        SystemDofs& indices,
-        const Field* base_temperature = nullptr,
-        const Field* stiffness_scalar = nullptr);
+        SystemDofs&         indices,
+        State&              base,
+        const Field*        stiffness_scalar = nullptr);
     SparseMatrix build_tangent_stiffness_matrix(
-        SystemDofs& indices,
-        Field& element_forces,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field& base_displacement,
-        const Field* base_temperature,
-        const Field* stiffness_scalar = nullptr,
-        bool update_state = true,
-        const SparseMatrix* pattern = nullptr);
+        SystemDofs&         indices,
+        Field&              element_forces,
+        const State&        previous,
+        State&              base,
+        const State&        target,
+        const Field*        stiffness_scalar = nullptr,
+        const SparseMatrix* pattern          = nullptr);
     SparseMatrix build_geom_stiffness_matrix(
-        SystemDofs& indices,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr,
-        const Field* stiffness_scalar = nullptr);
+        SystemDofs&         indices,
+        State&              base,
+        const State&        target,
+        const Field*        stiffness_scalar = nullptr);
     void build_internal_force(
-        Field& element_forces,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr,
-        bool update_state = true);
+        Field&              element_forces,
+        const State&        previous,
+        State&              base,
+        const State&        target);
     void build_contact_force(
         SystemDofs& indices,
         NodeData& nodal_forces,
@@ -258,31 +257,29 @@ struct Model {
 
     // Result recovery from compiled structural and thermal elements. Structural
     // stresses, shell faces, section forces, PEEQ and heat flux are recovered element-nodally;
-    // nodal averaging is performed only when requested by output. Target
-    // and base fields use the same state convention as evaluate().
+    // nodal averaging is performed only when requested by output. The states
+    // follow the contract of evaluate(). Compliance uses the stiffness of a
+    // reference state with zero displacement.
     std::tuple<Field, Field> compute_stress(
-        Field&       target_displacement,
-        const Field* target_temperature = nullptr,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr,
+        const State& previous,
+        const State& base,
+        const State& target,
         FieldDomain  domain = FieldDomain::ELEMENT_NODAL);
     std::tuple<Field, Field> compute_stress_top_bot(
-        Field&       target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr,
+        const State& previous,
+        const State& base,
+        const State& target,
         FieldDomain  domain = FieldDomain::ELEMENT_NODAL);
-    Field compute_compliance(Field& displacement);
-    Field compute_compliance_angle_derivative(Field& displacement);
-    Field compute_volumes();
-    Field compute_peeq_element_nodal();
-    Field compute_peeq_nodal();
     std::tuple<Field, Field> compute_section_forces(
-        Field&       target_displacement,
-        const Field* target_temperature = nullptr,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature = nullptr);
-    Field compute_shear_flow(Field& displacement);
+        const State& previous,
+        const State& base,
+        const State& target);
+    Field compute_shear_flow                 (const State& previous,  const Field& displacement);
+    Field compute_compliance                 (State&       reference, const Field& displacement);
+    Field compute_compliance_angle_derivative(const State& reference, const Field& displacement);
+    Field compute_peeq_element_nodal         (const State& state);
+    Field compute_peeq_nodal                 (const State& state);
+    Field compute_volumes();
     Field compute_heat_flux(const Field& temperature);
 
     // Human-readable diagnostics. The overview reports semantic topology,

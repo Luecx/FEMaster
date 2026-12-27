@@ -57,14 +57,12 @@ public:
 
     // Common continuum response plus reference hourglass stabilization.
     MapMatrix evaluate(
+        const State& previous,
+        State&       base,
+        const State& target,
         Precision*   tangent,
         Precision*   geometric_tangent,
-        NodeData*    internal_force,
-        const Field* target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature,
-        bool         update_state
+        NodeData*    internal_force
     ) override;
 
 protected:
@@ -75,8 +73,8 @@ private:
     // Hourglass modes, reference gradients and material scaling
     HourglassModes primitive_hourglass_modes();
     GradientMatrix mean_reference_gradient(Precision& reference_volume);
-    Precision      hourglass_material_scale();
-    Matrix24       hourglass_stiffness();
+    Precision      hourglass_material_scale(const State& previous);
+    Matrix24       hourglass_stiffness(const State& previous);
 
     // Element-local displacement and global force scattering
     Vector24 local_displacement(const Field& displacement);

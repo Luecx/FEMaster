@@ -22,7 +22,7 @@
  *
  * Temperature, stress recovery and perturbation geometric stiffness use the same
  * stationary enhanced base state. Material history remains state-neutral in all
- * auxiliary paths; only evaluate() with update_state=true writes trial state.
+ * auxiliary paths; only evaluate() with a separate base state writes history.
  *
  * @see C3D8I
  * @see C3D8
@@ -163,15 +163,16 @@ C3D8I::Matrix6x13 C3D8I::enhanced_green_lagrange_matrix(
  * Queries the complete EAS block tangent at zero nodal displacement.
  *
  * The reference operator is the finite formulation evaluated at its stationary
- * enhanced state. Auxiliary queries read committed history and never write it.
+ * enhanced state. Auxiliary queries read the history and never write it.
  *
+ * @param old_material Material history of this element.
  * @return Coupled reference residual and tangent blocks before condensation.
  */
-C3D8I::EnhancedSystem C3D8I::assemble_reference_system() {
+C3D8I::EnhancedSystem C3D8I::assemble_reference_system(ConstFieldView old_material) {
     const auto reference = this->node_coords_reference();
     const auto points    = nonlinear_points(reference, reference);
-    const auto alpha     = solve_nonlinear_modes(points);
-    return assemble_nonlinear_system(points, alpha, false, true, true);
+    const auto alpha     = solve_nonlinear_modes(points, old_material);
+    return assemble_nonlinear_system(points, alpha, old_material, {}, true, true);
 }
 
 /**
@@ -181,13 +182,14 @@ C3D8I::EnhancedSystem C3D8I::assemble_reference_system() {
  * This auxiliary query supplies the reference compliance sensitivity.
  *
  * @param displacement Requested element translation increment from zero.
+ * @param old_material Material history of this element.
  * @return Enhanced parameter increment about the stationary reference state.
  */
-C3D8I::Vector13 C3D8I::solve_linear_modes(const Vector24& displacement) {
+C3D8I::Vector13 C3D8I::solve_linear_modes(const Vector24& displacement, ConstFieldView old_material) {
     const auto reference = this->node_coords_reference();
     const auto points    = nonlinear_points(reference, reference);
-    const auto alpha     = solve_nonlinear_modes(points);
-    const auto system    = assemble_nonlinear_system(points, alpha, false, true, true);
+    const auto alpha     = solve_nonlinear_modes(points, old_material);
+    const auto system    = assemble_nonlinear_system(points, alpha, old_material, {}, true, true);
 
     // Differentiate the stationary local equation using its complete tangent
     const Vector13 residual = system.kau * displacement;
@@ -216,10 +218,11 @@ C3D8I::Vector13 C3D8I::solve_linear_modes(const Vector24& displacement) {
  * evaluated with the complete stationary C3D8I strain instead of the compatible
  * C3D8 strain. Constitutive history remains state-neutral.
  *
+ * @param reference State supplying the material history.
  * @param displacement Global nodal displacement field.
  * @param result Element-domain field receiving the three angle derivatives.
  */
-void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& result) {
+void C3D8I::compute_compliance_angle_derivative(const State& reference, const Field& displacement, Field& result) {
     if (!this->_model_data || !this->_model_data->material_orientation) {
         return;
     }
@@ -242,7 +245,7 @@ void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& resu
 
     // Recover the stationary enhanced strain state for the current orientation
     const Vector24 u     = local_displacement(displacement);
-    const Vector13 alpha = solve_linear_modes(u);
+    const Vector13 alpha = solve_linear_modes(u, reference.material.view(field_entry));
 
     const StaticMatrix<N, D> reference_coords = this->node_coords_reference();
     const auto&              scheme           = this->integration_scheme_stiffness();
@@ -262,9 +265,9 @@ void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& resu
         const Vec6 strain         = B * u + G * alpha;
 
         // Differentiate only the constitutive orientation transformation while
-        // reading the committed material-point history.
+        // reading the material-point history.
         const Vec3 position_reference = this->interpolate<D>(reference_coords, point.r, point.s, point.t);
-        const Precision* old_state    = this->material_state(*this->_model_data->material_state_old, ip);
+        const Precision* old_state    = this->material_state(reference.material, ip);
 
         const auto tangent_derivatives = this->get_section()->tangent_rotation_derivatives(
             position_reference,
@@ -332,6 +335,7 @@ void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& resu
  *
  * @param buffer Caller-owned storage for the condensed geometric matrix.
  * @param points Finite kinematics at the base state u0.
+ * @param old_material Material history of this element.
  * @param alpha_base Stationary enhanced parameters at (u0,T0).
  * @param alpha_target Stationary enhanced parameters at (u0,T).
  * @param system_base Complete coupled tangent blocks at (u0,T0).
@@ -343,6 +347,7 @@ void C3D8I::compute_compliance_angle_derivative(Field& displacement, Field& resu
 MapMatrix C3D8I::stiffness_geom(
     Precision*             buffer,
     const NonlinearPoints& points,
+    ConstFieldView         old_material,
     const Vector13&        alpha_base,
     const Vector13&        alpha_target,
     const EnhancedSystem&   system_base,
@@ -419,7 +424,7 @@ MapMatrix C3D8I::stiffness_geom(
             constitutive_strain_target.head<3>().array() -= free;
         }
 
-        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
+        const Precision* old_state = old_material[ip][0].data();
 
         PK2Stress stress_base;
         PK2Stress stress_target;
@@ -609,13 +614,14 @@ C3D8I::NonlinearPoints C3D8I::nonlinear_points(
  * which contributes the second mixed geometric term required by the consistent
  * tangent.
  *
- * Material history is read from the committed state at every integration point.
- * A writable trial-state row is supplied only for the final physical nonlinear
+ * Material history is read from the previous state at every integration point.
+ * Writable history rows are supplied only for the final physical nonlinear
  * evaluation after the local enhanced Newton solve has converged.
  *
  * @param points Fixed reference/current geometry at the eight integration points.
  * @param alpha Current element-local enhanced parameters.
- * @param write_material_state Write constitutive trial state for this evaluation.
+ * @param old_material Material history of this element.
+ * @param new_material Rows for the updated history, empty if it is not written.
  * @param assemble_global_blocks Also assemble nodal residual and nodal coupling blocks.
  * @param assemble_tangent Construct local/global tangents. False selects the
  * final nodal residual-only path after local convergence.
@@ -624,7 +630,8 @@ C3D8I::NonlinearPoints C3D8I::nonlinear_points(
 C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
     const NonlinearPoints& points,
     const Vector13&        alpha,
-    bool                   write_material_state,
+    ConstFieldView         old_material,
+    FieldView              new_material,
     bool                   assemble_global_blocks,
     bool                   assemble_tangent,
     bool                   include_geometric,
@@ -669,10 +676,8 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
         const GreenLagrangeStrain constitutive_strain(
             constitutive_strain_values);
 
-        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
-        Precision*       new_state = write_material_state
-            ? this->material_state(*this->_model_data->material_state_new, ip)
-            : nullptr;
+        const Precision* old_state = old_material[ip][0].data();
+        Precision*       new_state = new_material ? new_material[ip][0].data() : nullptr;
 
         PK2Stress stress;
         Mat6      C;
@@ -785,15 +790,18 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
  *
  * The nodal reference and current coordinates remain fixed while Newton
  * iterates only on the local enhanced parameters. Every iteration assembles
- * r_alpha and K_alpha_alpha from committed constitutive history without writing
- * trial state. The converged alpha is subsequently used by the physical
+ * r_alpha and K_alpha_alpha from the constitutive history without writing an
+ * updated state. The converged alpha is subsequently used by the physical
  * nonlinear tangent evaluation, which performs the actual material-state update.
  *
  * @param points Fixed reference/current geometry at the eight integration points.
+ * @param old_material Material history of this element.
+ * @param thermal_strain Optional nodal free thermal strain.
  * @return Converged element-local enhanced parameters.
  */
 C3D8I::Vector13 C3D8I::solve_nonlinear_modes(
     const NonlinearPoints& points,
+    ConstFieldView         old_material,
     const StaticVector<N>* thermal_strain
 ) {
     // Initialize the element-local enhanced state for the current trial geometry
@@ -805,7 +813,7 @@ C3D8I::Vector13 C3D8I::solve_nonlinear_modes(
     // Enforce stationarity of the thirteen local enhanced equations
     for (Index iteration = 0; iteration < max_iterations; ++iteration) {
         const EnhancedSystem system = assemble_nonlinear_system(
-            points, alpha, false, false, true, true, thermal_strain);
+            points, alpha, old_material, {}, false, true, true, thermal_strain);
 
         Eigen::FullPivLU<Matrix13> solver(system.kaa);
         logging::error(solver.isInvertible(),
@@ -887,16 +895,22 @@ void C3D8I::assemble_local_force(Field& node_forces, const Vector24& local_force
  * linearized PK2 stress increment from u0 to u. Existing stress at u0 remains
  * part of the complete base tangent. The perturbation geometric blocks are
  * condensed by differentiating the complete EAS Schur complement at u0.
+ *
+ * @param previous Last accepted state supplying the material history.
+ * @param base Base state (u0,T0), receives the updated material history.
+ * @param target Requested state (u,T).
+ * @param tangent_buffer Optional storage for the condensed complete tangent.
+ * @param geometric_tangent_buffer Optional storage for the condensed geometric stiffness.
+ * @param internal_force Optional ELEMENT_NODAL force accumulator.
+ * @return Map onto the first requested matrix, empty for force-only calls.
  */
 MapMatrix C3D8I::evaluate(
+    const State& previous,
+    State&       base,
+    const State& target,
     Precision*   tangent_buffer,
     Precision*   geometric_tangent_buffer,
-    NodeData*    internal_force,
-    const Field* target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
-    bool         update_state
+    NodeData*    internal_force
 ) {
     const bool with_tangent   = tangent_buffer           != nullptr;
     const bool with_geometric = geometric_tangent_buffer != nullptr;
@@ -906,20 +920,15 @@ MapMatrix C3D8I::evaluate(
         return MapMatrix(nullptr, 0, 0);
     }
 
-    logging::error(!with_force || target_displacement != nullptr,
-        "C3D8I: internal force evaluation requires displacement");
-    logging::error(!update_state ||
-        (base_displacement != nullptr && target_displacement == base_displacement &&
-         target_temperature == base_temperature),
-        "C3D8I: material state requires an exact evaluation at the base state");
+    // History read from the previous state and written to a different base state
+    const ConstFieldView old_material = previous.material.view(field_entry);
+    const FieldView      new_material = updated_material(previous, base, target);
 
     const StaticMatrix<N, D> reference_coords = this->node_coords_reference();
 
-    Vector24 u_base = Vector24::Zero();
-    if (base_displacement) u_base = local_displacement(*base_displacement);
-
-    const Vector24 u = target_displacement ? local_displacement(*target_displacement) : u_base;
-    const Vector24 delta = u - u_base;
+    const Vector24 u_base = local_displacement(base.displacement);
+    const Vector24 u      = local_displacement(target.displacement);
+    const Vector24 delta  = u - u_base;
 
     StaticMatrix<N, D> local_u;
     for (Index node = 0; node < N; ++node) {
@@ -930,26 +939,27 @@ MapMatrix C3D8I::evaluate(
     // the material stress-free temperature and therefore contributes no free
     // strain.
     const bool has_expansion = material() && material()->has_thermal_expansion();
-    const StaticVector<N> thermal_base_values   = nodal_thermal_strain(base_temperature);
-    const StaticVector<N> thermal_target_values = nodal_thermal_strain(target_temperature);
+    const StaticVector<N> thermal_base_values   = nodal_thermal_strain(base.temperature.get());
+    const StaticVector<N> thermal_target_values = nodal_thermal_strain(target.temperature.get());
     const StaticVector<N>* thermal_base =
-        base_temperature && has_expansion ? &thermal_base_values : nullptr;
+        base.temperature && has_expansion ? &thermal_base_values : nullptr;
     const StaticVector<N>* thermal_target =
-        target_temperature && has_expansion ? &thermal_target_values : nullptr;
+        target.temperature && has_expansion ? &thermal_target_values : nullptr;
 
     const StaticMatrix<N, D> current_coords = reference_coords + local_u;
     const NonlinearPoints points = nonlinear_points(reference_coords, current_coords);
 
     // The complete tangent uses the stationary EAS state at (u0,T0).
-    const Vector13 alpha_base = solve_nonlinear_modes(points, thermal_base);
+    const Vector13 alpha_base = solve_nonlinear_modes(points, old_material, thermal_base);
 
-    const bool affine_force          = with_force && target_displacement != base_displacement;
+    const bool affine_force          = with_force && &target != &base;
     const bool need_complete_tangent = with_tangent || with_geometric || affine_force;
 
     const EnhancedSystem system_base = assemble_nonlinear_system(
         points,
         alpha_base,
-        update_state,
+        old_material,
+        new_material,
         true,
         need_complete_tangent,
         true,
@@ -967,14 +977,15 @@ MapMatrix C3D8I::evaluate(
     // Temperature changes are evaluated exactly at the fixed base nodal
     // geometry. The local enhanced state must therefore also be stationary at T.
     Vector13 alpha_target = alpha_base;
-    if ((with_force || with_geometric) && target_temperature != base_temperature) {
-        alpha_target = solve_nonlinear_modes(points, thermal_target);
+    if ((with_force || with_geometric) && target.temperature != base.temperature) {
+        alpha_target = solve_nonlinear_modes(points, old_material, thermal_target);
     }
 
     if (with_geometric) {
         stiffness_geom(
             geometric_tangent_buffer,
             points,
+            old_material,
             alpha_base,
             alpha_target,
             system_base,
@@ -993,11 +1004,12 @@ MapMatrix C3D8I::evaluate(
         Vector24 force = system_base.ru;
 
         // The force anchor is f_int(u0,T), not f_int(u0,T0).
-        if (target_temperature != base_temperature) {
+        if (target.temperature != base.temperature) {
             const EnhancedSystem system_target = assemble_nonlinear_system(
                 points,
                 alpha_target,
-                false,
+                old_material,
+                {},
                 true,
                 false,
                 false,
@@ -1040,46 +1052,44 @@ MapMatrix C3D8I::evaluate(
  *
  * @param strain Optional local ELEMENT_IP strain view.
  * @param stress Optional local ELEMENT_IP Cauchy stress view.
- * @param target_displacement Requested nodal displacement state u.
- * @param target_temperature Requested nodal temperature state T.
+ * @param previous State supplying the material history.
+ * @param base Base state (u0,T0) evaluated exactly.
+ * @param target Requested state (u,T).
  * @param zeta Unused thickness coordinate for solid elements.
- * @param base_displacement Affine expansion displacement u0; null selects zero.
- * @param base_temperature Base temperature state T0.
  */
 void C3D8I::compute_stress_strain(
     FieldView    strain,
     FieldView    stress,
-    const Field& target_displacement,
-    const Field* target_temperature,
-    Precision    zeta,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target,
+    Precision    zeta
 ) {
     (void) zeta;
     this->validate_stress_views(strain, stress);
 
-    const bool exact_displacement = base_displacement == &target_displacement;
+    const bool exact_displacement = &base == &target;
+
+    // material history of this element
+    const ConstFieldView old_material = previous.material.view(field_entry);
 
     const auto& scheme = this->integration_scheme_stiffness();
 
     // Build the base nodal geometry u0 and the requested displacement increment.
     const StaticMatrix<N, D> reference_coords = this->node_coords_reference();
-    const StaticMatrix<N, D> local_target = this->nodal_data<D>(target_displacement);
-    StaticMatrix<N, D> local_base = StaticMatrix<N, D>::Zero();
-    if (base_displacement) {
-        local_base = this->nodal_data<D>(*base_displacement);
-    }
-    const StaticMatrix<N, D> local_delta = local_target - local_base;
+    const StaticMatrix<N, D> local_target     = this->nodal_data<D>(target.displacement);
+    const StaticMatrix<N, D> local_base       = this->nodal_data<D>(base.displacement);
+    const StaticMatrix<N, D> local_delta      = local_target - local_base;
 
     // Build both thermal states explicitly. A null field denotes the material
     // stress-free temperature.
     const bool has_expansion = material() && material()->has_thermal_expansion();
-    const StaticVector<N> thermal_base_values   = nodal_thermal_strain(base_temperature);
-    const StaticVector<N> thermal_target_values = nodal_thermal_strain(target_temperature);
+    const StaticVector<N> thermal_base_values   = nodal_thermal_strain(base.temperature.get());
+    const StaticVector<N> thermal_target_values = nodal_thermal_strain(target.temperature.get());
     const StaticVector<N>* thermal_base =
-        base_temperature && has_expansion ? &thermal_base_values : nullptr;
+        base.temperature && has_expansion ? &thermal_base_values : nullptr;
     const StaticVector<N>* thermal_target =
-        target_temperature && has_expansion ? &thermal_target_values : nullptr;
+        target.temperature && has_expansion ? &thermal_target_values : nullptr;
 
     const auto points = nonlinear_points(
         reference_coords,
@@ -1088,17 +1098,17 @@ void C3D8I::compute_stress_strain(
     // Local EAS stationarity belongs to the complete physical state. Therefore
     // the base and target temperatures generally produce different stationary
     // enhanced parameters even at the same nodal geometry u0.
-    const Vector13 alpha_base = solve_nonlinear_modes(points, thermal_base);
+    const Vector13 alpha_base = solve_nonlinear_modes(points, old_material, thermal_base);
     Vector13 alpha_target = alpha_base;
-    if (target_temperature != base_temperature) {
-        alpha_target = solve_nonlinear_modes(points, thermal_target);
+    if (target.temperature != base.temperature) {
+        alpha_target = solve_nonlinear_modes(points, old_material, thermal_target);
     }
 
     // Differentiate base-state stationarity only with respect to displacement.
     Vector13 delta_alpha = Vector13::Zero();
     if (!exact_displacement) {
         const auto system_base = assemble_nonlinear_system(
-            points, alpha_base, false, true, true, true, thermal_base);
+            points, alpha_base, old_material, {}, true, true, true, thermal_base);
 
         Vector24 delta_u;
         for (Index node = 0; node < N; ++node) {
@@ -1148,8 +1158,7 @@ void C3D8I::compute_stress_strain(
             constitutive_strain_target.head<3>().array() -= shape.dot(*thermal_target);
         }
 
-        const Precision* old_state =
-            this->material_state(*this->_model_data->material_state_old, ip);
+        const Precision* old_state = old_material[ip][0].data();
 
         PK2Stress stress_base;
         Mat6      tangent;
@@ -1160,7 +1169,7 @@ void C3D8I::compute_stress_strain(
             exact_displacement ? nullptr : &tangent);
 
         PK2Stress stress_target = stress_base;
-        if (target_temperature != base_temperature) {
+        if (target.temperature != base.temperature) {
             evaluate_material(
                 point.natural(0), point.natural(1), point.natural(2),
                 GreenLagrangeStrain(constitutive_strain_target),

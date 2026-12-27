@@ -168,28 +168,26 @@ void LinearBuckling::execute() {
         "building global load matrix"
     );
 
-    // (4) Active stiffness K (n x n)
+    // (4) Active stiffness K (n x n) at zero displacement and stress-free temperature
+    model::State reference = state.reference();
+    output.set_base(&reference);
+
     auto K = Timer::measure(
-        [&]() { return model->build_stiffness_matrix(system_dofs); },
+        [&]() { return model->build_stiffness_matrix(system_dofs, reference); },
         "constructing stiffness matrix K"
     );
 
     // (5) Evaluate the preload force anchor f_int(u0,T) at zero displacement.
     // The linear stiffness remains the base operator K(u0,T0).
-    model::Field reference_displacement = model->_data->create_field_("REFERENCE_DISPLACEMENT", model::FieldDomain::NODE, 6, false);
-    reference_displacement.set_zero();
+    model::State preload;
+    preload.displacement = reference.displacement;
+    preload.temperature  = state.temperature;
 
     model::Field reference_internal = model->_data->create_field_("REFERENCE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
 
     Timer::measure(
         [&]() {
-            model->build_internal_force(
-                reference_internal,
-                reference_displacement,
-                model->_data->temperature.get(),
-                nullptr,
-                nullptr,
-                false);
+            model->build_internal_force(reference_internal, reference, reference, preload);
         },
         "constructing reference internal preload force"
     );
@@ -235,19 +233,14 @@ void LinearBuckling::execute() {
     // (8) Expand the preload displacement once. Geometric stiffness is then
     // evaluated element-locally from this state, so the buckling solver never
     // constructs an intermediate global integration-point stress field.
-    auto U_mat = Timer::measure(
+    preload.displacement = Timer::measure(
         [&]() { return system_dofs.expand(u_pre); },
         "expanding preload displacement to node x DOF"
     );
 
     auto Kg = Timer::measure(
         [&]() {
-            return model->build_geom_stiffness_matrix(
-                system_dofs,
-                U_mat,
-                model->_data->temperature.get(),
-                nullptr,
-                nullptr);
+            return model->build_geom_stiffness_matrix(system_dofs, reference, preload);
         },
         "assembling geometric stiffness K_g from preload displacement"
     );

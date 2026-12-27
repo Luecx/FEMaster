@@ -97,16 +97,14 @@ Index ModelData::field_rows(FieldDomain domain) const {
  * or material points. Since POINTMASS commands create them after compile(), the
  * parser enumerates again once they exist.
  *
- * Material-state fields are allocated lazily by Model::step_begin(), once
+ * The material history of a State is allocated by Model::step_begin(), once
  * section assignments determine the constitutive state sizes. Enumerating
  * again is only allowed while no element field exists, because a changed
  * layout would invalidate such fields.
  */
 void ModelData::initialize_element_enumeration() {
     // Reject enumerating again once fields depend on the current layouts
-    logging::error(shell_element_nodal_normals == nullptr
-                && material_state_old          == nullptr
-                && material_state_new          == nullptr,
+    logging::error(shell_element_nodal_normals == nullptr,
         "ModelData: element enumeration cannot change after element fields exist");
     for (const auto& [field_name, field] : fields) {
         logging::error(!field || field->domain == FieldDomain::NODE

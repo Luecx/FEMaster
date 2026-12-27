@@ -175,22 +175,22 @@ void LinearStaticTopo::execute() {
     report_constraint_groups(groups);
     tools::ConstraintBuilder constraints(system_dofs, groups.flatten());
 
+    // Linearize at zero displacement and stress-free temperature
+    model::State reference = state.reference();
+    output.set_base(&reference);
+
     auto K = Timer::measure(
-        [&]() { return model->build_stiffness_matrix(system_dofs); },
+        [&]() { return model->build_stiffness_matrix(system_dofs, reference); },
         "constructing stiffness matrix K(rho^p, theta)"
     );
 
-    model::Field reference_displacement = model->_data->create_field_("REFERENCE_DISPLACEMENT", model::FieldDomain::NODE, 6, false);
-    reference_displacement.set_zero();
+    // Force anchor f_int(0,T) at the current temperature
+    model::State anchor;
+    anchor.displacement = reference.displacement;
+    anchor.temperature  = state.temperature;
 
     model::Field reference_internal = model->_data->create_field_("REFERENCE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
-    model->build_internal_force(
-        reference_internal,
-        reference_displacement,
-        model->_data->temperature.get(),
-        nullptr,
-        nullptr,
-        false);
+    model->build_internal_force(reference_internal, reference, reference, anchor);
 
     auto f_external = Timer::measure(
         [&]() { return system_dofs.reduce(global_load_mat); },
@@ -256,7 +256,7 @@ void LinearStaticTopo::execute() {
     // Compliance is also required to form the topology density sensitivity,
     // so compute it once here and expose it as an already available field.
     // Other ordinary FE results remain lazy output-handler recoveries.
-    auto compliance_raw = model->compute_compliance(global_disp_mat);
+    auto compliance_raw = model->compute_compliance(reference, global_disp_mat);
     model::Field density_grad = model->_data->create_field_(
         "DENS_GRAD", model::FieldDomain::ELEMENT, 1, false);
 

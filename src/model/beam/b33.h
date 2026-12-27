@@ -191,26 +191,25 @@ struct B33 : BeamElement<2> {
     void compute_stress_strain(
         FieldView    strain,
         FieldView    stress,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        Precision    zeta,
-        const Field* base_displacement,
-        const Field* base_temperature
+        const State& previous,
+        const State& base,
+        const State& target,
+        Precision    zeta
     ) override {
         (void) zeta;
         this->validate_stress_views(strain, stress);
 
-        (void) base_temperature;
-        // Linear recovery accepts both representations of the reference state,
-        // matching the tangent and section-force evaluation of the same beam.
-        validate_reference_base_displacement(base_displacement);
+        (void) previous;
+        // Linear recovery requires the same reference base as the tangent and
+        // section-force evaluation of this beam.
+        validate_reference_base_displacement(base.displacement);
         const Precision E = get_elasticity()->youngs;
         const Precision A = get_profile()->area_;
         const Precision L = length();
 
         StaticMatrix<12, 1> u_global;
         for (Index i = 0; i < 2; ++i) {
-            Vec6 ug = target_displacement.row_vec6(this->nodes()[i]);
+            Vec6 ug = target.displacement.row_vec6(this->nodes()[i]);
             for (Index d = 0; d < 6; ++d) u_global(6 * i + d) = ug(d);
         }
 
@@ -226,13 +225,13 @@ struct B33 : BeamElement<2> {
         // The two-node beam uses the mean nodal temperature.
         Precision thermal_strain = Precision(0);
         auto material = get_material();
-        if (target_temperature && material->has_thermal_expansion()) {
+        if (target.temperature && material->has_thermal_expansion()) {
             const Precision T0    = material->get_thermal_zero_temperature();
             const Precision alpha = material->get_thermal_expansion();
 
             Precision temperature = Precision(0);
             for (Index node = 0; node < 2; ++node) {
-                temperature += (*target_temperature)(this->node_ids[node], 0);
+                temperature += (*target.temperature)(this->node_ids[node], 0);
             }
             temperature *= Precision(0.5);
             thermal_strain = alpha * (temperature - T0);
@@ -262,22 +261,20 @@ struct B33 : BeamElement<2> {
      * rotated back to global element coordinates. No global integration-point
      * stress/resultant field is required.
      *
-     * @param target_displacement Global target displacement from u0 = 0.
-     * @param target_temperature Target temperature state T.
-     * @param base_temperature Base temperature state T0.
+     * @param base Base state, only its temperature T0 is used.
+     * @param target Target state with displacement from u0 = 0 and temperature T.
      * @return Global twelve-by-twelve geometric stiffness matrix.
      */
     StaticMatrix<12, 12> stiffness_geom_impl(
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_temperature
+        State&       base,
+        const State& target
     ) override {
         const StaticMatrix<12, 12> T = transformation();
         const Precision L = length();
 
         StaticVector<12> u_global;
         for (Index node = 0; node < 2; ++node) {
-            const Vec6 u = target_displacement.row_vec6(node_ids[node]);
+            const Vec6 u = target.displacement.row_vec6(node_ids[node]);
             for (Index dof = 0; dof < 6; ++dof) {
                 u_global(6 * node + dof) = u(dof);
             }
@@ -306,8 +303,8 @@ struct B33 : BeamElement<2> {
         const Precision N_axial =
             get_elasticity()->youngs * get_profile()->area_
             * ((u_local(6) - u_local(0)) / L
-             - thermal_strain(target_temperature)
-             + thermal_strain(base_temperature));
+             - thermal_strain(target.temperature.get())
+             + thermal_strain(base.temperature.get()));
 
         if (std::abs(N_axial) <= std::numeric_limits<Precision>::epsilon()) {
             return StaticMatrix<12, 12>::Zero();

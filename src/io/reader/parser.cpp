@@ -86,6 +86,7 @@ void Parser::run(const std::string& input_path,
     node_transforms.clear();
     input_path_ = input_path;
     conditions_.reset();
+    accepted_state_ = model::State{};
     committed_structural_load_.reset();
     last_committed_static_nonlinear_ = false;
 
@@ -615,6 +616,7 @@ void Parser::end_loadcase() {
     // Structural analyses consume prescribed target temperatures and require
     // complete input fields. Heat transfer instead computes its target and
     // validates the unsolved nodes against the available start state.
+    loadcase->state = std::move(accepted_state_);
     loadcase->prepare_state();
     if (loadcase->type_name() != "STEADYHEATTRANSFER"
         && !global_config.datacheck_only
@@ -627,6 +629,10 @@ void Parser::end_loadcase() {
     }
 
     loadcase->run();
+
+    // The analysis hands back its last accepted state. Perturbations only read
+    // it, so it is unchanged in that case.
+    accepted_state_ = std::move(loadcase->state);
 
     // Perturbations are trial evaluations only. The committed input identities,
     // state and load baseline remain untouched without any restore operations.

@@ -100,9 +100,13 @@ void Transient::execute() {
         "building constraints"
     );
 
+    // Linearize at zero displacement and stress-free temperature
+    model::State reference = state.reference();
+    output.set_base(&reference);
+
     // (3) Active stiffness K and mass M
     auto K = Timer::measure(
-        [&]() { return model->build_stiffness_matrix(system_dofs); },
+        [&]() { return model->build_stiffness_matrix(system_dofs, reference); },
         "constructing stiffness matrix K"
     );
     auto M = Timer::measure(

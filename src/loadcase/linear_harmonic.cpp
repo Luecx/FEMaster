@@ -293,9 +293,13 @@ void LinearHarmonic::execute() {
     report_constraint_groups(groups);
     tools::ConstraintBuilder constraints(system_dofs, groups.flatten());
 
+    // Linearize at zero displacement and stress-free temperature
+    model::State reference = state.reference();
+    output.set_base(&reference);
+
     // Assemble the real stiffness and mass in the original active DOF space
     auto K = Timer::measure(
-        [&]() { return model->build_stiffness_matrix(system_dofs); },
+        [&]() { return model->build_stiffness_matrix(system_dofs, reference); },
         "constructing stiffness matrix K");
 
     auto M = Timer::measure(

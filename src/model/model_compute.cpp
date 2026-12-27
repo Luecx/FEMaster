@@ -51,18 +51,16 @@ namespace fem::model {
  * Elements without IP recovery or without the required operator leave their
  * rows undefined (NaN).
  *
- * @param target_displacement Requested nodal displacement state u.
- * @param target_temperature Requested nodal temperature state T; null if absent.
- * @param base_displacement Base displacement state u0; null denotes zero.
- * @param base_temperature Base temperature state T0; null denotes stress-free.
+ * @param previous State supplying the material history.
+ * @param base State evaluated exactly.
+ * @param target Requested state, continued linearly from the base state.
  * @param domain Output domain of the returned fields.
  * @return Stress and strain fields in the requested domain.
  */
 std::tuple<Field, Field> Model::compute_stress(
-    Field&       target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
+    const State& previous,
+    const State& base,
+    const State& target,
     FieldDomain  domain
 ) {
     const Index element_count = static_cast<Index>(_data->elements.size());
@@ -83,11 +81,10 @@ std::tuple<Field, Field> Model::compute_stress(
             sel->compute_stress_strain(
                 strain.view(sel->field_entry),
                 stress.view(sel->field_entry),
-                target_displacement,
-                target_temperature,
-                Precision(0),
-                base_displacement,
-                base_temperature);
+                previous,
+                base,
+                target,
+                Precision(0));
         }, Index(8));
 
     // Project the IP fields to the requested output domain
@@ -113,7 +110,7 @@ std::tuple<Field, Field> Model::compute_stress(
 /**
  * Recovers accumulated equivalent plastic strain at element nodes.
  *
- * Supporting structural elements read PEEQ directly from accepted constitutive
+ * Supporting structural elements read PEEQ directly from the constitutive
  * history and write one scalar value per element node. Solid and shell
  * formulations perform their integration-point extrapolation before this
  * model-level operation. The element views of the element-nodal layout keep those writes
@@ -122,22 +119,23 @@ std::tuple<Field, Field> Model::compute_stress(
  * Elements without a PEEQ-capable material or formulation retain NaN and do
  * not dilute the nodal average.
  *
+ * @param state State supplying the material history.
  * @return Scalar ELEMENT_NODAL field named PEEQ.
  */
-Field Model::compute_peeq_element_nodal() {
+Field Model::compute_peeq_element_nodal(const State& state) {
     const Index element_count = static_cast<Index>(_data->elements.size());
 
     // Unsupported element-local PEEQ rows remain unwritten (NaN)
     Field element_peeq = _data->create_field_("ELEMENT_NODAL_PEEQ", FieldDomain::ELEMENT_NODAL, 1);
 
-    // Let each structural formulation recover accepted material history locally
+    // Let each structural formulation recover the material history locally
     parallel::for_index(element_count, global_config.max_threads,
         [&](Index elem_idx, Index /*worker*/) {
             const auto& element = _data->elements[elem_idx];
             if (!element) return;
 
             if (auto sel = element->as<StructuralElement>()) {
-                sel->compute_peeq(element_peeq);
+                sel->compute_peeq(element_peeq, state);
             }
         }, Index(8));
 
@@ -146,10 +144,13 @@ Field Model::compute_peeq_element_nodal() {
 }
 
 /**
- * Retains the existing direct nodal PEEQ API for model callers.
+ * Recovers PEEQ and averages it to the nodes.
+ *
+ * @param state State supplying the material history.
+ * @return Scalar NODE field named PEEQ.
  */
-Field Model::compute_peeq_nodal() {
-    return compute_peeq_element_nodal().nodal_avg(*_data, "PEEQ");
+Field Model::compute_peeq_nodal(const State& state) {
+    return compute_peeq_element_nodal(state).nodal_avg(*_data, "PEEQ");
 }
 
 /**
@@ -161,18 +162,16 @@ Field Model::compute_peeq_nodal() {
  * return the same response for both fields. Both faces use the same element
  * operators for extrapolation and averaging.
  *
- * @param target_displacement Requested nodal displacement state u.
- * @param target_temperature Requested nodal temperature state T; null if absent.
- * @param base_displacement Base displacement state u0; null denotes zero.
- * @param base_temperature Base temperature state T0; null denotes stress-free.
+ * @param previous State supplying the material history.
+ * @param base State evaluated exactly.
+ * @param target Requested state, continued linearly from the base state.
  * @param domain Output domain of the returned fields.
  * @return Top and bottom stress fields in the requested domain.
  */
 std::tuple<Field, Field> Model::compute_stress_top_bot(
-    Field&       target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
+    const State& previous,
+    const State& base,
+    const State& target,
     FieldDomain  domain
 ) {
     const Index element_count = static_cast<Index>(_data->elements.size());
@@ -193,19 +192,17 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
             sel->compute_stress_strain(
                 {},
                 bot.view(sel->field_entry),
-                target_displacement,
-                target_temperature,
-                Precision(-1),
-                base_displacement,
-                base_temperature);
+                previous,
+                base,
+                target,
+                Precision(-1));
             sel->compute_stress_strain(
                 {},
                 top.view(sel->field_entry),
-                target_displacement,
-                target_temperature,
-                Precision(1),
-                base_displacement,
-                base_temperature);
+                previous,
+                base,
+                target,
+                Precision(1));
         }, Index(8));
 
     // Project both faces independently to the requested output domain
@@ -235,10 +232,11 @@ std::tuple<Field, Field> Model::compute_stress_top_bot(
  * the row addressed by the dense element identifier. Non-structural or null
  * element slots retain zero.
  *
+ * @param reference State at zero displacement supplying stiffness and history.
  * @param displacement Global nodal displacement field.
  * @return Scalar `ELEMENT`-domain compliance field.
  */
-Field Model::compute_compliance(Field& displacement) {
+Field Model::compute_compliance(State& reference, const Field& displacement) {
     // Allocate the element-domain result with zeros for unsupported entities
     Field compliance = _data->create_field_("COMPLIANCE", FieldDomain::ELEMENT, 1, false);
     compliance.set_zero();
@@ -247,7 +245,7 @@ Field Model::compute_compliance(Field& displacement) {
     for (auto& el : _data->elements) {
         if (!el) continue;
         if (auto sel = el->as<StructuralElement>()) {
-            sel->compute_compliance(displacement, compliance);
+            sel->compute_compliance(reference, displacement, compliance);
         }
     }
     return compliance;
@@ -260,10 +258,11 @@ Field Model::compute_compliance(Field& displacement) {
  * its dense element row. Elements that do not implement an orientation
  * sensitivity leave the initialized zero row unchanged.
  *
+ * @param reference State at zero displacement supplying stiffness and history.
  * @param displacement Global nodal displacement field.
  * @return Three-component `ELEMENT`-domain orientation-gradient field.
  */
-Field Model::compute_compliance_angle_derivative(Field& displacement) {
+Field Model::compute_compliance_angle_derivative(const State& reference, const Field& displacement) {
     // Allocate the element-domain orientation gradient
     Field results = _data->create_field_("ORIENTATION_GRAD", FieldDomain::ELEMENT, 3, false);
     results.set_zero();
@@ -272,7 +271,7 @@ Field Model::compute_compliance_angle_derivative(Field& displacement) {
     for (auto& el : _data->elements) {
         if (!el) continue;
         if (auto sel = el->as<StructuralElement>()) {
-            sel->compute_compliance_angle_derivative(displacement, results);
+            sel->compute_compliance_angle_derivative(reference, displacement, results);
         }
     }
     return results;
@@ -310,17 +309,15 @@ Field Model::compute_volumes() {
  * components depends on the formulation (see StructuralElement). Rows of
  * unsupported elements remain NaN so nodal projection excludes them.
  *
- * @param target_displacement Requested nodal displacement state.
- * @param target_temperature Requested nodal temperature state.
- * @param base_displacement Base displacement state; null denotes zero.
- * @param base_temperature Base temperature state; null denotes stress-free temperature.
+ * @param previous State supplying the material history.
+ * @param base State evaluated exactly.
+ * @param target Requested state, continued linearly from the base state.
  * @return Six-component force and three-component moment ELEMENT_NODAL fields.
  */
 std::tuple<Field, Field> Model::compute_section_forces(
-    Field&       target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target
 ) {
     const Index element_count = static_cast<Index>(_data->elements.size());
 
@@ -335,8 +332,7 @@ std::tuple<Field, Field> Model::compute_section_forces(
             if (auto sel = element->as<StructuralElement>()) {
                 sel->compute_section_forces(
                     forces, moments,
-                    target_displacement, target_temperature,
-                    base_displacement, base_temperature);
+                    previous, base, target);
             }
         }, Index(8));
 
@@ -351,10 +347,11 @@ std::tuple<Field, Field> Model::compute_section_forces(
  * element evaluation uses the same nested-thread suppression as the other
  * element-nodal recovery operations.
  *
+ * @param previous State supplying the material history.
  * @param displacement Global nodal displacement field used for recovery.
  * @return Scalar `ELEMENT_NODAL` shear-flow field.
  */
-Field Model::compute_shear_flow(Field& displacement) {
+Field Model::compute_shear_flow(const State& previous, const Field& displacement) {
     const Index element_count       = static_cast<Index>(_data->elements.size());
 
     // Keep unsupported element rows as NaN rather than diluting nodal averages.
@@ -367,7 +364,7 @@ Field Model::compute_shear_flow(Field& displacement) {
             auto el = _data->elements[elem_idx];
             if (!el) return;
             if (auto sel = el->as<StructuralElement>()) {
-                sel->compute_shear_flow(shear_flow, displacement);
+                sel->compute_shear_flow(shear_flow, previous, displacement);
             }
         }, Index(32));
 

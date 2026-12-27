@@ -102,7 +102,7 @@ namespace model {
  *
  *     K_G^Delta = K_G(Delta S).
  *
- * A null linearization simply gives u0 = 0. Consequently
+ * A base state with zero displacement gives u0 = 0. Consequently
  *
  *     r0 = R,
  *     lambda0 = 1,
@@ -113,14 +113,12 @@ namespace model {
  * both the reference internal force and the tangent at u0.
  */
 MapMatrix T3::evaluate(
+    const State& previous,
+    State&       base,
+    const State& target,
     Precision*   tangent_buffer,
     Precision*   geometric_tangent_buffer,
-    NodeData*    internal_force,
-    const Field* target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
-    bool         update_state
+    NodeData*    internal_force
 ) {
     // -----------------------------------------------------------------------------
     // requested outputs
@@ -138,15 +136,11 @@ MapMatrix T3::evaluate(
     // displacement states
     // -----------------------------------------------------------------------------
 
-    // A null base displacement denotes u0 = 0. Store both nodal base
-    // displacements explicitly so all following expressions use the same state
-    // description.
-    StaticMatrix<N, 3> disp_base = StaticMatrix<N, 3>::Zero();
-
-    if (base_displacement) {
-        disp_base.row(0) = base_displacement->row_vec3(node_ids[0]).transpose();
-        disp_base.row(1) = base_displacement->row_vec3(node_ids[1]).transpose();
-    }
+    // Store both nodal base displacements explicitly so all following
+    // expressions use the same state description.
+    StaticMatrix<N, 3> disp_base;
+    disp_base.row(0) = base.displacement.row_vec3(node_ids[0]).transpose();
+    disp_base.row(1) = base.displacement.row_vec3(node_ids[1]).transpose();
 
     // -----------------------------------------------------------------------------
     // exact geometry at the linearization state u0
@@ -183,12 +177,6 @@ MapMatrix T3::evaluate(
 
     logging::error(with_tangent || with_geometric || with_force,
         "T3: evaluation requires at least one requested output");
-    logging::error(!with_force || target_displacement != nullptr,
-        "T3: internal force evaluation requires displacement");
-    logging::error(!update_state ||
-        (base_displacement != nullptr && target_displacement == base_displacement &&
-         target_temperature == base_temperature),
-        "T3: material state requires an exact evaluation at the base state");
     logging::error(L0 > Precision(0),
         "T3: zero reference length for element ", this->label());
     logging::error(length_base > Precision(0),
@@ -202,13 +190,10 @@ MapMatrix T3::evaluate(
     //
     //     Delta u = u - u0.
     //
-    // If no requested displacement is supplied, Delta u remains zero.
-    StaticMatrix<N, 3> disp_delta = StaticMatrix<N, 3>::Zero();
-
-    if (target_displacement) {
-        disp_delta.row(0) = target_displacement->row_vec3(node_ids[0]).transpose() - disp_base.row(0);
-        disp_delta.row(1) = target_displacement->row_vec3(node_ids[1]).transpose() - disp_base.row(1);
-    }
+    // It vanishes if base and target are the same state.
+    StaticMatrix<N, 3> disp_delta;
+    disp_delta.row(0) = target.displacement.row_vec3(node_ids[0]).transpose() - disp_base.row(0);
+    disp_delta.row(1) = target.displacement.row_vec3(node_ids[1]).transpose() - disp_base.row(1);
 
     // Only relative nodal motion contributes to axial deformation:
     //
@@ -227,7 +212,7 @@ MapMatrix T3::evaluate(
     //
     // Therefore K_T may be required internally even if it was not requested as
     // an explicit matrix output.
-    const bool affine_force = with_force && target_displacement != base_displacement;
+    const bool affine_force = with_force && &target != &base;
     const bool need_tangent = with_tangent || affine_force;
 
     // The constitutive tangent C0 is required both for K_M and for the stress
@@ -239,10 +224,11 @@ MapMatrix T3::evaluate(
     // -----------------------------------------------------------------------------
 
     // T3 owns one constitutive material point. Every evaluation reads the
-    // committed state. Trial history is writable only for an explicitly
-    // requested exact state update.
-    const Precision* old_state = this->material_state(*this->_model_data->material_state_old, 0);
-    Precision*       new_state = update_state ? this->material_state(*this->_model_data->material_state_new, 0) : nullptr;
+    // previous state. The updated history is written only to a different base
+    // state.
+    const FieldView  new_material = updated_material(previous, base, target);
+    const Precision* old_state    = this->material_state(previous.material, 0);
+    Precision*       new_state    = new_material ? new_material[0][0].data() : nullptr;
 
     // -----------------------------------------------------------------------------
     // exact strain and material response at u0
@@ -281,8 +267,8 @@ MapMatrix T3::evaluate(
         return alpha * (temperature - T_zero);
     };
 
-    const Precision thermal_strain_base   = thermal_strain(base_temperature);
-    const Precision thermal_strain_target = thermal_strain(target_temperature);
+    const Precision thermal_strain_base   = thermal_strain(base.temperature.get());
+    const Precision thermal_strain_target = thermal_strain(target.temperature.get());
 
     // The complete tangent is evaluated at the thermo-mechanical base state
     //
@@ -308,7 +294,7 @@ MapMatrix T3::evaluate(
     //
     //     E_mech,T = E0 - E_th(T).
     PK2Stress       stress_target_base = stress_base;
-    if ((with_force || with_geometric) && target_temperature != base_temperature) {
+    if ((with_force || with_geometric) && target.temperature != base.temperature) {
         const GreenLagrangeStrain mechanical_strain_target(
             Vec6((strain_base - thermal_strain_target) * Vec6::Unit(0)));
 

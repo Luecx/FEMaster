@@ -18,6 +18,7 @@
 #include "../model/model.h"
 #include "../io/writer/writers.h"
 #include "../io/writer/output_request_handler.h"
+#include "../model/state.h"
 #include "../model/system_dofs.h"
 
 #include <memory>
@@ -57,6 +58,10 @@ struct LoadCase : public Castable {
     io::writer::ResultWriters* writer = nullptr;
     model::Model*              model  = nullptr;
 
+    // Accepted state of the analysis. The parser hands it over at the start of the
+    // step and carries it into the next one. It never contains trial values.
+    model::State state;
+
     // Step-owned input conditions. The initial state is frozen while the parser
     // edits only the target state; no active conditions live in ModelData.
     bc::ConditionState initial_conditions;
@@ -83,7 +88,7 @@ struct LoadCase : public Castable {
     void                run();
 
     // Prepare persistent state
-    void prepare_state() const;
+    void prepare_state();
 
     // Evaluate a transition or the nominal active target at analysis time. A
     // non-null load_tangent receives the follower-load derivative df/du in the

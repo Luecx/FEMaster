@@ -1,21 +1,19 @@
 /**
  * @file nonlinear_state_manager.h
- * @brief Defines nonlinear material and contact state management.
+ * @brief Defines the coordination of nonlinear contact trial states.
  *
- * The nonlinear state manager coordinates the committed and trial material-point
- * history buffers stored by `ModelData` and the transactional augmented-Lagrange
+ * The nonlinear state manager coordinates the transactional augmented-Lagrange
  * state maintained by surface-to-surface contact. Contact geometry is always
  * reconstructed from current nodal positions and is never stored between
  * evaluations.
  *
- * Material history is committed per accepted physical increment. Contact
- * multiplier trials follow the nested predictor, line-search and augmentation
- * transactions of the nonlinear controller. Contact penalty adaptation is
- * preserved across resumed steps and reset by independent load cases.
+ * Contact multiplier trials follow the nested predictor, line-search and
+ * augmentation transactions of the nonlinear controller. Contact penalty
+ * adaptation is preserved across resumed steps and reset by independent load
+ * cases. Displacements and material history belong to model::State.
  *
  * @see constraint::Contact
- * @see model::ModelData::material_state_old
- * @see model::ModelData::material_state_new
+ * @see model::State
  * @see tools::LoadControl
  * @see tools::ArcLengthControl
  *
@@ -24,8 +22,6 @@
  */
 
 #pragma once
-
-#include "../../data/field.h"
 
 namespace fem {
 namespace model {
@@ -36,12 +32,7 @@ namespace loadcase {
 namespace tools {
 
 /**
- * @brief Coordinates nonlinear material history and contact trial state.
- *
- * Material evaluations read the committed field and write a separate trial
- * field. Independent residual and tangent evaluations therefore cannot advance
- * their own input history. Accepted increments promote the trial constitutive
- * state to the committed field.
+ * @brief Coordinates the contact trial state with the nonlinear path controller.
  *
  * Surface contact retains its own nested augmented-Lagrange state. This manager
  * only synchronizes contact begin/commit/rollback operations with the path
@@ -56,10 +47,6 @@ public:
     NonlinearStateManager(const NonlinearStateManager&)            = delete;
     NonlinearStateManager& operator=(const NonlinearStateManager&) = delete;
 
-    // Material history used by constitutive evaluations
-    void reset_material_state();
-    void commit_material_state();
-
     // Nested contact multiplier/evaluation transactions
     void begin_contact_trial();
     void commit_contact_trial();
@@ -69,14 +56,8 @@ public:
     bool update_contact_active_set();
 
 private:
-    // Restore semantic field names after committed/trial pointer swaps
-    void name_material_states();
-
     // Model whose nonlinear state is coordinated
     model::Model& model_;
-
-    // false for models whose material points own no state values
-    bool has_material_state_ = false;
 };
 
 } // namespace tools

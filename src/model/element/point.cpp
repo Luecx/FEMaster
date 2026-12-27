@@ -167,33 +167,28 @@ Precision PointElement::volume() {
  *
  *     K_G = 0.
  *
- * It also owns no constitutive material state, so update_state has no effect.
+ * It also owns no constitutive material state, so the previous state has no effect.
  *
  * Each output pointer may independently be null. Only requested quantities are
  * evaluated.
  *
+ * @param previous Ignored because no constitutive history exists.
+ * @param base Ignored because the spring law is exactly linear.
+ * @param target Requested state, only its displacement is used.
  * @param tangent Optional caller-owned storage for the complete 6x6 tangent.
  * @param geometric_tangent Optional caller-owned storage for the geometric
  *        tangent, which is always zero.
  * @param internal_force Optional ELEMENT_NODAL internal-force accumulator.
- * @param target_displacement Requested displacement state. Required when
- *        internal_force is requested.
- * @param target_temperature Ignored; point springs have no thermal response.
- * @param base_displacement Ignored because the spring law is exactly linear.
- * @param base_temperature Ignored because the spring law has no thermal response.
- * @param update_state Ignored because no constitutive history exists.
  * @return Mapping of the requested tangent buffer, geometric-tangent buffer or
  *         an empty matrix if no matrix output was requested.
  */
 MapMatrix PointElement::evaluate(
+    const State& previous,
+    State&       base,
+    const State& target,
     Precision*   tangent,
     Precision*   geometric_tangent,
-    NodeData*    internal_force,
-    const Field* target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
-    bool         update_state
+    NodeData*    internal_force
 ) {
     // Mechanical evaluation requires complete physical point properties.
     const PointMassSection* section = nullptr;
@@ -204,12 +199,10 @@ MapMatrix PointElement::evaluate(
         "PointElement: section is not a PointMassSection for element ", label());
 
     // Point springs are linear, temperature-independent and carry no persistent
-    // constitutive history. Their response is therefore independent of the base
-    // state and update_state.
-    (void) target_temperature;
-    (void) base_displacement;
-    (void) base_temperature;
-    (void) update_state;
+    // constitutive history. Their response is therefore independent of the
+    // previous and base states.
+    (void) previous;
+    (void) base;
 
     // Assemble the exact internal spring force
     //
@@ -218,15 +211,12 @@ MapMatrix PointElement::evaluate(
     // Translational and rotational springs act independently on the six
     // structural DOFs.
     if (internal_force != nullptr) {
-        logging::error(target_displacement != nullptr,
-            "PointElement: internal force evaluation requires displacement");
-
         const Index     node  = node_ids[0];
         const FieldView force = internal_force->view(field_entry);
 
         for (Index dof = 0; dof < 3; ++dof) {
-            force(0, dof    ) += section->spring_constants_       (dof) * (*target_displacement)(node, dof);
-            force(0, dof + 3) += section->rotary_spring_constants_(dof) * (*target_displacement)(node, dof + 3);
+            force(0, dof    ) += section->spring_constants_       (dof) * target.displacement(node, dof);
+            force(0, dof + 3) += section->rotary_spring_constants_(dof) * target.displacement(node, dof + 3);
         }
     }
 

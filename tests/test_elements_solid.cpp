@@ -4,15 +4,13 @@
  *
  * The checks cover C3D8 interpolation and C3D8I affine consistency, condensed
  * finite-strain tangents, rigid-motion objectivity and the linear rigid-body
- * nullspace. Plastic loading exercises committed/trial history through the
- * common nonlinear state manager and verifies that auxiliary element paths
- * remain state-neutral.
+ * nullspace. Plastic loading exercises the accepted and the trial State and
+ * verifies that auxiliary element paths remain state-neutral.
  */
 
 #include "../src/material/isotropic_elasticity.h"
 #include "../src/material/isotropic_j2_elasticity.h"
 #include "../src/material/neo_hooke_elasticity.h"
-#include "../src/loadcase/tools/nonlinear_state_manager.h"
 #include "../src/model/model.h"
 #include "../src/model/solid/c3d8.h"
 #include "../src/model/solid/c3d8i.h"
@@ -92,14 +90,21 @@ TEST(Elements_C3D8, TopAndBottomStressAreNotFlipped) {
     model.add_section(section);
     model.compile();
 
+    // Reference state with zero displacement
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+    model.step_begin(state);
+
     fem::model::Field displacement("U", fem::model::FieldDomain::NODE, 8, 6);
     displacement.set_zero();
     for (Index node = 0; node < 8; ++node) {
         displacement(node, 0) = (node >= 4) ? 1.0 : 0.0;
     }
 
-    auto [element_top, element_bot] = model.compute_stress_top_bot(
-        displacement, nullptr, nullptr, nullptr);
+    model::State target;
+    target.displacement = displacement;
+
+    auto [element_top, element_bot] = model.compute_stress_top_bot(state, state, target);
 
     const auto stress_top = element_top.nodal_avg(*model._data, "STRESS_TOP");
     const auto stress_bot = element_bot.nodal_avg(*model._data, "STRESS_BOT");
@@ -143,13 +148,18 @@ TEST(Elements_C3D8, UnifiedEvaluationAtDeformedLinearization) {
     model.add_section(section);
 
     model.compile();
-    model.step_begin();
+
+    // Reference state with zero displacement
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+    model.step_begin(state);
 
     auto* element = model._data->elements[0]->as<model::C3D8>();
     ASSERT_NE(element, nullptr);
 
-    model::Field linearization("U_LINEARIZATION", model::FieldDomain::NODE, 8, 6);
-    linearization.set_zero();
+    // Linearization point, sharing no storage with the reference state
+    model::State  base          = state;
+    model::Field& linearization = base.displacement;
 
     for (Index node = 0; node < 8; ++node) {
         const Vec3 u(
@@ -167,17 +177,12 @@ TEST(Elements_C3D8, UnifiedEvaluationAtDeformedLinearization) {
 
     Precision tangent_storage[24 * 24] {};
     Precision geometric_storage[24 * 24] {};
-    const DynamicMatrix tangent = element->evaluate(
-        tangent_storage,
-        geometric_storage,
-        &base_force,
-        &linearization,
-        nullptr,
-        nullptr,
-        &linearization,
-        nullptr,
-        false
-    );
+    const DynamicMatrix tangent = element->evaluate(state, base, base, tangent_storage, nullptr, &base_force);
+
+    // The geometric stiffness of the stress increment from the reference state
+    // is requested together with the reference tangent.
+    Precision reference_storage[24 * 24] {};
+    element->evaluate(state, state, base, reference_storage, geometric_storage, nullptr);
     const DynamicMatrix geometric =
         Eigen::Map<DynamicMatrix>(geometric_storage, 24, 24);
 
@@ -188,15 +193,7 @@ TEST(Elements_C3D8, UnifiedEvaluationAtDeformedLinearization) {
     // Requesting only K_G must reproduce the geometric part without requiring
     // internal force or the complete material tangent as an output.
     Precision geometric_only_storage[24 * 24] {};
-    const DynamicMatrix geometric_only = element->evaluate(
-        nullptr,
-        geometric_only_storage,
-        nullptr,
-        nullptr,
-        &linearization,
-        nullptr,
-        false
-    );
+    const DynamicMatrix geometric_only = element->evaluate(state, state, base, nullptr, geometric_only_storage, nullptr);
     EXPECT_LT(
         (geometric_only - geometric).norm(),
         Precision(1e-12) * (Precision(1) + geometric.norm())
@@ -204,24 +201,15 @@ TEST(Elements_C3D8, UnifiedEvaluationAtDeformedLinearization) {
 
     // A target state different from u_L must use the first-order residual
     // f(u_L) + K_T(u_L) (u-u_L).
-    model::Field target("U_TARGET", model::FieldDomain::NODE, 8, 6);
-    target.values = linearization.values;
-    target(6, 0) += Precision(2e-4);
-    target(6, 1) -= Precision(1e-4);
-    target(5, 2) += Precision(1.5e-4);
+    model::State target;
+    target.displacement = linearization;
+    target.displacement(6, 0) += Precision(2e-4);
+    target.displacement(6, 1) -= Precision(1e-4);
+    target.displacement(5, 2) += Precision(1.5e-4);
 
     model::NodeData target_force("F_TARGET", model::FieldDomain::ELEMENT_NODAL, 8, 6);
     target_force.set_zero();
-    element->evaluate(
-        nullptr,
-        nullptr,
-        &target_force,
-        &target,
-        nullptr,
-        &linearization,
-        nullptr,
-        false
-    );
+    element->evaluate(base, base, target, nullptr, nullptr, &target_force);
 
     StaticVector<24> f_base   = StaticVector<24>::Zero();
     StaticVector<24> f_target = StaticVector<24>::Zero();
@@ -232,7 +220,7 @@ TEST(Elements_C3D8, UnifiedEvaluationAtDeformedLinearization) {
             const Index local = 3 * node + dof;
             f_base(local) = base_force(node, dof);
             f_target(local) = target_force(node, dof);
-            delta(local) = target(node, dof) - linearization(node, dof);
+            delta(local) = target.displacement(node, dof) - linearization(node, dof);
         }
     }
 
@@ -277,7 +265,11 @@ TEST(Elements_C3D8I, AffinePatchMatchesC3D8OnDistortedHex) {
     model.add_section(section);
 
     model.compile();
-    model.step_begin();
+
+    // Reference state with zero displacement
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+    model.step_begin(state);
 
     auto* c3d8 = model._data->elements[0]->as<model::C3D8>();
     auto* c3d8i = model._data->elements[1]->as<model::C3D8I>();
@@ -288,8 +280,8 @@ TEST(Elements_C3D8I, AffinePatchMatchesC3D8OnDistortedHex) {
 
     Precision c3d8_storage[24 * 24] {};
     Precision c3d8i_storage[24 * 24] {};
-    const DynamicMatrix K = c3d8->evaluate(c3d8_storage, nullptr, nullptr, nullptr, nullptr, nullptr, false);
-    const DynamicMatrix KI = c3d8i->evaluate(c3d8i_storage, nullptr, nullptr, nullptr, nullptr, nullptr, false);
+    const DynamicMatrix K  = c3d8 ->evaluate(state, state, state, c3d8_storage,  nullptr, nullptr);
+    const DynamicMatrix KI = c3d8i->evaluate(state, state, state, c3d8i_storage, nullptr, nullptr);
 
     const Mat3 A = (Mat3() <<
         0.03,  0.01, -0.02,
@@ -321,8 +313,11 @@ TEST(Elements_C3D8I, AffinePatchMatchesC3D8OnDistortedHex) {
         displacement(node, 2) = u(3 * node + 2);
     }
 
+    model::State target;
+    target.displacement = displacement;
+
     Precision kg_storage[24 * 24] {};
-    const DynamicMatrix Kg = c3d8i->evaluate(nullptr, kg_storage, nullptr, &displacement, nullptr, nullptr, false);
+    const DynamicMatrix Kg = c3d8i->evaluate(state, state, target, nullptr, kg_storage, nullptr);
     EXPECT_TRUE(Kg.allFinite());
     EXPECT_LT((Kg - Kg.transpose()).norm(), Precision(1e-10) * (Precision(1) + Kg.norm()));
 
@@ -359,7 +354,11 @@ TEST(Elements_C3D8I, NonlinearCondensedTangentMatchesFiniteDifference) {
     model.add_section(section);
 
     model.compile();
-    model.step_begin();
+
+    // Reference state with zero displacement
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+    model.step_begin(state);
 
     auto* element = model._data->elements[0]->as<model::C3D8I>();
     ASSERT_NE(element, nullptr);
@@ -381,20 +380,14 @@ TEST(Elements_C3D8I, NonlinearCondensedTangentMatchesFiniteDifference) {
     };
     internal.set_zero();
 
+    model::State trial = state;
+    trial.displacement = displacement;
+
     Precision storage[24 * 24] {};
-    const DynamicMatrix tangent =
-        element->evaluate(storage, nullptr, &internal, &displacement, nullptr, &displacement, nullptr, true);
+    const DynamicMatrix tangent = element->evaluate(state, trial, trial, storage, nullptr, &internal);
 
     Precision geometric_storage[24 * 24] {};
-    const DynamicMatrix geometric = element->evaluate(
-        nullptr,
-        geometric_storage,
-        nullptr,
-        nullptr,
-        &displacement,
-        nullptr,
-        false
-    );
+    const DynamicMatrix geometric = element->evaluate(state, state, trial, nullptr, geometric_storage, nullptr);
     EXPECT_TRUE(geometric.allFinite());
     EXPECT_GT(geometric.norm(), Precision(1e-8));
     EXPECT_LT(
@@ -407,7 +400,10 @@ TEST(Elements_C3D8I, NonlinearCondensedTangentMatchesFiniteDifference) {
             "INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 8, 6
         };
         force.set_zero();
-        element->evaluate(nullptr, nullptr, &force, &u, nullptr, &u, nullptr, true);
+
+        model::State perturbed = state;
+        perturbed.displacement = u;
+        element->evaluate(state, perturbed, perturbed, nullptr, nullptr, &force);
 
         StaticVector<24> result = StaticVector<24>::Zero();
         for (Index node = 0; node < 8; ++node) {
@@ -471,18 +467,11 @@ TEST(Elements_C3D8I, NonlinearCondensedTangentMatchesFiniteDifference) {
     };
     rotated_internal.set_zero();
 
+    model::State rotated = state;
+    rotated.displacement = rotated_displacement;
+
     Precision rotated_storage[24 * 24] {};
-    const DynamicMatrix rotated_tangent =
-        element->evaluate(
-            rotated_storage,
-            nullptr,
-            &rotated_internal,
-            &rotated_displacement,
-            nullptr,
-            &rotated_displacement,
-            nullptr,
-            true
-        );
+    const DynamicMatrix rotated_tangent = element->evaluate(state, rotated, rotated, rotated_storage, nullptr, &rotated_internal);
 
     StaticVector<24> base_force    = StaticVector<24>::Zero();
     StaticVector<24> rotated_force = StaticVector<24>::Zero();
@@ -515,7 +504,7 @@ TEST(Elements_C3D8I, NonlinearCondensedTangentMatchesFiniteDifference) {
     // Model-level output uses the thermal-aware virtual overload even when no
     // thermal field is supplied; this call therefore also checks C3D8I recovery
     // dispatch through StructuralElement.
-    EXPECT_NO_THROW(model.compute_stress(displacement, nullptr, &displacement, nullptr));
+    EXPECT_NO_THROW(model.compute_stress(state, trial, trial));
 
     model.step_end();
 }
@@ -568,7 +557,11 @@ TEST(Elements_C3D8I, CompleteHyperelasticTangentsAndRigidMotions) {
                 section->region_   = model._data->parts.get()->elem_sets.get(SET_ELEM_ALL);
                 model.add_section(section);
                 model.compile();
-                model.step_begin();
+
+                // Reference state with zero displacement
+                model::State state;
+                state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+                model.step_begin(state);
 
                 auto* element = model._data->elements[0]->as<model::C3D8I>();
                 ASSERT_NE(element, nullptr);
@@ -577,7 +570,10 @@ TEST(Elements_C3D8I, CompleteHyperelasticTangentsAndRigidMotions) {
                 auto internal_force = [&](const model::Field& displacement) {
                     model::NodeData forces("F", model::FieldDomain::ELEMENT_NODAL, 8, 6);
                     forces.set_zero();
-                    element->evaluate(nullptr, nullptr, &forces, &displacement, nullptr, &displacement, nullptr, true);
+
+                    model::State trial = state;
+                    trial.displacement = displacement;
+                    element->evaluate(state, trial, trial, nullptr, nullptr, &forces);
 
                     StaticVector<24> result;
                     for (Index node = 0; node < 8; ++node) {
@@ -606,7 +602,10 @@ TEST(Elements_C3D8I, CompleteHyperelasticTangentsAndRigidMotions) {
                     model::NodeData forces("F", model::FieldDomain::ELEMENT_NODAL, 8, 6);
                     forces.set_zero();
                     Precision storage[24 * 24] {};
-                    const DynamicMatrix tangent = element->evaluate(storage, nullptr, &forces, &displacement, nullptr, &displacement, nullptr, true);
+
+                    model::State trial = state;
+                    trial.displacement = displacement;
+                    const DynamicMatrix tangent = element->evaluate(state, trial, trial, storage, nullptr, &forces);
                     EXPECT_LT((tangent - tangent.transpose()).norm(), Precision(1e-10) * tangent.norm());
 
                     // Difference every independent translational degree of freedom
@@ -637,7 +636,8 @@ TEST(Elements_C3D8I, CompleteHyperelasticTangentsAndRigidMotions) {
                         rotation.block<3, 3>(3 * node, 3 * node) = Q;
                     }
                     forces.set_zero();
-                    const DynamicMatrix rotated_tangent = element->evaluate(storage, nullptr, &forces, &rotated, nullptr, &rotated, nullptr, true);
+                    trial.displacement = rotated;
+                    const DynamicMatrix rotated_tangent = element->evaluate(state, trial, trial, storage, nullptr, &forces);
                     const auto base_force    = internal_force(displacement);
                     const auto rotated_force = internal_force(rotated);
                     const Precision force_error = (rotated_force - rotation * base_force).norm()
@@ -684,17 +684,20 @@ TEST(Elements_C3D8I, LinearLimitAndSixRigidBodyModes) {
         section->region_   = model._data->parts.get()->elem_sets.get(SET_ELEM_ALL);
         model.add_section(section);
         model.compile();
-        model.step_begin();
+
+        // Reference state with zero displacement
+        model::State state;
+        state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+        model.step_begin(state);
 
         // Compare linear condensation with the undeformed finite-strain tangent
         auto* element = model._data->elements[0]->as<model::C3D8I>();
-        model::Field displacement("U", model::FieldDomain::NODE, 8, 6);
+        model::State    trial = state;
         model::NodeData forces("F", model::FieldDomain::ELEMENT_NODAL, 8, 6);
-        displacement.set_zero();
         forces.set_zero();
         Precision storage[24 * 24] {};
-        const DynamicMatrix linear    = element->evaluate(storage, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, false);
-        const DynamicMatrix nonlinear = element->evaluate(storage, nullptr, &forces, &displacement, &displacement, nullptr, true);
+        const DynamicMatrix linear    = element->evaluate(state, state, state, storage, nullptr, nullptr);
+        const DynamicMatrix nonlinear = element->evaluate(state, trial, trial, storage, nullptr, &forces);
         EXPECT_LT((linear - nonlinear).norm(), Precision(1e-12) * linear.norm());
         EXPECT_LT((linear - linear.transpose()).norm(), Precision(1e-14) * linear.norm());
 
@@ -710,9 +713,9 @@ TEST(Elements_C3D8I, LinearLimitAndSixRigidBodyModes) {
 }
 
 /**
- * Exercises plastic loading, commitment, unloading and state-neutral auxiliary
- * element evaluations. Only a physical trial force/tangent evaluation may
- * overwrite material_state_new; material_state_old remains immutable.
+ * Exercises plastic loading, acceptance, unloading and state-neutral auxiliary
+ * element evaluations. Only an evaluation with a separate base state writes a
+ * material history, and only to that base state.
  */
 TEST(Elements_C3D8I, PlasticHistoryAndAuxiliaryStateNeutrality) {
     model::Model model;
@@ -735,12 +738,15 @@ TEST(Elements_C3D8I, PlasticHistoryAndAuxiliaryStateNeutrality) {
     section->region_   = model._data->parts.get()->elem_sets.get(SET_ELEM_ALL);
     model.add_section(section);
     model.compile();
-    model.step_begin();
-    loadcase::tools::NonlinearStateManager state(model);
+
+    // Reference state with zero displacement
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+    model.step_begin(state);
 
     auto* element = model._data->elements[0]->as<model::C3D8I>();
 
-    // Commit two tensile increments and then unload from the second committed state
+    // Accept two tensile increments and then unload from the second accepted state
     for (const Precision stretch : {Precision(0.004), Precision(0.008), Precision(0.007)}) {
         SCOPED_TRACE(stretch);
         model::Field displacement("U", model::FieldDomain::NODE, 8, 6);
@@ -753,37 +759,54 @@ TEST(Elements_C3D8I, PlasticHistoryAndAuxiliaryStateNeutrality) {
             displacement(node, 2) += Precision(0.10) * stretch * coords[node].x() * coords[node].z();
         }
 
-        // Physical trial evaluations must be deterministic from the committed history
-        const model::Field committed = *model._data->material_state_old;
-        model::NodeData forces("F", model::FieldDomain::ELEMENT_NODAL, 8, 6);
+        // Physical trial evaluations must be deterministic from the accepted history
+        model::State trial = state;
+        trial.displacement = displacement;
+
+        const model::Field accepted_material = state.material;
+        model::NodeData    forces("F", model::FieldDomain::ELEMENT_NODAL, 8, 6);
         forces.set_zero();
-        Precision storage[24 * 24] {};
-        const DynamicMatrix tangent = element->evaluate(storage, nullptr, &forces, &displacement, &displacement, nullptr, true);
-        const model::Field trial = *model._data->material_state_new;
-        const model::Field original_force = forces;
+        Precision           storage[24 * 24] {};
+        const DynamicMatrix tangent        = element->evaluate(state, trial, trial, storage, nullptr, &forces);
+        const model::Field  trial_material = trial.material;
+        const model::Field  original_force = forces;
         forces.set_zero();
-        element->evaluate(nullptr, nullptr, &forces, &displacement, nullptr, &displacement, nullptr, true);
+        element->evaluate(state, trial, trial, nullptr, nullptr, &forces);
         EXPECT_TRUE(tangent.allFinite());
 
-        // Auxiliary paths may reconstruct local parameters but must not commit history
-        element->evaluate(storage, nullptr, nullptr, nullptr, nullptr, nullptr, false);
-        element->evaluate(nullptr, storage, nullptr, &displacement, nullptr, nullptr, nullptr, false);
-        EXPECT_NO_THROW(model.compute_stress(displacement, &displacement));
-        EXPECT_NO_THROW(model.compute_stress(displacement, nullptr, nullptr, nullptr));
-        for (Index row = 0; row < trial.rows(); ++row) {
-            for (Index component = 0; component < trial.components(); ++component) {
-                EXPECT_DOUBLE_EQ((*model._data->material_state_old)(row, component), committed(row, component));
-                EXPECT_NEAR((*model._data->material_state_new)(row, component), trial(row, component), Precision(1e-12));
-            }
-            EXPECT_GE(trial(row, 6), committed(row, 6) - Precision(1e-12));
+        // Auxiliary paths may reconstruct local parameters but must not write a history
+        model::State reference = state.reference();
+        element->evaluate(reference, reference, reference, storage, nullptr, nullptr);
+        element->evaluate(reference, reference, trial, nullptr, storage, nullptr);
+        EXPECT_NO_THROW(model.compute_stress(state, trial, trial));
+        EXPECT_NO_THROW(model.compute_stress(reference, reference, trial));
+
+        // A history step requires an exact evaluation at the base state
+        EXPECT_THROW(element->evaluate(state, trial, reference, nullptr, nullptr, &forces), std::exception);
+
+        // Every row holds one of the seven state values of a material point
+        for (Index row = 0; row < trial_material.rows(); ++row) {
+            EXPECT_DOUBLE_EQ(state.material    (row, 0), accepted_material(row, 0));
+            EXPECT_DOUBLE_EQ(reference.material(row, 0), accepted_material(row, 0));
+            EXPECT_NEAR     (trial.material    (row, 0), trial_material   (row, 0), Precision(1e-12));
         }
+
+        // The equivalent plastic strain never decreases
+        for (Index ip = 0; ip < element->num_ip(); ++ip) {
+            const Precision accepted_peeq = element->material_state(accepted_material, ip)[6];
+            const Precision trial_peeq    = element->material_state(trial_material   , ip)[6];
+            EXPECT_GE(trial_peeq, accepted_peeq - Precision(1e-12));
+            EXPECT_GT(trial_peeq, Precision(0));
+        }
+
         for (Index node = 0; node < 8; ++node) {
             for (Index component = 0; component < 3; ++component) {
                 EXPECT_NEAR(forces(node, component), original_force(node, component), Precision(1e-9));
             }
         }
-        EXPECT_GT(trial(0, 6), Precision(0));
-        state.commit_material_state();
+
+        // Accept the trial state
+        std::swap(state, trial);
     }
     model.step_end();
 }

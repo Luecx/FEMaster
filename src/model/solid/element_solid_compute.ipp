@@ -86,36 +86,30 @@ void SolidElement<N>::evaluate_material(
  *
  * @param strain Optional total strain output.
  * @param stress Optional Cauchy stress output.
- * @param target_displacement Requested nodal displacement state u.
- * @param target_temperature Requested nodal temperature state T.
+ * @param previous State supplying the material history.
+ * @param base Base state (u0,T0) evaluated exactly.
+ * @param target Requested state (u,T).
  * @param zeta Unused thickness coordinate for solid elements.
- * @param base_displacement Base displacement state u0; nullptr denotes zero.
- * @param base_temperature Base temperature state T0; nullptr denotes the
- *        material stress-free temperature.
  */
 template<Index N>
 void SolidElement<N>::compute_stress_strain(
     FieldView    strain,
     FieldView    stress,
-    const Field& target_displacement,
-    const Field* target_temperature,
-    Precision    zeta,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target,
+    Precision    zeta
 ) {
     (void) zeta;
     this->validate_stress_views(strain, stress);
 
-    const bool exact_displacement = base_displacement == &target_displacement;
+    const bool exact_displacement = &base == &target;
 
     const auto& scheme = this->integration_scheme_stiffness();
 
     const auto reference_coords           = this->node_coords_reference();
-    const auto local_target_displacement  = this->nodal_data<3>(target_displacement);
-    StaticMatrix<N, D> local_state = StaticMatrix<N, D>::Zero();
-    if (base_displacement) {
-        local_state = this->nodal_data<D>(*base_displacement);
-    }
+    const auto local_target_displacement  = this->nodal_data<3>(target.displacement);
+    const StaticMatrix<N, D> local_state    = this->nodal_data<D>(base.displacement);
     const StaticMatrix<N, D> local_delta    = local_target_displacement - local_state;
     const StaticMatrix<N, D> current_coords = reference_coords + local_state;
 
@@ -141,8 +135,8 @@ void SolidElement<N>::compute_stress_strain(
         return result;
     };
 
-    const StaticVector<N> thermal_base   = nodal_thermal_strain(base_temperature);
-    const StaticVector<N> thermal_target = nodal_thermal_strain(target_temperature);
+    const StaticVector<N> thermal_base   = nodal_thermal_strain(base.temperature.get());
+    const StaticVector<N> thermal_target = nodal_thermal_strain(target.temperature.get());
 
     RowMatrix ip_strain = RowMatrix::Zero(scheme.count(), n_strain);
     RowMatrix ip_stress = RowMatrix::Zero(scheme.count(), n_strain);
@@ -152,7 +146,7 @@ void SolidElement<N>::compute_stress_strain(
     for (Index ip = 0; ip < scheme.count(); ++ip) {
         const auto point = scheme.get_point(ip);
 
-        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
+        const Precision* old_state = this->material_state(previous.material, ip);
 
         // Recover finite kinematics at the exact state or at the affine expansion point
         Precision det0;
@@ -181,7 +175,7 @@ void SolidElement<N>::compute_stress_strain(
 
         // The stress anchor for recovery is evaluated exactly at (u0,T).
         PK2Stress stress_target_base = stress_base;
-        if (target_temperature != base_temperature) {
+        if (target.temperature != base.temperature) {
             Vec6 constitutive_strain_target = green.voigt();
             constitutive_strain_target.head<3>().array() -= free_target;
 
@@ -222,24 +216,24 @@ void SolidElement<N>::compute_stress_strain(
 }
 
 /**
- * Recovers accumulated equivalent plastic strain from committed solid material
- * history and extrapolates the integration-point values to the element nodes.
+ * Recovers accumulated equivalent plastic strain from the solid material history
+ * of a state and extrapolates the integration-point values to the element nodes.
  *
  * Each solid integration point owns one material-state row. J2 materials expose
- * PEEQ directly from that committed row, so recovery does not reevaluate the
+ * PEEQ directly from that row, so recovery does not reevaluate the
  * constitutive law or modify trial history. The same topology-specific
  * extrapolation matrix used by stress recovery maps the scalar IP values to
  * element-nodal output.
  *
- * A J2 material whose state storage has not been allocated yet contributes
- * zero PEEQ at all element nodes. Non-J2 materials return false and
- * are excluded from the subsequent model-wide nodal average.
+ * Non-J2 materials return false and are excluded from the subsequent model-wide
+ * nodal average.
  *
  * @param peeq Scalar ELEMENT_NODAL output field.
+ * @param state State supplying the material history.
  * @return True when the element uses J2 plasticity and contributes PEEQ.
  */
 template<Index N>
-bool SolidElement<N>::compute_peeq(Field& peeq) {
+bool SolidElement<N>::compute_peeq(Field& peeq, const State& state) {
     logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components() == 1,
         "SolidElement: PEEQ recovery requires scalar ELEMENT_NODAL output");
 
@@ -252,21 +246,12 @@ bool SolidElement<N>::compute_peeq(Field& peeq) {
     const auto* j2 = mat->elasticity()->template as<material::IsotropicJ2Elasticity>();
     if (!j2) return false;
 
-    // A J2 material without allocated history is still virgin.
-    const auto& state = this->_model_data->material_state_old;
-    if (!state) {
-        for (Index node = 0; node < N; ++node) {
-            peeq_nodal(node, 0) = Precision(0);
-        }
-        return true;
-    }
-
     // Read the accepted history at every constitutive integration point.
     const auto& scheme = this->integration_scheme_stiffness();
     RowMatrix ip_peeq  = RowMatrix::Zero(scheme.count(), 1);
 
     for (Index ip = 0; ip < scheme.count(); ++ip) {
-        const Precision* old_state = this->material_state(*state, ip);
+        const Precision* old_state = this->material_state(state.material, ip);
         ip_peeq(ip, 0)             = j2->equivalent_plastic_strain(old_state);
     }
 
@@ -286,11 +271,11 @@ bool SolidElement<N>::compute_peeq(Field& peeq) {
 /**
  * Evaluates the Total-Lagrangian element response at one linearization state.
  *
- * A null linearization denotes u0 = 0. Every request evaluates the same
+ * The base state is the linearization point. Every request evaluates the same
  * Green-Lagrange/PK2 material law and the complete tangent K_T = K_M + K_G at
  * u0. Forces away from u0 are the affine approximation
- * f_int(u0) + K_T(u0) (u - u0). Trial history is written only for an exact
- * physical evaluation at u0.
+ * f_int(u0) + K_T(u0) (u - u0). The updated history is written to the base state
+ * if it is a different object than the previous state.
  *
  * The separately requested geometric operator is different from the geometric
  * part already contained in K_T(u0): it is assembled only from the linearized
@@ -298,27 +283,22 @@ bool SolidElement<N>::compute_peeq(Field& peeq) {
  * stress at u0 therefore remains part of the complete tangent and is not repeated
  * in the separate geometric operator.
  *
+ * @param previous Last accepted state supplying the material history.
+ * @param base Base state (u0,T0), receives the updated material history.
+ * @param target Requested state (u,T).
  * @param tangent_buffer Optional storage for the complete element tangent at u0.
  * @param geometric_tangent_buffer Optional storage for the geometric stiffness
  *        generated by the linearized stress increment from u0 to u.
  * @param internal_force Optional ELEMENT_NODAL force accumulator.
- * @param target_displacement Requested displacement state u.
- * @param target_temperature Requested temperature state T.
- * @param base_displacement Base displacement state u0; nullptr denotes zero.
- * @param base_temperature Base temperature state T0; nullptr denotes the
- *        material stress-free temperature.
- * @param update_state Write trial history for an exact evaluation at u_L.
  */
 template<Index N>
 MapMatrix SolidElement<N>::evaluate(
+    const State& previous,
+    State&       base,
+    const State& target,
     Precision*   tangent_buffer,
     Precision*   geometric_tangent_buffer,
-    NodeData*    internal_force,
-    const Field* target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
-    bool         update_state
+    NodeData*    internal_force
 ) {
     // Requested element outputs:
     // - complete tangent stiffness matrix K_T(u0) = K_M(u0) + K_G(S0)
@@ -331,27 +311,19 @@ MapMatrix SolidElement<N>::evaluate(
     // Validate requested outputs and evaluation state
     logging::error(with_tangent || with_geometric || with_force,
         "SolidElement: evaluation requires at least one requested output");
-    logging::error(!with_force || target_displacement != nullptr,
-        "SolidElement: internal force evaluation requires displacement");
     logging::error(!with_force || internal_force->domain == FieldDomain::ELEMENT_NODAL,
         "SolidElement: internal force output must use ELEMENT_NODAL domain");
     logging::error(!with_force || internal_force->components() >= D,
         "SolidElement: internal force requires at least three nodal components");
-    logging::error(!update_state ||
-        (base_displacement != nullptr && target_displacement == base_displacement &&
-         target_temperature == base_temperature),
-        "SolidElement: material state requires an exact evaluation at the base state");
 
     // Gather the reference nodal coordinates and prepare the displacement states
     // used for the Total-Lagrangian linearization.
     StaticMatrix<N, D> reference_coords = this->node_coords_reference();
-    StaticMatrix<N, D> disp_linear_base = StaticMatrix<N, D>::Zero();
-    StaticMatrix<N, D> disp_delta       = StaticMatrix<N, D>::Zero();
 
     // Collect the displacement u0 at the linearization point and the displacement
     // increment du = u - u0.
-    if (base_displacement)   disp_linear_base = this->nodal_data<D>(*base_displacement);
-    if (target_displacement) disp_delta       = this->nodal_data<D>(*target_displacement) - disp_linear_base;
+    StaticMatrix<N, D> disp_linear_base = this->nodal_data<D>(base.displacement);
+    StaticMatrix<N, D> disp_delta       = this->nodal_data<D>(target.displacement) - disp_linear_base;
 
     // Build the nodal coordinates of the linearization configuration x0 = X + u0.
     StaticMatrix<N, D> linearization_coords = reference_coords + disp_linear_base;
@@ -381,8 +353,8 @@ MapMatrix SolidElement<N>::evaluate(
         return result;
     };
 
-    const StaticVector<N> thermal_base   = nodal_thermal_strain(base_temperature);
-    const StaticVector<N> thermal_target = nodal_thermal_strain(target_temperature);
+    const StaticVector<N> thermal_base   = nodal_thermal_strain(base.temperature.get());
+    const StaticVector<N> thermal_target = nodal_thermal_strain(target.temperature.get());
 
     // -----------------------------------------------------------------------------
     // main loop
@@ -397,7 +369,7 @@ MapMatrix SolidElement<N>::evaluate(
     //
     // If u = u0, the internal force is evaluated directly at the linearization
     // state and no affine correction is required.
-    const bool affine_force = with_force && target_displacement != base_displacement;
+    const bool affine_force = with_force && &target != &base;
 
     // The complete tangent K_T = K_M + K_G is required either because it was
     // explicitly requested or because the affine force evaluation needs
@@ -413,6 +385,10 @@ MapMatrix SolidElement<N>::evaluate(
     StaticMatrix<D * N, D * N> tangent   = StaticMatrix<D * N, D * N>::Zero();
     StaticMatrix<D * N, D * N> geometric = StaticMatrix<D * N, D * N>::Zero();
     StaticVector<D * N>        force     = StaticVector<D * N>::Zero();
+
+    // History read from the previous state and written to a different base state
+    const ConstFieldView old_material = previous.material.view(this->field_entry);
+    const FieldView      new_material = this->updated_material(previous, base, target);
 
     // Integrate the single finite-strain constitutive response over reference volume
     const auto& scheme = this->integration_scheme_stiffness();
@@ -456,10 +432,10 @@ MapMatrix SolidElement<N>::evaluate(
         // -----------------------------------------------------------------------------
         // Locate the material-point state belonging to the current integration point
         // and access its constitutive history. old_state contains the previously
-        // committed material variables, while new_state provides writable storage
-        // for the updated state when update_state is enabled.
-        const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
-        Precision*       new_state = update_state ? this->material_state(*this->_model_data->material_state_new, ip) : nullptr;
+        // accepted material variables, while new_state provides writable storage
+        // for the updated state if the evaluation performs a constitutive step.
+        const Precision* old_state = old_material[ip][0].data();
+        Precision*       new_state = new_material ? new_material[ip][0].data() : nullptr;
 
         // Evaluate the constitutive response at the current integration point.
         // stress stores the second Piola-Kirchhoff stress S associated with the
@@ -476,7 +452,7 @@ MapMatrix SolidElement<N>::evaluate(
         // The force anchor is evaluated at the target temperature but at the
         // same base geometry u0.
         PK2Stress       stress_target_base = stress_base;
-        if ((with_force || with_geometric) && target_temperature != base_temperature) {
+        if ((with_force || with_geometric) && target.temperature != base.temperature) {
             Vec6 constitutive_strain_target = strain.voigt();
             constitutive_strain_target.head<3>().array() -= thermal_strain_target;
 
@@ -668,14 +644,15 @@ void SolidElement<N>::compute_heat_flux(Field& heat_flux, const Field& temperatu
  * The mechanical stiffness queried here is the reference-configuration linear
  * operator, so compliance evaluation does not advance persistent material state.
  *
+ * @param reference State at zero displacement supplying the stiffness.
  * @param displacement Global nodal displacement field.
  * @param result Element result field receiving the compliance contribution.
  */
 template<Index N>
-void SolidElement<N>::compute_compliance(Field& displacement, Field& result) {
+void SolidElement<N>::compute_compliance(State& reference, const Field& displacement, Field& result) {
     // Obtain the state-neutral reference tangent through the common mechanical path
     Precision buffer[D * N * D * N];
-    auto K = evaluate(buffer, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, false);
+    auto K = evaluate(reference, reference, reference, buffer, nullptr, nullptr);
 
     auto local_disp_mat     = StaticMatrix<3, N>(this->nodal_data<3>(displacement).transpose());
     auto local_displacement = Eigen::Map<StaticVector<3 * N>>(local_disp_mat.data(), 3 * N);
@@ -695,13 +672,14 @@ void SolidElement<N>::compute_compliance(Field& displacement, Field& result) {
  *
  * The derivative is evaluated on the same reference-configuration small-strain
  * kinematics as the reference branch of `evaluate()`. Constitutive history is
- * read from the committed state and no persistent trial target is supplied.
+ * read from the reference state and never written.
  *
+ * @param reference State supplying the material history.
  * @param displacement Current nodal displacement field.
  * @param result Element result field receiving the three angle derivatives.
  */
 template<Index N>
-void SolidElement<N>::compute_compliance_angle_derivative(Field& displacement, Field& result) {
+void SolidElement<N>::compute_compliance_angle_derivative(const State& reference, const Field& displacement, Field& result) {
     if (!this->_model_data || !this->_model_data->material_orientation) {
         return;
     }
@@ -744,9 +722,9 @@ void SolidElement<N>::compute_compliance_angle_derivative(Field& displacement, F
         const StaticVector<n_strain> strain   = B * local_displacement;
 
         // Evaluate transformation derivatives at the physical reference point
-        // from committed material history without producing a trial state.
+        // from the material history without producing an updated state.
         const Vec3 position_reference = this->interpolate<D>(reference_coords, point.r, point.s, point.t);
-        const Precision* old_state    = this->material_state(*this->_model_data->material_state_old, n);
+        const Precision* old_state    = this->material_state(reference.material, n);
 
         const auto tangent_derivatives = get_section()->tangent_rotation_derivatives(
             position_reference,

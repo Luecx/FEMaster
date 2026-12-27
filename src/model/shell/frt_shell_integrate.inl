@@ -287,13 +287,14 @@ Mat3 FRTShell<N>::integrate_tensor_field(
 /**
  * Computes the element compliance contribution `u^T K u`.
  *
+ * @param reference State at zero displacement supplying the stiffness.
  * @param displacement Global nodal displacement field.
  * @param result Element result field receiving the scalar compliance.
  */
 template<Index N>
-void FRTShell<N>::compute_compliance(Field& displacement, Field& result) {
+void FRTShell<N>::compute_compliance(State& reference, const Field& displacement, Field& result) {
     Precision buffer[num_dofs * num_dofs];
-    MapMatrix K = evaluate(buffer, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, false);
+    MapMatrix K = evaluate(reference, reference, reference, buffer, nullptr, nullptr);
     const Vec6N u = element_displacement_vector(displacement);
 
     result(this->elem_id, 0) = u.dot(K * u);

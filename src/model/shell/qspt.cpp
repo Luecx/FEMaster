@@ -139,13 +139,13 @@ Precision QSPT::effective_density() {
  * tangent entry is divided by physical thickness to recover the material-level
  * engineering shear modulus.
  *
- * The auxiliary query reads the committed material state but supplies no target
- * state. Building QSPT stiffness therefore cannot overwrite a physical trial
- * history produced by a nonlinear constitutive evaluation elsewhere.
+ * The auxiliary query only reads the material history. Building QSPT stiffness
+ * therefore never changes the history of any state.
  *
+ * @param previous State supplying the material history.
  * @return Non-zero effective in-plane engineering shear modulus.
  */
-Precision QSPT::effective_shear_modulus() {
+Precision QSPT::effective_shear_modulus(const State& previous) {
     // Construct a right-handed reference shell basis at the element center
     const NodeCoords coords = this->node_coords_reference();
     const Vec3       center = coords.colwise().mean().transpose();
@@ -163,7 +163,7 @@ Precision QSPT::effective_shear_modulus() {
     ShellStressResultants  zero_resultants;
     Mat8                   tangent;
 
-    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[0];
+    const ConstFieldView old_state = previous.material.view(this->field_entry)[0];
     this->get_section()->evaluate(
         center,
         shell_basis,
@@ -182,7 +182,7 @@ Precision QSPT::effective_shear_modulus() {
     return g;
 }
 
-QSPT::ShearState QSPT::shear_state() {
+QSPT::ShearState QSPT::shear_state(const State& previous) {
     const GeometryData data = geometry_data();
     const Precision h = data.h12 * data.h23 / (data.h13 * data.h24);
     logging::error(h > kGeomTol,
@@ -205,14 +205,14 @@ QSPT::ShearState QSPT::shear_state() {
         state.fn.template segment<3>(3 * i) = term;
     }
 
-    state.flexibility = data.area / (effective_shear_modulus() * this->get_section()->thickness_);
+    state.flexibility = data.area / (effective_shear_modulus(previous) * this->get_section()->thickness_);
     logging::error(state.flexibility > kGeomTol,
                    "QSPT flexibility became singular for element ", this->label());
     return state;
 }
 
-QSPT::StiffnessMatrix QSPT::stiffness_impl() {
-    const ShearState state = shear_state();
+QSPT::StiffnessMatrix QSPT::stiffness_impl(const State& previous) {
+    const ShearState state = shear_state(previous);
     return (Precision(1) / state.flexibility) * (state.fn * state.fn.transpose());
 }
 
@@ -251,37 +251,29 @@ QSPT::MassMatrix QSPT::mass_impl() {
  *
  * QSPT has one constant mechanical stiffness and no stress-dependent geometric
  * contribution or constitutive history. Requested internal force is therefore
- * exactly K u for the supplied displacement, independent of the optional
- * linearization state.
+ * exactly K u for the supplied displacement, independent of the base state.
  */
 MapMatrix QSPT::evaluate(
+    const State& previous,
+    State&       base,
+    const State& target,
     Precision*   tangent,
     Precision*   geometric_tangent,
-    NodeData*    internal_force,
-    const Field* target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
-    bool         update_state
+    NodeData*    internal_force
 ) {
-    (void) target_temperature;
-    (void) base_displacement;
-    (void) base_temperature;
-    (void) update_state;
+    (void) base;
 
     const bool need_stiffness = tangent != nullptr || internal_force != nullptr;
     StiffnessMatrix K = StiffnessMatrix::Zero();
     if (need_stiffness) {
-        K = stiffness_impl();
+        K = stiffness_impl(previous);
     }
 
     if (internal_force != nullptr) {
-        logging::error(target_displacement != nullptr,
-            "QSPT: internal force evaluation requires displacement");
         logging::error(internal_force->components() >= 3,
             "QSPT: internal force requires at least three nodal components");
 
-        const StaticVector<12> u     = displacement_vector(*target_displacement);
+        const StaticVector<12> u     = displacement_vector(target.displacement);
         const StaticVector<12> force = K * u;
 
         // element-nodal rows of this element
@@ -326,12 +318,13 @@ StaticVector<12> QSPT::displacement_vector(const Field& displacement) {
     return u;
 }
 
-bool QSPT::compute_shear_flow(Field& shear_flow,
+bool QSPT::compute_shear_flow(Field&       shear_flow,
+                              const State& previous,
                               const Field& displacement) {
     // element-nodal rows of this element
     const FieldView flow = shear_flow.view(this->field_entry);
 
-    const ShearState state = shear_state();
+    const ShearState state = shear_state(previous);
     const StaticVector<12> u = displacement_vector(displacement);
     const Precision beta = (state.fn.dot(u)) / state.flexibility;
 
@@ -467,9 +460,9 @@ Mat3 QSPT::integrate_tensor_field(bool scale_by_density, const TenField& field) 
     return result;
 }
 
-void QSPT::compute_compliance(Field& displacement, Field& result) {
+void QSPT::compute_compliance(State& reference, const Field& displacement, Field& result) {
     const StaticVector<12> u = displacement_vector(displacement);
-    const Precision c = u.dot(stiffness_impl() * u);
+    const Precision c = u.dot(stiffness_impl(reference) * u);
     result(this->elem_id, 0) = c;
 }
 

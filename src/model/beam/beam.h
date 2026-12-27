@@ -126,9 +126,8 @@ struct BeamElement : StructuralElement {
     // internally; no global integration-point stress field is exchanged with the solver.
     virtual StaticMatrix<N * 6, N * 6> stiffness_impl() = 0;
     virtual StaticMatrix<N * 6, N * 6> stiffness_geom_impl(
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_temperature
+        State&       base,
+        const State& target
     ) = 0;
     virtual StaticMatrix<N * 6, N * 6> mass_impl() = 0;
 
@@ -142,14 +141,12 @@ struct BeamElement : StructuralElement {
     // base displacement u0 = 0. Target and base temperatures are nevertheless
     // explicit so thermal changes follow the common structural-state contract.
     MapMatrix evaluate(
+        const State& previous,
+        State&       base,
+        const State& target,
         Precision*   tangent,
         Precision*   geometric_tangent,
-        NodeData*    internal_force,
-        const Field* target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature,
-        bool         update_state
+        NodeData*    internal_force
     ) override;
     MapMatrix mass(Precision* buffer) override;
 
@@ -167,10 +164,9 @@ struct BeamElement : StructuralElement {
     bool compute_section_forces(
         Field&       section_forces,
         Field&       section_moments,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature  = nullptr
+        const State& previous,
+        const State& base,
+        const State& target
     ) override;
 
     // One-point midpoint integration of scalar, vector and tensor fields over
@@ -201,7 +197,7 @@ protected:
     // Linear beam operators accept either an implicit reference state or an
     // explicit base field with exactly zero translations and rotations at this
     // element's nodes. Nonzero bases require a finite-rotation formulation.
-    void validate_reference_base_displacement(const Field* base_displacement) const;
+    void validate_reference_base_displacement(const Field& base_displacement) const;
 };
 
 } // namespace model

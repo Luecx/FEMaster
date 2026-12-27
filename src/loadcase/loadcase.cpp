@@ -45,7 +45,12 @@ void LoadCase::run() {
     bool step_active = false;
     try {
         prepare();
-        model->step_begin();
+
+        // The accepted state starts at the current model configuration
+        state.displacement = model->get_displacement();
+        state.temperature  = model->_data->temperature;
+
+        model->step_begin(state);
         step_active = true;
         execute();
     } catch (...) {
@@ -80,15 +85,14 @@ void LoadCase::print_banner(const std::string& title) const {
  * and discards material history, which is lazily recreated before element
  * evaluation. Explicit initial temperature and velocity remain unchanged.
  */
-void LoadCase::prepare_state() const {
+void LoadCase::prepare_state() {
     if (resume) return;
 
     model->reset_displacement();
     const auto& reference_temperature = model->_data->temperature_reference;
     model->_data->temperature = reference_temperature
         ? std::make_shared<model::Field>(*reference_temperature) : nullptr;
-    model->_data->material_state_old.reset();
-    model->_data->material_state_new.reset();
+    state = model::State{};
 
     for (const auto& contact : model->_data->contacts) {
         contact.reset_state();

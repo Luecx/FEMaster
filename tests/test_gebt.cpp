@@ -102,12 +102,11 @@ template<typename Element>
 typename GebtTest<Element>::VecQ GebtTest<Element>::force(const model::Field& displacement) {
     model::NodeData output("F", model::FieldDomain::ELEMENT_NODAL, N, 6);
     output.set_zero();
-    element_->evaluate(
-        nullptr, nullptr, &output,
-        &displacement, nullptr,
-        &displacement, nullptr,
-        false
-    );
+
+    // Exact evaluation, base and target are the same state
+    model::State state;
+    state.displacement = displacement;
+    element_->evaluate(state, state, state, nullptr, nullptr, &output);
 
     VecQ result;
     for (Index dof = 0; dof < num_dofs; ++dof) result(dof) = output(dof / 6, dof % 6);
@@ -137,14 +136,13 @@ TYPED_TEST(GebtTest, ReferenceTangentAndMassAreSymmetric) {
     this->build(2.0, 0.2, this->offset_profile());
     ASSERT_NE(this->element_, nullptr);
 
+    // Reference state with zero displacement
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, TestFixture::N, 6);
+
     Precision     stiffness_storage[n * n] {};
     Precision     mass_storage     [n * n] {};
-    DynamicMatrix K = this->element_->evaluate(
-        stiffness_storage, nullptr, nullptr,
-        nullptr, nullptr,
-        nullptr, nullptr,
-        false
-    );
+    DynamicMatrix K = this->element_->evaluate(state, state, state, stiffness_storage, nullptr, nullptr);
     DynamicMatrix M = this->element_->mass(mass_storage);
 
     EXPECT_TRUE(K.allFinite());
@@ -190,24 +188,20 @@ TYPED_TEST(GebtTest, TangentMatchesResidualDerivative) {
     // Deformed state with large, node-dependent rotations
     const std::array<Precision, 6> amplitude{0.06, 0.15, -0.09, 0.42, -0.38, 0.55};
 
-    model::Field state("U", model::FieldDomain::NODE, TestFixture::N, 6);
+    model::State state;
+    state.displacement = model::Field("U", model::FieldDomain::NODE, TestFixture::N, 6);
     for (Index dof = 0; dof < n; ++dof) {
-        state(dof / 6, dof % 6) = amplitude[dof % 6] * std::cos(Precision(1.3) * static_cast<Precision>(dof));
+        state.displacement(dof / 6, dof % 6) = amplitude[dof % 6] * std::cos(Precision(1.3) * static_cast<Precision>(dof));
     }
 
     Precision     storage[n * n] {};
-    DynamicMatrix K = this->element_->evaluate(
-        storage, nullptr, nullptr,
-        &state, nullptr,
-        &state, nullptr,
-        false
-    );
+    DynamicMatrix K = this->element_->evaluate(state, state, state, storage, nullptr, nullptr);
 
     // Central differences of the exact residual
     const Precision h = Precision(2e-6);
     for (Index column = 0; column < n; ++column) {
-        model::Field plus  = state;
-        model::Field minus = state;
+        model::Field plus  = state.displacement;
+        model::Field minus = state.displacement;
         plus (column / 6, column % 6) += h;
         minus(column / 6, column % 6) -= h;
 
@@ -226,13 +220,12 @@ TYPED_TEST(GebtTest, SlenderCantileverDoesNotLock) {
     this->build(L, 0.0, profile);
     ASSERT_NE(this->element_, nullptr);
 
+    // Reference state with zero displacement
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, TestFixture::N, 6);
+
     Precision     storage[n * n] {};
-    DynamicMatrix K = this->element_->evaluate(
-        storage, nullptr, nullptr,
-        nullptr, nullptr,
-        nullptr, nullptr,
-        false
-    );
+    DynamicMatrix K = this->element_->evaluate(state, state, state, storage, nullptr, nullptr);
 
     // Clamp the first node
     DynamicVector load = DynamicVector::Zero(n - 6);

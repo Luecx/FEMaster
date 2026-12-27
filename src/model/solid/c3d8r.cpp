@@ -135,12 +135,13 @@ C3D8R::GradientMatrix C3D8R::mean_reference_gradient(Precision& reference_volume
  *
  * The hourglass modulus is an auxiliary stabilization quantity rather than a
  * constitutive update of the current continuum state. The zero-strain tangent
- * therefore reads the immutable committed row and supplies no target state.
+ * therefore only reads the history of the previous state.
  *
+ * @param previous State supplying the material history.
  * @return Mean material shear diagonal `(C44 + C55 + C66) / 3`.
  */
-Precision C3D8R::hourglass_material_scale() {
-    const Precision* old_state = this->material_state(*this->_model_data->material_state_old, 0);
+Precision C3D8R::hourglass_material_scale(const State& previous) {
+    const Precision* old_state = this->material_state(previous.material, 0);
 
     const Mat6 material_tangent = material_tangent_reference(
         Precision(0), Precision(0), Precision(0), old_state, nullptr);
@@ -167,9 +168,10 @@ Precision C3D8R::hourglass_material_scale() {
  * translational directions. The final matrix is symmetrized only to remove
  * round-off asymmetry.
  *
+ * @param previous State supplying the material history.
  * @return Constant 24-by-24 hourglass tangent in node-major DOF ordering.
  */
-C3D8R::Matrix24 C3D8R::hourglass_stiffness() {
+C3D8R::Matrix24 C3D8R::hourglass_stiffness(const State& previous) {
     const auto reference_coords = node_coords_reference();
 
     Precision reference_volume         = Precision(0);
@@ -184,7 +186,7 @@ C3D8R::Matrix24 C3D8R::hourglass_stiffness() {
     // Reference stabilization scale
     //
     //     k_hg = alpha G_eff V0 sum_a ||grad_bar N_a||^2.
-    const Precision material_scale = hourglass_material_scale();
+    const Precision material_scale = hourglass_material_scale(previous);
     const Precision gradient_scale = mean_gradient.array().square().sum();
     const Precision hourglass_scale =
         default_hourglass_coefficient * material_scale * reference_volume * gradient_scale;
@@ -260,26 +262,30 @@ void C3D8R::assemble_local_force(Field& node_forces, const Vector24& local_force
  * reference hourglass operator is linear and state-neutral, so it contributes to
  * the complete tangent and to the internal force at the requested displacement,
  * but never to the separate perturbation geometric stiffness.
+ *
+ * @param previous Last accepted state supplying the material history.
+ * @param base Base state (u0,T0), receives the updated material history.
+ * @param target Requested state (u,T).
+ * @param tangent Optional storage for the complete element tangent.
+ * @param geometric_tangent Optional storage for the perturbation geometric stiffness.
+ * @param internal_force Optional ELEMENT_NODAL force accumulator.
+ * @return Map onto the first requested matrix, empty for force-only calls.
  */
 MapMatrix C3D8R::evaluate(
+    const State& previous,
+    State&       base,
+    const State& target,
     Precision*   tangent,
     Precision*   geometric_tangent,
-    NodeData*    internal_force,
-    const Field* target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
-    bool         update_state
+    NodeData*    internal_force
 ) {
     MapMatrix mapped = SolidElement<N>::evaluate(
+        previous,
+        base,
+        target,
         tangent,
         geometric_tangent,
-        internal_force,
-        target_displacement,
-        target_temperature,
-        base_displacement,
-        base_temperature,
-        update_state
+        internal_force
     );
 
     const bool need_hourglass = tangent != nullptr || internal_force != nullptr;
@@ -287,14 +293,12 @@ MapMatrix C3D8R::evaluate(
         return mapped;
     }
 
-    const Matrix24 hourglass = hourglass_stiffness();
+    const Matrix24 hourglass = hourglass_stiffness(previous);
 
     if (internal_force != nullptr) {
-        logging::error(target_displacement != nullptr,
-            "C3D8R: hourglass force requires displacement");
         assemble_local_force(
             *internal_force,
-            hourglass * local_displacement(*target_displacement));
+            hourglass * local_displacement(target.displacement));
     }
 
     if (tangent != nullptr) {

@@ -41,7 +41,11 @@ TEST(SolidThermal, FreeExpansionAndRestrainedPrestress) {
     model.add_section(section);
 
     model.compile();
-    model.step_begin();
+
+    // Reference state with zero displacement at the stress-free temperature
+    model::State state;
+    state.displacement = model::Field("U0", model::FieldDomain::NODE, 8, 6);
+    model.step_begin(state);
 
     auto temperature = std::make_shared<model::Field>(
         "TEMP", model::FieldDomain::NODE, 8, 1);
@@ -59,9 +63,11 @@ TEST(SolidThermal, FreeExpansionAndRestrainedPrestress) {
         displacement(node, 2) = 0.2 * coords[node].z();
     }
 
-    auto stress_strain =
-        model.compute_stress(
-            displacement, temperature.get(), nullptr, nullptr);
+    model::State target;
+    target.displacement = displacement;
+    target.temperature  = temperature;
+
+    auto stress_strain = model.compute_stress(state, state, target);
     // Project unaveraged recovery to the nodal values tested here
     const auto stress = std::get<0>(stress_strain).nodal_avg(*model._data, "STRESS");
     const auto strain = std::get<1>(stress_strain).nodal_avg(*model._data, "STRAIN");
@@ -81,16 +87,11 @@ TEST(SolidThermal, FreeExpansionAndRestrainedPrestress) {
 
     Precision kg_storage[24 * 24] {};
     const DynamicMatrix Kg_free =
-        element->evaluate(
-            nullptr, kg_storage, nullptr,
-            &displacement, temperature.get(),
-            nullptr, nullptr,
-            false);
+        element->evaluate(state, state, target, nullptr, kg_storage, nullptr);
     EXPECT_LT(Kg_free.norm(), 1e-8);
 
-    displacement.set_zero();
-    stress_strain =
-        model.compute_stress(displacement);
+    target.displacement.set_zero();
+    stress_strain = model.compute_stress(state, state, target);
     const auto restrained_stress = std::get<0>(stress_strain).nodal_avg(*model._data, "STRESS");
     const Precision expected = -1000.0 / (1.0 - 2.0 * 0.25) * 0.2;
 
@@ -104,9 +105,9 @@ TEST(SolidThermal, FreeExpansionAndRestrainedPrestress) {
     }
 
     const auto [stress_ip, strain_ip] = model.compute_stress(
-        displacement, nullptr, nullptr, nullptr, model::FieldDomain::ELEMENT_IP);
+        state, state, target, model::FieldDomain::ELEMENT_IP);
     const auto [stress_element, strain_element] = model.compute_stress(
-        displacement, nullptr, nullptr, nullptr, model::FieldDomain::ELEMENT);
+        state, state, target, model::FieldDomain::ELEMENT);
     EXPECT_EQ(stress_ip.rows(), 8);
     EXPECT_EQ(stress_element.rows(), 1);
     EXPECT_EQ(stress_ip.domain, model::FieldDomain::ELEMENT_IP);
@@ -119,7 +120,7 @@ TEST(SolidThermal, FreeExpansionAndRestrainedPrestress) {
     EXPECT_NEAR(strain_element(0, 0), 0.0, 1e-9);
 
     const DynamicMatrix Kg_restrained =
-        element->evaluate(nullptr, kg_storage, nullptr, &displacement, nullptr, false);
+        element->evaluate(state, state, target, nullptr, kg_storage, nullptr);
     EXPECT_GT(Kg_restrained.norm(), 1e-6);
 
     model.step_end();

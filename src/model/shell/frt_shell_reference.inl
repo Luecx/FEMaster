@@ -449,18 +449,20 @@ Precision FRTShell<N>::topology_stiffness_scale() const {
  *
  * The physical reference position and pointwise material basis are supplied to
  * the section, and the current topology stiffness scale is applied to the
- * returned tangent. Arbitrary reference coordinates use the committed material
- * state of the closest shell integration point. No target state is supplied,
+ * returned tangent. Arbitrary reference coordinates use the material history
+ * of the closest shell integration point. No target state is supplied,
  * because this helper serves linear/reference stiffness and recovery queries.
  *
  * @param r First natural coordinate.
  * @param s Second natural coordinate.
+ * @param old_material Material history of this element.
  * @return Scaled generalized section tangent.
  */
 template<Index N>
 typename FRTShell<N>::Mat8 FRTShell<N>::resultant_stiffness(
-    Precision r,
-    Precision s
+    Precision      r,
+    Precision      s,
+    ConstFieldView old_material
 ) const {
     // Construct the zero-strain generalized query in the pointwise shell basis
     ShellGeneralizedStrain zero_strain(Vec8::Zero());
@@ -485,7 +487,7 @@ typename FRTShell<N>::Mat8 FRTShell<N>::resultant_stiffness(
         }
     }
 
-    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[state_ip];
+    const ConstFieldView old_state = old_material[state_ip];
 
     shell_section()->evaluate(reference_position(r, s), reference_basis_global(r, s), zero_strain, old_state, FieldView{}, zero_resultants, H);
 

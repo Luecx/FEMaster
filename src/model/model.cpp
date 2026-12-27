@@ -112,10 +112,9 @@ void Model::reset_displacement() {
 /**
  * Initializes persistent element state required during one analysis step.
  *
- * Material-point history is allocated on first use after section assignment,
- * with exactly the state values required by the current constitutive laws. A
- * subsequent step reuses the committed field unless an independent analysis has
- * cleared it.
+ * The material history of the state is allocated on first use after section
+ * assignment, with exactly the state values required by the current constitutive
+ * laws. A state that already owns a history keeps it.
  *
  * Every compiled structural element receives a lifecycle callback. Elements
  * that do not require persistent step data use the default no-op implementation,
@@ -128,28 +127,21 @@ void Model::reset_displacement() {
  * OpenMP boundary. After all workers have completed, a failed initialization
  * releases every potentially created element cache through `step_end()` and
  * rethrows the first captured exception.
+ *
+ * @param state Accepted state at the start of the step.
  */
-void Model::step_begin() {
-    // Initialize material history before element caches inspect constitutive
-    // tangents. Both states share one layout in which every material point owns
-    // exactly the values of its elastic law.
+void Model::step_begin(State& state) {
+    // Every material point owns exactly the values of its elastic law
     const FieldLayout::Ptr state_layout = material_state_layout();
 
-    if (!_data->material_state_old) {
-        _data->material_state_old = std::make_shared<Field>(
-            "MATERIAL_STATE_OLD", FieldDomain::ELEMENT_MP, state_layout, 1);
-        _data->material_state_new = std::make_shared<Field>(
-            "MATERIAL_STATE_NEW", FieldDomain::ELEMENT_MP, state_layout, 1);
-
-        initialize_material_state(*_data->material_state_old);
-        _data->material_state_new->values = _data->material_state_old->values;
-    } else {
-        logging::error(_data->material_state_new != nullptr
-                    && _data->material_state_old != _data->material_state_new,
-            "Model: material history requires separate old and new states");
-        logging::error(*_data->material_state_old->layout() == *state_layout,
-            "Model: material history is incompatible with the current mesh or material");
+    // A default constructed field has no domain and thus no history yet
+    if (state.material.domain == FieldDomain::UNKNOWN) {
+        state.material = Field("MATERIAL_STATE", FieldDomain::ELEMENT_MP, state_layout, 1);
+        initialize_material_state(state.material);
     }
+
+    logging::error(*state.material.layout() == *state_layout,
+        "Model: material history is incompatible with the current mesh or material");
 
     const Index element_count = static_cast<Index>(_data->elements.size());
 
@@ -177,8 +169,7 @@ void Model::step_begin() {
  * Releases persistent element state associated with the current analysis step.
  *
  * The callback is sent to every compiled structural element and is safe after a
- * partially completed `step_begin()`. Persistent model topology, material
- * history and reusable thread-local evaluation workspaces remain unchanged.
+ * partially completed `step_begin()`. Persistent model topology and reusable thread-local evaluation workspaces remain unchanged.
  */
 void Model::step_end() {
     // Release only the analysis-local caches owned by structural elements

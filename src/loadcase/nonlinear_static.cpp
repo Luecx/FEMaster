@@ -14,9 +14,9 @@
  *     u(lambda, q) = u_initial + lambda * u_particular + T q.
  *
  * The load case wires stateful nonlinear subsystems into the generic trial
- * callbacks owned by the path controllers. `NonlinearStateManager` owns the
- * material history buffers and coordinates contact trial state, while the
- * nonlinear solver remains independent of both state implementations.
+ * callbacks owned by the path controllers. The accepted and the trial State are
+ * two separate objects, accepting an increment swaps them. The
+ * `NonlinearStateManager` coordinates the trial state of the contacts.
  *
  * @see NonlinearStatic
  * @see tools::LoadControl
@@ -169,36 +169,37 @@ void NonlinearStatic::prepare() {
  * analytic load tangent df/du, which is subtracted from the structural tangent
  * and selects the general direct solver because it is not symmetrized.
  *
- * Trial material state is separate from condition history and is accepted only
- * with a converged increment. Global fields and requested output are recovered
+ * The trial State is separate from the accepted State and replaces it only with a
+ * converged increment. Global fields and requested output are recovered
  * for accepted states, then temporary geometry/state handles and element caches
  * are restored according to the existing nonlinear lifecycle. The analysis
  * retains solver and path settings, never a copy of condition definitions.
  */
 void NonlinearStatic::execute() {
-    // Recover the total displacement carried over from the previous step.
-    model::Field initial_displacement = model->get_displacement();
+    // Total displacement carried over from the previous step
+    const model::Field initial_displacement = state.displacement;
 
     tools::NonlinearStateManager nonlinear_state(*model);
 
-    // Derived nonlinear output recovery must restart from the committed
-    // constitutive history before each independent post-processing operation.
-    // The handler owns the recovery order; the step only supplies this state
-    // preparation hook.
-    output.set_before_compute([&nonlinear_state]() {
-        nonlinear_state.reset_material_state();
-    });
-
     // A predefined target temperature acts in full from the first Newton
     // evaluation; only structural loads follow the incremental load factor.
-    model::Field* step_temperature = model->_data->temperature_target
-        ? model->_data->temperature_target.get()
-        : model->_data->temperature.get();
+    const model::Field::Ptr step_temperature = model->_data->temperature_target
+        ? model->_data->temperature_target
+        : model->_data->temperature;
+
+    // Every Newton evaluation integrates the material from the accepted state and
+    // overwrites the trial state. A rejected trial needs no restoration.
+    model::State& accepted = state;
+    model::State  trial    = state;
+    trial.temperature      = step_temperature;
+
+    // Results are recovered exactly at the accepted state
+    output.set_base(&accepted);
 
     // The temperature jump is not parameterized by the Riks load factor.
     // Allow Riks only when the prescribed field equals the carried base.
     if (control == NonlinearControl::ArcLength) {
-        const model::Field* base_temperature = model->_data->temperature.get();
+        const model::Field::Ptr& base_temperature = model->_data->temperature;
         bool changed = (step_temperature == nullptr) != (base_temperature == nullptr);
         if (!changed && step_temperature) {
             for (Index i = 0; i < step_temperature->rows(); ++i) {
@@ -303,11 +304,9 @@ void NonlinearStatic::execute() {
         ? reduced_initial_load.lpNorm<Eigen::Infinity>()
         : Precision(0);
 
-    model::Field displacement = system_dofs.expand(u_total);
-
     auto update_positions = [&]() {
-        displacement = system_dofs.expand(u_total);
-        model->set_displacement(displacement);
+        accepted.displacement = system_dofs.expand(u_total);
+        model->set_displacement(accepted.displacement);
     };
 
     update_positions();
@@ -351,13 +350,8 @@ void NonlinearStatic::execute() {
                               DynamicVector&       residual,
                               SparseMatrix&        tangent,
                               SparseMatrix*        full_tangent) {
-        nonlinear_state.reset_material_state();
-
-        const DynamicVector u_evaluation = recover_total_displacement(q, lambda);
-        const model::Field displacement_evaluation =
-            system_dofs.expand(u_evaluation);
-
-        model->set_displacement(displacement_evaluation);
+        trial.displacement = system_dofs.expand(recover_total_displacement(q, lambda));
+        model->set_displacement(trial.displacement);
 
         model::Field element_mat = model->_data->create_field_(
             "ELEMENT_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
@@ -372,12 +366,10 @@ void NonlinearStatic::execute() {
             Kt = model->build_tangent_stiffness_matrix(
                 system_dofs,
                 element_mat,
-                displacement_evaluation,
-                step_temperature,
-                displacement_evaluation,
-                step_temperature,
+                accepted,
+                trial,
+                trial,
                 nullptr,
-                true,
                 &tangent_pattern
             );
             internal_mat = element_mat.nodal_sum(*model->_data, "INTERNAL_FORCES");
@@ -445,13 +437,8 @@ void NonlinearStatic::execute() {
                                  Precision            lambda,
                                  DynamicVector&       residual) {
         current_evaluation_lambda = lambda;
-        nonlinear_state.reset_material_state();
-
-        const DynamicVector u_evaluation = recover_total_displacement(q, lambda);
-        const model::Field displacement_evaluation =
-            system_dofs.expand(u_evaluation);
-
-        model->set_displacement(displacement_evaluation);
+        trial.displacement = system_dofs.expand(recover_total_displacement(q, lambda));
+        model->set_displacement(trial.displacement);
 
         model::Field element_mat = model->_data->create_field_(
             "ELEMENT_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
@@ -462,14 +449,7 @@ void NonlinearStatic::execute() {
         logging::disable();
 
         try {
-            model->build_internal_force(
-                element_mat,
-                displacement_evaluation,
-                step_temperature,
-                &displacement_evaluation,
-                step_temperature,
-                true
-            );
+            model->build_internal_force(element_mat, accepted, trial, trial);
             internal_mat = element_mat.nodal_sum(*model->_data, "INTERNAL_FORCES");
             model->build_contact_force(system_dofs, internal_mat);
         } catch (...) {
@@ -575,7 +555,7 @@ void NonlinearStatic::execute() {
         // A temperature jump can drive Newton even when the mechanical load
         // increment is zero. Retain the starting residual as the normalization
         // scale so its relative force residual remains finite.
-        if (step_temperature != model->_data->temperature.get()) {
+        if (step_temperature != model->_data->temperature) {
             fixed_temperature_force = std::max(
                 fixed_temperature_force,
                 accepted_residual.lpNorm<Eigen::Infinity>());
@@ -707,15 +687,7 @@ void NonlinearStatic::execute() {
         model::Field increment_element = model->_data->create_field_(
             "ELEMENT_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
 
-        nonlinear_state.reset_material_state();
-        model->build_internal_force(
-            increment_element,
-            displacement,
-            step_temperature,
-            &displacement,
-            step_temperature,
-            true
-        );
+        model->build_internal_force(increment_element, accepted, accepted, accepted);
 
         model::NodeData increment_internal = increment_element.nodal_sum(*model->_data, "INTERNAL_FORCES");
         model->build_contact_force(system_dofs, increment_internal);
@@ -745,7 +717,7 @@ void NonlinearStatic::execute() {
         using io::writer::OutputField;
 
         output.begin_frame(lambda, "_" + std::to_string(increment));
-        output.provide(OutputField::DISPLACEMENT,        displacement);
+        output.provide(OutputField::DISPLACEMENT,        accepted.displacement);
         output.provide(OutputField::EXTERNAL_FORCES,     increment_external);
         output.provide(OutputField::INTERNAL_FORCES,     increment_internal);
         output.provide(OutputField::REACTION_FORCES,     increment_reactions);
@@ -762,7 +734,6 @@ void NonlinearStatic::execute() {
         increment_start_lambda = load_factor;
         increment_start_displacement =
             recover_total_displacement(q_total, load_factor);
-        nonlinear_state.reset_material_state();
         nonlinear_state.begin_contact_trial();
     };
 
@@ -776,12 +747,15 @@ void NonlinearStatic::execute() {
         }
 
         nonlinear_state.commit_contact_trial();
-        nonlinear_state.commit_material_state();
+
+        // The converged trial becomes the accepted state. The next trial starts
+        // as its copy, elements without a history update keep their values.
+        std::swap(accepted, trial);
+        trial = accepted;
     };
 
     auto rollback_increment_trial = [&]() {
         nonlinear_state.rollback_contact_trial();
-        nonlinear_state.reset_material_state();
     };
 
     auto begin_line_search_trial = [&]() {
@@ -963,18 +937,15 @@ void NonlinearStatic::execute() {
     model::Field final_element = model->_data->create_field_(
         "ELEMENT_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
 
-    nonlinear_state.reset_material_state();
     auto final_Kt = Timer::measure(
         [&]() {
             return model->build_tangent_stiffness_matrix(
                 system_dofs,
                 final_element,
-                displacement,
-                step_temperature,
-                displacement,
-                step_temperature,
+                accepted,
+                accepted,
+                accepted,
                 nullptr,
-                true,
                 &tangent_pattern
             );
         },
@@ -1029,7 +1000,7 @@ void NonlinearStatic::execute() {
     final_lambda(0) = load_factor;
 
     output.begin_frame(load_factor, "_" + std::to_string(final_frame));
-    output.provide(OutputField::DISPLACEMENT,        displacement);
+    output.provide(OutputField::DISPLACEMENT,        accepted.displacement);
     output.provide(OutputField::EXTERNAL_FORCES,     global_load_final);
     output.provide(OutputField::INTERNAL_FORCES,     final_internal);
     output.provide(OutputField::REACTION_FORCES,     reaction_masked);
@@ -1040,7 +1011,7 @@ void NonlinearStatic::execute() {
     output.write_frame(*writer, model->_data.get());
 
     // Commit the converged total configuration for the next RESUME step.
-    model->set_displacement(displacement);
+    model->set_displacement(accepted.displacement);
 }
 
 } // namespace loadcase

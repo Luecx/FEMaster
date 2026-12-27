@@ -98,14 +98,12 @@ struct ShellElement : StructuralElement {
     SurfacePtr surface(Index surface_id) override = 0;
     Precision  volume() override = 0;
     MapMatrix  evaluate(
+        const State& previous,
+        State&       base,
+        const State& target,
         Precision*   tangent,
         Precision*   geometric_tangent,
-        NodeData*    internal_force,
-        const Field* target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature,
-        bool         update_state
+        NodeData*    internal_force
     ) override = 0;
     MapMatrix  mass(Precision* buffer) override = 0;
     bool       is_shell() const override { return true; }
@@ -172,19 +170,17 @@ struct ShellElement : StructuralElement {
     void compute_stress_strain(
         FieldView    strain,
         FieldView    stress,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        Precision    zeta,
-        const Field* base_displacement,
-        const Field* base_temperature
+        const State& previous,
+        const State& base,
+        const State& target,
+        Precision    zeta
     ) override {
         (void) strain;
         (void) stress;
-        (void) target_displacement;
-        (void) target_temperature;
+        (void) previous;
+        (void) base;
+        (void) target;
         (void) zeta;
-        (void) base_displacement;
-        (void) base_temperature;
         // Unsupported recovery leaves the output rows undefined.
     }
 
@@ -215,19 +211,10 @@ struct ShellElement : StructuralElement {
         return res;
     }
 
-    void compute_compliance(Field& displacement, Field& result) override {
+    void compute_compliance(State& reference, const Field& displacement, Field& result) override {
         // Elementsteifigkeit (global gedreht) holen
         Precision buffer[6 * N * 6 * N];
-        MapMatrix Ke = evaluate (
-            buffer,     // tangent
-            nullptr,    // geometric tangent
-            nullptr,    // internal force
-            nullptr,    // target displacement
-            nullptr,    // target temperature
-            nullptr,    // base displacement
-            nullptr,    // base temperature
-            false       // update state
-        );
+        MapMatrix Ke = evaluate(reference, reference, reference, buffer, nullptr, nullptr);
         // Element-Verschiebungsvektor (global) aufbauen: [ux,uy,uz,rx,ry,rz] je Knoten
         // nodal_data<6>(...) liefert dir genau diese 6 DOFs pro Knoten in globalen Achsen
         StaticMatrix<6, N> u_mat = StaticMatrix<6, N>(this->nodal_data<6>(displacement).transpose());

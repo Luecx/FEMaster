@@ -296,21 +296,19 @@ Vec3 GEBT<N>::shear_point_offset() {
 /**
  * @brief Gathers the total nodal displacements and rotation vectors.
  *
- * @param displacement Nodal displacement field; null denotes zero.
+ * @param displacement Nodal displacement field.
  * @return Element vector in node-major order.
  */
 template<Index N>
-typename GEBT<N>::Vec6N GEBT<N>::element_displacement(const Field* displacement) const {
-    Vec6N q = Vec6N::Zero();
-    if (!displacement) return q;
-
-    logging::error(displacement->domain == FieldDomain::NODE,
+typename GEBT<N>::Vec6N GEBT<N>::element_displacement(const Field& displacement) const {
+    logging::error(displacement.domain == FieldDomain::NODE,
         "GEBT: displacement field must use NODE domain");
-    logging::error(displacement->components() >= dofs_per_node,
+    logging::error(displacement.components() >= dofs_per_node,
         "GEBT: displacement field requires six components");
 
+    Vec6N q;
     for (Index node = 0; node < N; ++node) {
-        q.template segment<6>(node * dofs_per_node) = displacement->row_vec6(this->node_ids[node]);
+        q.template segment<6>(node * dofs_per_node) = displacement.row_vec6(this->node_ids[node]);
     }
     return q;
 }
@@ -822,28 +820,24 @@ typename GEBT<N>::Mat6N GEBT<N>::geometric_tangent(const Kinematics& state, cons
  * The separate geometric output uses only the resultant increment between the
  * base and the target state.
  *
+ * @param previous                 Unused, the section law has no history.
+ * @param base                     Base state (u0, T0).
+ * @param target                   Target state (u, T).
  * @param tangent_buffer           Optional storage of the complete tangent.
  * @param geometric_tangent_buffer Optional storage of the geometric stiffness increment.
  * @param internal_force_output    Optional ELEMENT_NODAL force accumulator.
- * @param target_displacement      Target displacement u; null selects the base state.
- * @param target_temperature       Target temperature T.
- * @param base_displacement        Base displacement u0; null denotes zero.
- * @param base_temperature         Base temperature T0.
- * @param update_state             Unused, the section law has no history.
  * @return Map onto the first requested matrix, empty for force-only calls.
  */
 template<Index N>
 MapMatrix GEBT<N>::evaluate(
+    const State& previous,
+    State&       base,
+    const State& target,
     Precision*   tangent_buffer,
     Precision*   geometric_tangent_buffer,
-    NodeData*    internal_force_output,
-    const Field* target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature,
-    bool         update_state
+    NodeData*    internal_force_output
 ) {
-    (void) update_state;
+    (void) previous;
 
     const bool with_tangent   = tangent_buffer           != nullptr;
     const bool with_geometric = geometric_tangent_buffer != nullptr;
@@ -851,23 +845,21 @@ MapMatrix GEBT<N>::evaluate(
 
     if (!with_tangent && !with_geometric && !with_force) return MapMatrix(nullptr, 0, 0);
 
-    logging::error(!with_force || target_displacement != nullptr,
-        "GEBT: internal force evaluation requires displacement");
     logging::error(!with_force || internal_force_output->components() >= dofs_per_node,
         "GEBT: internal force requires six nodal components");
 
     // Base state and displacement increment
-    const Vec6N q0    = element_displacement(base_displacement);
-    const Vec6N q     = target_displacement ? element_displacement(target_displacement) : q0;
+    const Vec6N q0    = element_displacement(base.displacement);
+    const Vec6N q     = element_displacement(target.displacement);
     const Vec6N delta = q - q0;
 
     // A force at the base state itself needs no linear continuation
-    const bool affine_force  = with_force   && target_displacement != base_displacement;
+    const bool affine_force  = with_force   && &target != &base;
     const bool needs_tangent = with_tangent || affine_force;
 
     const Kinematics state             = kinematics(q0, true, needs_tangent || with_geometric);
-    const Resultants base_resultants   = section_resultants(state, base_temperature);
-    const Resultants target_resultants = section_resultants(state, target_temperature);
+    const Resultants base_resultants   = section_resultants(state, base.temperature.get());
+    const Resultants target_resultants = section_resultants(state, target.temperature.get());
 
     Mat6N tangent = Mat6N::Zero();
     if (needs_tangent) {
@@ -926,28 +918,17 @@ typename GEBT<N>::Mat6N GEBT<N>::stiffness_impl() {
 /**
  * @brief Evaluates the geometric stiffness of a perturbation from q = 0.
  *
- * @param target_displacement Target displacement.
- * @param target_temperature  Target temperature.
- * @param base_temperature    Base temperature.
+ * @param base   Base state with zero displacement.
+ * @param target Target state.
  * @return Geometric stiffness of the resultant increment.
  */
 template<Index N>
 typename GEBT<N>::Mat6N GEBT<N>::stiffness_geom_impl(
-    const Field& target_displacement,
-    const Field* target_temperature,
-    const Field* base_temperature
+    State&       base,
+    const State& target
 ) {
     Mat6N geometric;
-    evaluate(
-        nullptr,
-        geometric.data(),
-        nullptr,
-        &target_displacement,
-        target_temperature,
-        nullptr,
-        base_temperature,
-        false
-    );
+    evaluate(base, base, target, nullptr, geometric.data(), nullptr);
     return geometric;
 }
 
@@ -1228,31 +1209,29 @@ RowMatrix GEBT<N>::stress_strain_ip_rst() {
  *
  * @param strain              Optional ELEMENT_IP view of the generalized strains.
  * @param stress              Optional ELEMENT_IP view of the section resultants.
- * @param target_displacement Requested displacement state.
- * @param target_temperature  Requested temperature state.
+ * @param previous            Unused, the section law has no history.
+ * @param base                Base state; the resultants act at the target temperature.
+ * @param target              Requested state.
  * @param zeta                Unused for beams.
- * @param base_displacement   Base displacement state; null denotes zero.
- * @param base_temperature    Unused, the resultants act at the target temperature.
  */
 template<Index N>
 void GEBT<N>::compute_stress_strain(
     FieldView    strain,
     FieldView    stress,
-    const Field& target_displacement,
-    const Field* target_temperature,
-    Precision    zeta,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target,
+    Precision    zeta
 ) {
     (void) zeta;
-    (void) base_temperature;
+    (void) previous;
     this->validate_stress_views(strain, stress);
 
-    const Vec6N      q0          = element_displacement(base_displacement);
-    const Vec6N      delta       = element_displacement(&target_displacement) - q0;
+    const Vec6N      q0          = element_displacement(base.displacement);
+    const Vec6N      delta       = element_displacement(target.displacement) - q0;
     const Kinematics state       = kinematics(q0, true, false);
     const Strains    base_strain = strains(state);
-    const Resultants resultants  = continue_resultants(state, section_resultants(state, target_temperature), delta);
+    const Resultants resultants  = continue_resultants(state, section_resultants(state, target.temperature.get()), delta);
     const Vec3       lever       = shear_point_offset();
 
     for (Index ip = 0; ip < num_ip(); ++ip) {
@@ -1275,27 +1254,25 @@ void GEBT<N>::compute_stress_strain(
  *
  * @param section_forces      Six-component ELEMENT_NODAL force output.
  * @param section_moments     Three-component ELEMENT_NODAL moment output.
- * @param target_displacement Requested displacement state.
- * @param target_temperature  Requested temperature state.
- * @param base_displacement   Base displacement state; null denotes zero.
- * @param base_temperature    Unused, the resultants act at the target temperature.
+ * @param previous            Unused, the section law has no history.
+ * @param base                Base state; the resultants act at the target temperature.
+ * @param target              Requested state.
  * @return Always true.
  */
 template<Index N>
 bool GEBT<N>::compute_section_forces(
     Field&       section_forces,
     Field&       section_moments,
-    const Field& target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target
 ) {
-    (void) base_temperature;
+    (void) previous;
 
-    const Vec6N      q0         = element_displacement(base_displacement);
-    const Vec6N      delta      = element_displacement(&target_displacement) - q0;
+    const Vec6N      q0         = element_displacement(base.displacement);
+    const Vec6N      delta      = element_displacement(target.displacement) - q0;
     const Kinematics state      = kinematics(q0, true, false);
-    const Resultants resultants = continue_resultants(state, section_resultants(state, target_temperature), delta);
+    const Resultants resultants = continue_resultants(state, section_resultants(state, target.temperature.get()), delta);
     const Vec3       lever      = shear_point_offset();
 
     // Resultants about the reference point, one row per integration point

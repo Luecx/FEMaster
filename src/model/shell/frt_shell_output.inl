@@ -212,7 +212,7 @@ Mat3 FRTShell<N>::deformation_gradient_increment_at(
  *
  * The section evaluates PK2 stress and its tangent at epsilon0. Cauchy stress is
  * then linearized consistently with respect to both Delta S and Delta F.
- * Geometry and committed material history are read at the given in-plane IP.
+ * Geometry and material history are read at the given in-plane IP.
  *
  * @param data Evaluation data at the exact base state.
  * @param target_temperature Requested nodal temperature state T.
@@ -262,7 +262,7 @@ void FRTShell<N>::physical_stress_strain_at(
     const Mat3 deformation_gradient_increment =
         deformation_gradient_increment_at(data, displacement_increment, r, s, z);
 
-    const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
+    const ConstFieldView old_state = data.old_material[ip];
 
     const ShellGeneralizedStrain zero_increment(Vec8::Zero());
     const Mat3 zero_deformation_increment = Mat3::Zero();
@@ -322,47 +322,41 @@ void FRTShell<N>::physical_stress_strain_at(
 
 /**
  * Computes physical stress and strain at displacement q by linearizing about
- * the exact finite-rotation state q0 supplied through linearization.
+ * the exact finite-rotation base state q0.
  *
- * A null linearization denotes q0 = 0. Passing displacement itself recovers the
- * exact nonlinear state because Delta q then vanishes. Values are written at
+ * Passing the same state as base and target recovers the exact nonlinear state
+ * because Delta q then vanishes. Values are written at
  * all in-plane IPs for the requested thickness position.
  *
  * @param strain Optional local ELEMENT_IP strain view.
  * @param stress Optional local ELEMENT_IP Cauchy stress view.
- * @param target_displacement Requested nodal displacement state q.
- * @param target_temperature Requested nodal temperature state T.
+ * @param previous State supplying the material history.
+ * @param base Base state (q0,T0) evaluated exactly.
+ * @param target Requested state (q,T).
  * @param zeta Natural thickness coordinate (-1 bottom, 0 midsurface, +1 top).
- * @param base_displacement Base displacement state q0; null denotes zero.
- * @param base_temperature Base temperature state T0.
  */
 template<Index N>
 void FRTShell<N>::compute_stress_strain(
     FieldView    strain,
     FieldView    stress,
-    const Field& target_displacement,
-    const Field* target_temperature,
-    Precision    zeta,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target,
+    Precision    zeta
 ) {
     this->validate_stress_views(strain, stress);
 
-    const Vec6N q0 = base_displacement
-        ? element_displacement_vector(*base_displacement)
-        : Vec6N::Zero();
-    const Vec6N q = element_displacement_vector(target_displacement);
+    const Vec6N q0    = element_displacement_vector(base.displacement);
+    const Vec6N q     = element_displacement_vector(target.displacement);
     const Vec6N delta = q - q0;
 
-    const CurrentState state = base_displacement
-        ? current_state_from_displacement(*base_displacement)
-        : reference_state();
+    const CurrentState state = current_state_from_displacement(base.displacement);
 
     // Request B0 and the first SO(3) derivatives at the exact base state. The
     // resultant request keeps section evaluation on the same Green-Lagrange
     // constitutive path used by mechanical evaluation.
     const EvaluationData data = init_evaluation(
-        state, base_temperature, true, true, false, true);
+        state, base.temperature.get(), previous.material.view(this->field_entry), true, true, false, true);
 
     for (Index ip = 0; ip < this->num_ip(); ++ip) {
         Vec6 strain_value;
@@ -371,7 +365,7 @@ void FRTShell<N>::compute_stress_strain(
         // Evaluate the physical state at the in-plane IP and thickness position
         physical_stress_strain_at(
             data,
-            target_temperature,
+            target.temperature.get(),
             delta,
             ip,
             zeta,
@@ -461,8 +455,8 @@ const RowMatrix& FRTShell<N>::extrapolation_matrix() {
 }
 
 /**
- * Recovers accumulated equivalent plastic strain from committed shell material
- * history.
+ * Recovers accumulated equivalent plastic strain from the shell material history
+ * of a state.
  *
  * Every in-plane shell integration point owns a contiguous block of
  * through-thickness material states. The largest J2 PEEQ value in that block is
@@ -474,15 +468,14 @@ const RowMatrix& FRTShell<N>::extrapolation_matrix() {
  * quadratic field. S4 uses bilinear recovery and S8 uses the quadratic
  * serendipity basis supported by its 3 x 3 integration rule.
  *
- * A J2 material whose nonlinear state storage has not been initialized yet
- * contributes zero PEEQ. Non-J2 shell sections do not participate in the
- * model-wide PEEQ average.
+ * Non-J2 shell sections do not participate in the model-wide PEEQ average.
  *
  * @param peeq Scalar ELEMENT_NODAL output field.
+ * @param state State supplying the material history.
  * @return True when the shell material uses J2 plasticity.
  */
 template<Index N>
-bool FRTShell<N>::compute_peeq(Field& peeq) {
+bool FRTShell<N>::compute_peeq(Field& peeq, const State& state) {
     logging::error(peeq.domain == FieldDomain::ELEMENT_NODAL && peeq.components() == 1,
         "FRTShell: PEEQ recovery requires scalar ELEMENT_NODAL output");
 
@@ -495,20 +488,16 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
     const RowMatrix ip_rst    = this->stress_strain_ip_rst();
     RowMatrix ip_peeq         = RowMatrix::Zero(ip_rst.rows(), 1);
 
-    // A shell without allocated material history has zero accumulated plastic strain.
-    const auto& state = this->_model_data->material_state_old;
-    if (state) {
-        // Reduce the through-thickness history to its maximum at each in-plane IP.
-        for (Index ip = 0; ip < ip_rst.rows(); ++ip) {
-            Precision maximum = Precision(0);
+    // Reduce the through-thickness history to its maximum at each in-plane IP
+    for (Index ip = 0; ip < ip_rst.rows(); ++ip) {
+        Precision maximum = Precision(0);
 
-            for (Index mp = 0; mp < material_points; ++mp) {
-                const Precision* old_state = this->material_state(*state, ip, mp);
-                maximum = std::max(maximum, section->equivalent_plastic_strain(mp, old_state));
-            }
-
-            ip_peeq(ip, 0) = maximum;
+        for (Index mp = 0; mp < material_points; ++mp) {
+            const Precision* old_state = this->material_state(state.material, ip, mp);
+            maximum = std::max(maximum, section->equivalent_plastic_strain(mp, old_state));
         }
+
+        ip_peeq(ip, 0) = maximum;
     }
 
     // element-nodal rows of this element
@@ -524,26 +513,27 @@ bool FRTShell<N>::compute_peeq(Field& peeq) {
 /**
  * Recovers generalized shell resultants independently at element nodes.
  *
- * Each natural output point reuses the closest committed in-plane material
- * state and evaluates the generalized strain in the shell's output basis.
+ * Each natural output point reuses the closest in-plane material
+ * history and evaluates the generalized strain in the shell's output basis.
  * Each value is written to the element's disjoint ELEMENT_NODAL row range
- * without advancing trial history or mixing neighboring element results.
+ * without changing the history or mixing neighboring element results.
  * Forces are written as [N11, N22, N12, Q13, Q23, 0], moments as
  * [M11, M22, M12].
  *
  * @param section_forces Six-component ELEMENT_NODAL force field.
  * @param section_moments Three-component ELEMENT_NODAL moment field.
- * @param target_displacement Global nodal displacement field.
+ * @param previous State supplying the material history.
+ * @param base Base state (q0,T0) evaluated exactly.
+ * @param target Requested state (q,T).
  * @return True after local resultants have been written.
  */
 template<Index N>
 bool FRTShell<N>::compute_section_forces(
     Field&       section_forces,
     Field&       section_moments,
-    const Field& target_displacement,
-    const Field* target_temperature,
-    const Field* base_displacement,
-    const Field* base_temperature
+    const State& previous,
+    const State& base,
+    const State& target
 ) {
     logging::error(section_forces.domain == FieldDomain::ELEMENT_NODAL && section_forces.components() == 6,
         "FRTShell: section forces require six-component ELEMENT_NODAL output");
@@ -551,16 +541,12 @@ bool FRTShell<N>::compute_section_forces(
         "FRTShell: section moments require three-component ELEMENT_NODAL output");
 
     const RowMatrix rst = this->stress_strain_nodal_rst();
-    const CurrentState state = base_displacement
-        ? current_state_from_displacement(*base_displacement)
-        : reference_state();
-    const EvaluationData data =
-        init_evaluation(state, base_temperature, true, true, false, false);
+    const CurrentState state = current_state_from_displacement(base.displacement);
+    const EvaluationData data = init_evaluation(
+        state, base.temperature.get(), previous.material.view(this->field_entry), true, true, false, false);
 
-    const Vec6N q0 = base_displacement
-        ? element_displacement_vector(*base_displacement)
-        : Vec6N::Zero();
-    const Vec6N q = element_displacement_vector(target_displacement);
+    const Vec6N q0    = element_displacement_vector(base.displacement);
+    const Vec6N q     = element_displacement_vector(target.displacement);
     const Vec6N delta = q - q0;
 
     ShellSection* section = shell_section();
@@ -588,14 +574,14 @@ bool FRTShell<N>::compute_section_forces(
 
         Vec8 strain_base = strain_total_base;
         strain_base -= thermal_generalized_strain(
-            point, thermal_strain_at(base_temperature, r, s));
+            point, thermal_strain_at(base.temperature.get(), r, s));
 
         Vec8 strain_target = strain_total_base;
         strain_target -= thermal_generalized_strain(
-            point, thermal_strain_at(target_temperature, r, s));
+            point, thermal_strain_at(target.temperature.get(), r, s));
 
         // Natural nodal output points own no independent constitutive history.
-        // Reuse the committed block of the closest in-plane integration point.
+        // Reuse the history block of the closest in-plane integration point.
         Index state_ip = 0;
         Precision state_distance =
             (r - points[0].r) * (r - points[0].r)
@@ -613,7 +599,7 @@ bool FRTShell<N>::compute_section_forces(
             }
         }
 
-        const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[state_ip];
+        const ConstFieldView old_state = data.old_material[state_ip];
 
         ShellStressResultants resultants_base;
         ShellStressResultants resultants_target;
@@ -633,7 +619,7 @@ bool FRTShell<N>::compute_section_forces(
             tangent_base
         );
 
-        if (target_temperature == base_temperature) {
+        if (target.temperature == base.temperature) {
             resultants_target = resultants_base;
         } else {
             section->evaluate(

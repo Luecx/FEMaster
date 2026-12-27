@@ -91,20 +91,17 @@ struct GEBT : BeamElement<N> {
     // Element operators
     Mat6N     stiffness_impl()      override;
     Mat6N     stiffness_geom_impl(
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_temperature
+        State&       base,
+        const State& target
     ) override;
     Mat6N     mass_impl()           override;
     MapMatrix evaluate(
+        const State& previous,
+        State&       base,
+        const State& target,
         Precision*   tangent,
         Precision*   geometric_tangent,
-        NodeData*    internal_force,
-        const Field* target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature,
-        bool         update_state
+        NodeData*    internal_force
     ) override;
 
     // Integration of fields over the reference volume
@@ -130,19 +127,17 @@ struct GEBT : BeamElement<N> {
     void compute_stress_strain(
         FieldView    strain,
         FieldView    stress,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        Precision    zeta,
-        const Field* base_displacement,
-        const Field* base_temperature
+        const State& previous,
+        const State& base,
+        const State& target,
+        Precision    zeta
     ) override;
     bool compute_section_forces(
         Field&       section_forces,
         Field&       section_moments,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature  = nullptr
+        const State& previous,
+        const State& base,
+        const State& target
     ) override;
 
 private:
@@ -221,7 +216,7 @@ private:
     Precision                   mass_factor(bool scale_by_density);
 
     // Kinematics
-    Vec6N      element_displacement(const Field* displacement) const;
+    Vec6N      element_displacement(const Field& displacement) const;
     Kinematics kinematics(const Vec6N& q, bool with_B, bool with_G);
     Strains    strains(const Kinematics& state);
 

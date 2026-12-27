@@ -62,17 +62,15 @@ struct PointElement : StructuralElement {
     Precision volume() override;
 
     // Evaluate the constant spring tangent, zero geometric tangent and exact
-    // internal spring force. Temperature, base state and update_state have no
+    // internal spring force. Temperature, previous and base state have no
     // influence because PointElement is linear and has no constitutive history.
     MapMatrix evaluate(
+        const State& previous,
+        State&       base,
+        const State& target,
         Precision*   tangent,
         Precision*   geometric_tangent,
-        NodeData*    internal_force,
-        const Field* target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature,
-        bool         update_state
+        NodeData*    internal_force
     ) override;
 
     // Assemble concentrated translational mass and rotary inertia.

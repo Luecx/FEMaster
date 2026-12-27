@@ -125,9 +125,9 @@ void LinearStatic::prepare() {
 void LinearStatic::execute() {
     // Structural temperatures are prescribed fields, not thermal constraints.
     // The solver evaluates thermal forces at the step's target temperature.
-    model::Field* target_temperature = model->_data->temperature_target
-        ? model->_data->temperature_target.get()
-        : model->_data->temperature.get();
+    const model::Field::Ptr target_temperature = model->_data->temperature_target
+        ? model->_data->temperature_target
+        : model->_data->temperature;
 
     // Enumerate the current structural system in global generalized coordinates
     auto system_dofs = Timer::measure(
@@ -165,34 +165,28 @@ void LinearStatic::execute() {
     tools::ConstraintBuilder constraints(system_dofs, groups.flatten());
 
     // The total displacement is solved from the reference in ordinary statics.
-    // Only perturbations use the committed configuration as tangent base.
-    model::Field base_displacement = model->_data->create_field_(
-        "LINEARIZATION_DISPLACEMENT", model::FieldDomain::NODE, 6, false);
-    base_displacement.set_zero();
+    // Only perturbations use the accepted configuration as tangent base:
+    // tangent at (0,Tref) for ordinary statics or (u0,T0) for perturbation.
+    model::State base = perturbation ? state : state.reference(model->_data->temperature_reference);
 
-    if (perturbation) {
-        base_displacement = model->get_displacement();
-        base_displacement.name = "LINEARIZATION_DISPLACEMENT";
+    // Incremental boundary condition: C du = d - C u0.
+    if (perturbation) constraints.offset(base.displacement);
 
-        // Incremental boundary condition: C du = d - C u0.
-        constraints.offset(base_displacement);
-    }
+    output.set_base(&base);
+    output.set_perturbation(perturbation);
+
+    // The internal-force anchor uses the target temperature at the base geometry
+    model::State anchor;
+    anchor.displacement = base.displacement;
+    anchor.temperature  = target_temperature;
 
     model::Field reference_internal = model->_data->create_field_(
         "REFERENCE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
 
-    // Tangent at (0,Tref) for ordinary statics or (u0,T0) for perturbation.
-    // The internal-force anchor uses the target temperature.
-    const model::Field* base_temperature = perturbation
-        ? model->_data->temperature.get()
-        : model->_data->temperature_reference.get();
-
     auto K = Timer::measure(
         [&]() {
             return model->build_tangent_stiffness_matrix(
-                system_dofs, reference_internal, base_displacement,
-                target_temperature, base_displacement, base_temperature,
-                nullptr, false);
+                system_dofs, reference_internal, base, base, anchor);
         },
         "constructing tangent stiffness and reference internal force");
 
@@ -219,9 +213,7 @@ void LinearStatic::execute() {
 
         model::Field base_internal = model->_data->create_field_(
             "BASE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
-        model->build_internal_force(
-            base_internal, base_displacement, base_temperature,
-            &base_displacement, base_temperature, false);
+        model->build_internal_force(base_internal, base, base, base);
         f_base_internal =
             system_dofs.reduce(base_internal.nodal_sum(*model->_data));
         f = (f_external - f_start) - (f_reference - f_base_internal);
@@ -309,12 +301,6 @@ void LinearStatic::execute() {
 
             writer->add_loadcase(id, io::writer::WriterStepType::Static);
 
-            // Recover results consistently with the linearization used for K.
-            if (perturbation) {
-                output.set_perturbation_base(&base_displacement);
-            } else {
-                output.set_linearization_base(&base_displacement, base_temperature);
-            }
             output.begin_frame();
             output.provide(OutputField::DISPLACEMENT   , global_disp_mat);
             output.provide(OutputField::EXTERNAL_FORCES, global_load_mat);

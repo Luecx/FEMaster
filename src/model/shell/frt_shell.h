@@ -84,8 +84,8 @@ namespace fem::model {
  *
  * Constitutive history follows the structural-element ownership contract:
  * state-neutral stiffness, geometric-stiffness and recovery paths read the
- * committed material state and pass no writable target state. Only
- * `evaluate()` performs the physical committed-to-trial update.
+ * previous material history and write no updated history. Only
+ * `evaluate()` performs the physical history update.
  *
  * @tparam N Number of shell midsurface nodes.
  */
@@ -132,7 +132,6 @@ struct FRTShell : ShellElement<N> {
     using Mat8x6N = StaticMatrix<num_strains, num_dofs>;
     using MatN2   = StaticMatrix<num_nodes  , 2>;
     using MatN3   = StaticMatrix<num_nodes  , 3>;
-    using MatN6   = StaticMatrix<num_nodes  , 6>;
     using Mat8    = StaticMatrix<num_strains, num_strains>;
 
     /**
@@ -370,10 +369,11 @@ struct FRTShell : ShellElement<N> {
         // Whether generalized shell resultants were requested.
         bool with_resultants = false;
 
-        // Whether the constitutive evaluation is the physical nonlinear trial
-        // update allowed to write material_state_new. All read-only operators
-        // leave this false and pass nullptr as the section target state.
-        bool write_material_state = false;
+        // Material history of this element read by the constitutive evaluation
+        // and rows for the updated history. Read-only operators leave the
+        // latter empty.
+        ConstFieldView old_material;
+        FieldView      new_material;
 
         // Compact current nodal configuration and temperature state used by
         // the constitutive evaluation.
@@ -467,14 +467,11 @@ struct FRTShell : ShellElement<N> {
     const ReferencePoint* cached_reference_point(Precision r, Precision s) const;
 
     // Current configuration and displacement extraction.
-    // These functions gather element-local state from model fields. The current
-    // POSITION field contains translational coordinates and total axis-angle
-    // rotations, while displacement-based helpers build trial states from the
-    // reference geometry plus a supplied displacement field. All returned data
+    // These functions gather element-local state from a supplied displacement
+    // field, which contains translations and total axis-angle rotations, and
+    // from the reference geometry. All returned data
     // is compact nodal data; derivative workspaces are filled later only when an
     // evaluation explicitly requests them.
-    MatN6 node_coords_current_6() const;
-    CurrentState reference_state() const;
     CurrentState current_state_from_displacement(const Field& displacement) const;
     Vec6N element_displacement_vector(const Field& displacement) const;
 
@@ -502,16 +499,17 @@ struct FRTShell : ShellElement<N> {
     // resizes the thread-local buffers, exposes active spans through
     // EvaluationData, evaluates requested SO(3) derivatives, prepares tying and
     // integration-point strains, and evaluates local generalized shell
-    // resultants/tangents when requested. `write_material_state` is true only for
-    // the physical nonlinear tangent/internal-force evaluation.
+    // resultants/tangents when requested. `new_material` is supplied only for the
+    // physical nonlinear tangent/internal-force evaluation.
     EvaluationData init_evaluation(
         const CurrentState& state,
         const Field*        temperature,
+        ConstFieldView      old_material,
         bool                with_strain,
         bool                with_B,
         bool                with_G,
         bool                with_resultants,
-        bool                write_material_state = false
+        FieldView           new_material = {}
     ) const;
     void compute_material_resultants(EvaluationData& data) const;
 
@@ -522,7 +520,7 @@ struct FRTShell : ShellElement<N> {
     // the same scale used by nonlinear section resultants.
     ShellSection* shell_section() const;
     Precision topology_stiffness_scale() const;
-    Mat8 resultant_stiffness(Precision r = Precision(0), Precision s = Precision(0)) const;
+    Mat8 resultant_stiffness(Precision r, Precision s, ConstFieldView old_material) const;
     Vec8 thermal_generalized_strain(const ReferencePoint& point, Precision free_strain) const;
     Precision thermal_strain_at(
         const Field* temperature,
@@ -591,14 +589,12 @@ struct FRTShell : ShellElement<N> {
     // the linearized generalized-resultant increment from u0 to displacement u.
     // Nullable outputs preserve selective material and kinematic work.
     MapMatrix evaluate(
+        const State& previous,
+        State&       base,
+        const State& target,
         Precision*   tangent,
         Precision*   geometric_tangent,
-        NodeData*    internal_force,
-        const Field* target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature,
-        bool         update_state
+        NodeData*    internal_force
     ) override;
 
     // Basic geometric integration and mass interface.
@@ -634,28 +630,27 @@ struct FRTShell : ShellElement<N> {
     void compute_stress_strain(
         FieldView    strain,
         FieldView    stress,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        Precision    zeta,
-        const Field* base_displacement,
-        const Field* base_temperature
+        const State& previous,
+        const State& base,
+        const State& target,
+        Precision    zeta
     ) override;
-    bool compute_peeq(Field& peeq) override;
+    bool compute_peeq(Field& peeq, const State& state) override;
 
     // In-plane IP-to-node recovery operator shared by stress and PEEQ output
     const RowMatrix& extrapolation_matrix() override;
 
     void compute_compliance(
-        Field& displacement,
-        Field& result
+        State&       reference,
+        const Field& displacement,
+        Field&       result
     ) override;
     bool compute_section_forces(
         Field&       section_forces,
         Field&       section_moments,
-        const Field& target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement = nullptr,
-        const Field* base_temperature  = nullptr
+        const State& previous,
+        const State& base,
+        const State& target
     ) override;
 
 };

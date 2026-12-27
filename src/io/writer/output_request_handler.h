@@ -22,7 +22,6 @@
 #include "../../core/types_num.h"
 #include "../../data/field.h"
 
-#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -33,6 +32,7 @@
 namespace fem::model {
 struct Model;
 struct ModelData;
+struct State;
 }
 
 namespace fem::io::writer {
@@ -82,8 +82,8 @@ struct CachedOutputField {
  * are cached until the next frame. Independent spectral/step summary fields
  * are written directly by their owning analysis procedure.
  *
- * Linearized, perturbation and nonlinear recovery use the existing model-state
- * context; these settings do not affect request selection or field ownership.
+ * Linearized, perturbation and nonlinear recovery use the base state supplied by
+ * the analysis; it does not affect request selection or field ownership.
  */
 class OutputRequestHandler {
     // Bound model and requested field/domain combinations
@@ -98,11 +98,9 @@ class OutputRequestHandler {
     std::string frame_suffix_;
 
     // Numerical recovery context provided by the owning load case
-    bool nonlinear_ = false;
-    const model::Field* perturbation_base_ = nullptr;
-    const model::Field* linearization_base_ = nullptr;
-    const model::Field* linearization_temperature_ = nullptr;
-    std::function<void()> before_compute_;
+    model::State* base_         = nullptr;
+    bool          nonlinear_    = false;
+    bool          perturbation_ = false;
 
 public:
     // Bind the compiled model and configure requests
@@ -111,12 +109,13 @@ public:
     void request(std::initializer_list<OutputKey> fields);
     bool empty() const;
 
-    // Select the constitutive recovery configuration
-    void set_nonlinear(bool nonlinear);
-    void set_perturbation_base(const model::Field* displacement);
-    void set_linearization_base(const model::Field* displacement,
-                                const model::Field* temperature);
-    void set_before_compute(std::function<void()> callback);
+    // Select the state about which results are recovered. The state is borrowed
+    // and its history is only read. By default, results are continued linearly
+    // from the base state to the displacement of the frame. Nonlinear analyses
+    // recover the base state itself, perturbations the increment relative to it.
+    void set_base        (model::State* base);
+    void set_nonlinear   (bool nonlinear);
+    void set_perturbation(bool perturbation);
 
     // Supply current-frame primary results; provided fields are not copied
     void begin_frame(Precision frame_value = std::numeric_limits<Precision>::quiet_NaN(),

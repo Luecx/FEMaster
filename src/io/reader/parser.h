@@ -26,6 +26,7 @@
 #include "../../bc/condition_history.h"
 #include "../../core/types_num.h"
 #include "../../loadcase/loadcase.h"
+#include "../../model/state.h"
 #include "../dsl/deck.h"
 #include "../dsl/registry.h"
 #include "../writer/writers.h"
@@ -114,6 +115,9 @@ class Parser {
 
     // Initial, target and committed condition states with input identifiers
     bc::ConditionHistory conditions_;
+
+    // Accepted model state carried from one analysis to the next
+    model::State accepted_state_;
 
     // Actual final external loading of the last committed structural static
     // state. Unlike mutable input definitions, this also retains prior

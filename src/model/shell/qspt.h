@@ -50,14 +50,12 @@ struct QSPT : ShellElement<4> {
     SurfacePtr surface(Index surface_id) override;
     Precision  volume() override;
     MapMatrix  evaluate(
+        const State& previous,
+        State&       base,
+        const State& target,
         Precision*   tangent,
         Precision*   geometric_tangent,
-        NodeData*    internal_force,
-        const Field* target_displacement,
-        const Field* target_temperature,
-        const Field* base_displacement,
-        const Field* base_temperature,
-        bool         update_state
+        NodeData*    internal_force
     ) override;
     MapMatrix  mass(Precision* buffer) override;
     const math::quadrature::Quadrature& integration_scheme() const override;
@@ -65,7 +63,8 @@ struct QSPT : ShellElement<4> {
     Index  num_ip() const override { return 1; }
     ElDofs dofs() const override { return ElDofs{true, true, true, false, false, false}; }
 
-    bool compute_shear_flow(Field& shear_flow,
+    bool compute_shear_flow(Field&       shear_flow,
+                            const State& previous,
                             const Field& displacement) override;
 
     Precision integrate_scalar_field(bool scale_by_density, const ScalarField& field) override;
@@ -78,7 +77,7 @@ struct QSPT : ShellElement<4> {
     // Shape-function products consistent with the nodal field integration
     DynamicMatrix integrate_shape_products(bool scale_by_density) override;
 
-    void compute_compliance(Field& displacement, Field& result) override;
+    void compute_compliance(State& reference, const Field& displacement, Field& result) override;
 
 private:
     struct GeometryData {
@@ -96,11 +95,11 @@ private:
     };
 
     GeometryData     geometry_data();
-    ShearState       shear_state();
-    StiffnessMatrix  stiffness_impl();
+    ShearState       shear_state(const State& previous);
+    StiffnessMatrix  stiffness_impl(const State& previous);
     MassMatrix       mass_impl();
     Precision        effective_density();
-    Precision        effective_shear_modulus();
+    Precision        effective_shear_modulus(const State& previous);
     StaticVector<12> displacement_vector(const Field& displacement);
 };
 

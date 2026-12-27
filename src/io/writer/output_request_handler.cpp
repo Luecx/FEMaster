@@ -53,22 +53,16 @@ bool OutputRequestHandler::empty() const {
     return requests_.empty();
 }
 
+void OutputRequestHandler::set_base(model::State* base) {
+    base_ = base;
+}
+
 void OutputRequestHandler::set_nonlinear(bool nonlinear) {
     nonlinear_ = nonlinear;
 }
 
-void OutputRequestHandler::set_perturbation_base(const model::Field* displacement) {
-    perturbation_base_ = displacement;
-}
-
-void OutputRequestHandler::set_linearization_base(const model::Field* displacement,
-                                                  const model::Field* temperature) {
-    linearization_base_ = displacement;
-    linearization_temperature_ = temperature;
-}
-
-void OutputRequestHandler::set_before_compute(std::function<void()> callback) {
-    before_compute_ = std::move(callback);
+void OutputRequestHandler::set_perturbation(bool perturbation) {
+    perturbation_ = perturbation;
 }
 
 /**
@@ -115,9 +109,13 @@ void OutputRequestHandler::store(OutputField field, model::Field value) {
  * numerical switch below. The switch itself expresses every dependency
  * through recursive compute() calls; no separate dependency graph is needed.
  *
- * Constitutive results use the analysis-supplied linearization/perturbation
- * context. A supplied before_compute hook restores nonlinear trial history
- * before each independent material evaluation.
+ * Constitutive results are recovered about the base state of the analysis:
+ *
+ *     linear        r(base -> u, T)
+ *     nonlinear     r(base)
+ *     perturbation  r(base -> u0 + du, T) - r(base)
+ *
+ * No recovery changes the history of the base state.
  */
 model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomain domain) {
     const OutputKey key{field, domain};
@@ -210,133 +208,83 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
                 " must be provided by the analysis in the requested domain");
     }
 
-    // Evaluate from the same accepted material state in nonlinear analyses
-    if (before_compute_) before_compute_();
-
-    const model::Field* target_temperature = model_->_data->temperature_target
-        ? model_->_data->temperature_target.get()
-        : model_->_data->temperature.get();
-    const model::Field* base_temperature = linearization_base_
-        ? linearization_temperature_ : model_->_data->temperature.get();
-
-    // Linear perturbation fields are increments relative to the committed base
-    if (perturbation_base_) {
-        auto& increment = compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE);
-        model::Field base  = *perturbation_base_;
-        model::Field total = base;
-        total += increment;
-
-        switch (field) {
-            case OutputField::STRESS:
-            case OutputField::STRAIN: {
-                auto [stress, strain] = model_->compute_stress(
-                    total, target_temperature, &base, base_temperature);
-                if (before_compute_) before_compute_();
-                auto [base_stress, base_strain] = model_->compute_stress(
-                    base, base_temperature, &base, base_temperature);
-
-                stress -= base_stress;
-                strain -= base_strain;
-                store(OutputField::STRESS, std::move(stress));
-                store(OutputField::STRAIN, std::move(strain));
-                return fields_.at(key).value();
-            }
-
-            case OutputField::STRESS_TOP:
-            case OutputField::STRESS_BOT: {
-                auto [top, bot] = model_->compute_stress_top_bot(
-                    total, target_temperature, &base, base_temperature);
-                if (before_compute_) before_compute_();
-                auto [base_top, base_bot] = model_->compute_stress_top_bot(
-                    base, base_temperature, &base, base_temperature);
-
-                top -= base_top;
-                bot -= base_bot;
-                store(OutputField::STRESS_TOP, std::move(top));
-                store(OutputField::STRESS_BOT, std::move(bot));
-                return fields_.at(key).value();
-            }
-
-            case OutputField::SECTION_FORCES:
-            case OutputField::SECTION_MOMENTS: {
-                auto [forces, moments] = model_->compute_section_forces(
-                    total, target_temperature, &base, base_temperature);
-                if (before_compute_) before_compute_();
-                auto [base_forces, base_moments] = model_->compute_section_forces(
-                    base, base_temperature, &base, base_temperature);
-
-                forces  -= base_forces;
-                moments -= base_moments;
-                store(OutputField::SECTION_FORCES,  std::move(forces));
-                store(OutputField::SECTION_MOMENTS, std::move(moments));
-                return fields_.at(key).value();
-            }
-
-            case OutputField::INTERNAL_FORCES: {
-                auto forces = model_->_data->create_field_(
-                    "INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
-                model_->build_internal_force(
-                    forces, total, target_temperature, &base, base_temperature, false);
-                if (before_compute_) before_compute_();
-                auto base_forces = model_->_data->create_field_(
-                    "INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
-                model_->build_internal_force(
-                    base_forces, base, base_temperature, &base, base_temperature, false);
-
-                forces -= base_forces;
-                store(field, std::move(forces));
-                return fields_.at(key).value();
-            }
-
-            case OutputField::SHEAR_FLOW: {
-                auto flow = model_->compute_shear_flow(total);
-                flow -= model_->compute_shear_flow(base);
-                store(field, std::move(flow));
-                return fields_.at(key).value();
-            }
-
-            case OutputField::PEEQ: {
-                auto peeq = model_->compute_peeq_element_nodal();
-                peeq.set_zero();
-                store(field, std::move(peeq));
-                return fields_.at(key).value();
-            }
-
-            case OutputField::COMPLIANCE:
-            case OutputField::ORIENTATION_GRAD:
-                logging::error(false,
-                    "Linear perturbation does not support compliance or orientation gradients");
-                break;
-
-            default:
-                break;
-        }
+    // Quantities without a structural state
+    if (field == OutputField::VOLUME) {
+        store(field, model_->compute_volumes());
+        return fields_.at(key).value();
     }
+    if (field == OutputField::HEAT_FLUX) {
+        store(field, model_->compute_heat_flux(
+            compute(OutputField::TEMPERATURE, model::FieldDomain::NODE)));
+        return fields_.at(key).value();
+    }
+
+    logging::error(base_ != nullptr,
+        "OutputRequestHandler: field ", output_field_name(field), " requires a base state");
+    logging::error(!perturbation_ || (field != OutputField::COMPLIANCE && field != OutputField::ORIENTATION_GRAD),
+        "Linear perturbation does not support compliance or orientation gradients");
+
+    model::State& base = *base_;
+
+    // PEEQ belongs to the history of the base state, a perturbation adds nothing
+    if (field == OutputField::PEEQ) {
+        auto peeq = model_->compute_peeq_element_nodal(base);
+        if (perturbation_) peeq.set_zero();
+        store(field, std::move(peeq));
+        return fields_.at(key).value();
+    }
+
+    // Real and imaginary parts of harmonic results use their own displacement
+    const bool real_part = field == OutputField::STRESS_REAL || field == OutputField::STRAIN_REAL;
+    const bool imag_part = field == OutputField::STRESS_IMAG || field == OutputField::STRAIN_IMAG;
+
+    const OutputField displacement_field = real_part ? OutputField::DISPLACEMENT_REAL
+                                         : imag_part ? OutputField::DISPLACEMENT_IMAG
+                                                     : OutputField::DISPLACEMENT;
+
+    const model::Field& displacement = compute(displacement_field, model::FieldDomain::NODE);
+
+    // Linear continuation ends at the displacement of the frame and the target
+    // temperature. Nonlinear results are recovered at the base state itself.
+    model::State continued;
+    if (!nonlinear_) {
+        continued.displacement = displacement;
+        continued.temperature  = model_->_data->temperature_target
+            ? model_->_data->temperature_target : model_->_data->temperature;
+
+        // The frame of a perturbation holds the increment relative to the base
+        if (perturbation_) continued.displacement += base.displacement;
+    }
+    const model::State& target = nonlinear_ ? base : continued;
 
     // Recover the requested quantity in the native model-defined domain
     switch (field) {
         case OutputField::STRESS:
-        case OutputField::STRAIN: {
-            auto& displacement = compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE);
-            auto [stress, strain] = model_->compute_stress(
-                displacement,
-                target_temperature,
-                linearization_base_ ? linearization_base_ : (nonlinear_ ? &displacement : nullptr),
-                linearization_base_ ? base_temperature : (nonlinear_ ? target_temperature : nullptr));
+        case OutputField::STRAIN:
+        case OutputField::STRESS_REAL:
+        case OutputField::STRAIN_REAL:
+        case OutputField::STRESS_IMAG:
+        case OutputField::STRAIN_IMAG: {
+            auto [stress, strain] = model_->compute_stress(base, base, target);
+            if (perturbation_) {
+                auto [base_stress, base_strain] = model_->compute_stress(base, base, base);
+                stress -= base_stress;
+                strain -= base_strain;
+            }
 
-            store(OutputField::STRESS, std::move(stress));
-            store(OutputField::STRAIN, std::move(strain));
+            store(real_part ? OutputField::STRESS_REAL : imag_part ? OutputField::STRESS_IMAG : OutputField::STRESS, std::move(stress));
+            store(real_part ? OutputField::STRAIN_REAL : imag_part ? OutputField::STRAIN_IMAG : OutputField::STRAIN, std::move(strain));
             break;
         }
 
         case OutputField::STRESS_TOP:
         case OutputField::STRESS_BOT: {
-            auto& displacement = compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE);
-            auto [top, bot] = model_->compute_stress_top_bot(
-                displacement,
-                target_temperature,
-                linearization_base_ ? linearization_base_ : (nonlinear_ ? &displacement : nullptr),
-                linearization_base_ ? base_temperature : (nonlinear_ ? target_temperature : nullptr));
+            auto [top, bot] = model_->compute_stress_top_bot(base, base, target);
+            if (perturbation_) {
+                auto [base_top, base_bot] = model_->compute_stress_top_bot(base, base, base);
+                top -= base_top;
+                bot -= base_bot;
+            }
 
             store(OutputField::STRESS_TOP, std::move(top));
             store(OutputField::STRESS_BOT, std::move(bot));
@@ -345,12 +293,12 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
 
         case OutputField::SECTION_FORCES:
         case OutputField::SECTION_MOMENTS: {
-            auto& displacement = compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE);
-            auto [forces, moments] = model_->compute_section_forces(
-                displacement,
-                target_temperature,
-                linearization_base_ ? linearization_base_ : (nonlinear_ ? &displacement : nullptr),
-                linearization_base_ ? base_temperature : (nonlinear_ ? target_temperature : nullptr));
+            auto [forces, moments] = model_->compute_section_forces(base, base, target);
+            if (perturbation_) {
+                auto [base_forces, base_moments] = model_->compute_section_forces(base, base, base);
+                forces  -= base_forces;
+                moments -= base_moments;
+            }
 
             store(OutputField::SECTION_FORCES,  std::move(forces));
             store(OutputField::SECTION_MOMENTS, std::move(moments));
@@ -358,67 +306,36 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
         }
 
         case OutputField::INTERNAL_FORCES: {
-            auto& displacement = compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE);
-            auto  forces       = model_->_data->create_field_(
+            auto forces = model_->_data->create_field_(
                 "INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
-            model_->build_internal_force(
-                forces,
-                displacement,
-                target_temperature,
-                linearization_base_ ? linearization_base_ : (nonlinear_ ? &displacement : nullptr),
-                linearization_base_ ? base_temperature : (nonlinear_ ? target_temperature : nullptr),
-                false);
+            model_->build_internal_force(forces, base, base, target);
+            if (perturbation_) {
+                auto base_forces = model_->_data->create_field_(
+                    "INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
+                model_->build_internal_force(base_forces, base, base, base);
+                forces -= base_forces;
+            }
+
             store(field, std::move(forces));
             break;
         }
 
-        case OutputField::SHEAR_FLOW:
-            store(field, model_->compute_shear_flow(
-                compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE)));
+        case OutputField::SHEAR_FLOW: {
+            auto flow = model_->compute_shear_flow(base, target.displacement);
+            if (perturbation_) flow -= model_->compute_shear_flow(base, base.displacement);
+            store(field, std::move(flow));
             break;
+        }
 
-        case OutputField::COMPLIANCE:
-            store(field, model_->compute_compliance(
-                compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE)));
+        case OutputField::COMPLIANCE: {
+            model::State reference = base.reference();
+            store(field, model_->compute_compliance(reference, displacement));
             break;
+        }
 
         case OutputField::ORIENTATION_GRAD:
-            store(field, model_->compute_compliance_angle_derivative(
-                compute(OutputField::DISPLACEMENT, model::FieldDomain::NODE)));
+            store(field, model_->compute_compliance_angle_derivative(base, displacement));
             break;
-
-        case OutputField::PEEQ:
-            store(field, model_->compute_peeq_element_nodal());
-            break;
-
-        case OutputField::VOLUME:
-            store(field, model_->compute_volumes());
-            break;
-
-        case OutputField::HEAT_FLUX:
-            store(field, model_->compute_heat_flux(
-                compute(OutputField::TEMPERATURE, model::FieldDomain::NODE)));
-            break;
-
-        case OutputField::STRESS_REAL:
-        case OutputField::STRAIN_REAL: {
-            auto [stress, strain] = model_->compute_stress(
-                compute(OutputField::DISPLACEMENT_REAL, model::FieldDomain::NODE),
-                target_temperature, nullptr, nullptr);
-            store(OutputField::STRESS_REAL, std::move(stress));
-            store(OutputField::STRAIN_REAL, std::move(strain));
-            break;
-        }
-
-        case OutputField::STRESS_IMAG:
-        case OutputField::STRAIN_IMAG: {
-            auto [stress, strain] = model_->compute_stress(
-                compute(OutputField::DISPLACEMENT_IMAG, model::FieldDomain::NODE),
-                target_temperature, nullptr, nullptr);
-            store(OutputField::STRESS_IMAG, std::move(stress));
-            store(OutputField::STRAIN_IMAG, std::move(strain));
-            break;
-        }
 
         default:
             break;
