@@ -40,7 +40,8 @@ using fem::constraint::ConstraintTransformer;
  */
 void Transient::validate() const {
     // Resolve the initial velocity source and check its layout
-    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->velocity;
+    const model::Field* velocity_state = initial_velocity ? initial_velocity.get()
+        : (state.velocity ? &state.velocity : model->_data->initial_velocity.get());
     if (velocity_state) {
         logging::error(velocity_state->domain == fem::model::FieldDomain::NODE,
             "Initial velocity field must be a node field");
@@ -82,8 +83,8 @@ void Transient::prepare() {
  */
 void Transient::execute() {
     // A loadcase-local INITIALVELOCITY overrides the persistent model initial
-    // condition. Otherwise use ModelData::velocity as the model-state source.
-    const auto velocity_state = initial_velocity ? initial_velocity : model->_data->velocity;
+    // condition. Otherwise continue from the velocity of the accepted State.
+    if (initial_velocity) state.velocity = *initial_velocity;
 
     // (1) Unconstrained DOF index
     auto system_dofs = Timer::measure(
@@ -169,7 +170,7 @@ void Transient::execute() {
         }
     }
 
-    // (8) Newmark options + IC (zeros in reduced space unless user provided an initial velocity field)
+    // (8) Newmark options + initial conditions from the accepted state
     solver::NewmarkOpts optsNm;
     optsNm.beta    = beta;
     optsNm.gamma   = gamma;
@@ -182,12 +183,24 @@ void Transient::execute() {
     DynamicVector q0    = DynamicVector::Zero(A.rows());
     DynamicVector qdot0 = DynamicVector::Zero(A.rows());
 
-    if (velocity_state) {
-        auto v_active = system_dofs.reduce(*velocity_state);
-        // Map to reduced initial velocity qdot0 = T^T v_active
-        qdot0 = CT->project_vector(v_active);
+    // A reduced coordinate is exactly its physical master DOF (minus the
+    // affine particular displacement). T^T is a force projection, not the
+    // inverse of the generally non-orthonormal displacement map.
+    const auto& map = CT->reduced_map();
+    if (state.displacement) {
+        const DynamicVector u_active = system_dofs.reduce(state.displacement);
+        for (Index i = 0; i < map.n_master(); ++i) {
+            q0(i) = u_active(map.masters[i]) - map.particular(map.masters[i]);
+        }
     }
-    solver::NewmarkIC ic{q0, qdot0, DynamicVector()}; // a0 computed internally
+    if (state.velocity) {
+        const DynamicVector v_active = system_dofs.reduce(state.velocity);
+        for (Index i = 0; i < map.n_master(); ++i) {
+            qdot0(i) = v_active(map.masters[i]);
+        }
+    }
+    // Recompute a0 from equilibrium: loads/constraints may change at a step boundary.
+    solver::NewmarkIC ic{q0, qdot0, DynamicVector()};
 
     // (9) Solve reduced transient problem
     auto result = solver::newmark_linear(Mr, Cr, A, ic, optsNm, reduced_force, reduced_force_basis);
@@ -215,18 +228,20 @@ void Transient::execute() {
         auto v_full = CT->recover_velocity(qvk);
         auto a_full = CT->recover_acceleration(qak);
 
-        auto U_mat = system_dofs.expand(u_full);
-        auto V_mat = system_dofs.expand(v_full);
-        auto A_mat = system_dofs.expand(a_full);
+        state.displacement = system_dofs.expand(u_full);
+        state.velocity     = system_dofs.expand(v_full);
+        state.acceleration = system_dofs.expand(a_full);
 
         using io::writer::OutputField;
         output.begin_frame(frame_time, "_" + std::to_string(k));
-        output.provide(OutputField::DISPLACEMENT,        U_mat);
-        output.provide(OutputField::VELOCITY,            V_mat);
-        output.provide(OutputField::ACCELERATION,        A_mat);
+        output.provide(OutputField::DISPLACEMENT, state.displacement);
+        output.provide(OutputField::VELOCITY,     state.velocity);
+        output.provide(OutputField::ACCELERATION, state.acceleration);
         output.write_frame(*writer, model->_data.get());
     }
 
+    // Synchronize legacy geometry consumers after the final committed frame.
+    model->set_displacement(state.displacement);
     logging::info(true, "Transient analysis completed.");
 }
 }} // namespace fem::loadcase

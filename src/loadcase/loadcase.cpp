@@ -47,8 +47,13 @@ void LoadCase::run() {
         prepare();
 
         // The accepted state starts at the current model configuration
+        // Seed the initial velocity only for a new state, never overwrite a
+        // carried velocity after a transient step.
+        if (!state.displacement && !state.velocity && model->_data->initial_velocity) {
+            state.velocity = *model->_data->initial_velocity;
+        }
         state.displacement = model->get_displacement();
-        state.temperature  = model->_data->temperature;
+        state.temperature  = model->_data->temperature ? *model->_data->temperature : model::Field{};
 
         model->step_begin(state);
         step_active = true;
@@ -93,6 +98,9 @@ void LoadCase::prepare_state() {
     model->_data->temperature = reference_temperature
         ? std::make_shared<model::Field>(*reference_temperature) : nullptr;
     state = model::State{};
+    if (model->_data->initial_velocity) {
+        state.velocity = *model->_data->initial_velocity;
+    }
 
     for (const auto& contact : model->_data->contacts) {
         contact.reset_state();

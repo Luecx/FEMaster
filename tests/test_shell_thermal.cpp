@@ -92,7 +92,7 @@ void check_uniform_thermal_load(
     // Zero displacement at the prescribed temperature
     model::State heated;
     heated.displacement = state.displacement;
-    heated.temperature  = temperature;
+    heated.temperature  = *temperature;
 
     model::Field element_internal = model._data->create_field_(
         "REFERENCE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
@@ -139,7 +139,7 @@ void check_uniform_thermal_load(
 
         model::State target;
         target.displacement = displacement;
-        target.temperature  = temperature;
+        target.temperature  = *temperature;
 
         auto stress_strain = model.compute_stress(state, state, target);
 
@@ -204,7 +204,7 @@ void check_uniform_thermal_load(
 
     // No thermal RHS when all nodal temperatures equal the reference state.
     for (Index node = 0; node < static_cast<Index>(N); ++node) {
-        (*temperature)(node, 0) = material->get_thermal_zero_temperature();
+        heated.temperature(node, 0) = material->get_thermal_zero_temperature();
     }
     model.build_internal_force(element_internal, state, state, heated);
     reference_internal = element_internal.nodal_sum(*model._data);
@@ -437,7 +437,7 @@ TEST(ShellThermal, S8PlanarLinearTemperatureGradient) {
     // Zero displacement at the prescribed temperature
     model::State heated;
     heated.displacement = state.displacement;
-    heated.temperature  = temperature;
+    heated.temperature  = *temperature;
 
     model::Field element_internal = model._data->create_field_(
         "REFERENCE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
@@ -459,7 +459,7 @@ TEST(ShellThermal, S8PlanarLinearTemperatureGradient) {
     // Free compatible expansion must leave no recovered stress or prestress
     model::State target;
     target.displacement = displacement;
-    target.temperature  = temperature;
+    target.temperature  = *temperature;
 
     const auto recovered = model.compute_stress(state, state, target);
 

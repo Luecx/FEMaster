@@ -314,7 +314,8 @@ void LinearStaticTopo::execute() {
     CT->post_check_static(K, f, q);
 
     // The final topology-static equilibrium is a physical static state.
-    model->set_displacement(global_disp_mat);
+    state.displacement = global_disp_mat;
+    model->set_displacement(state.displacement);
 }
 
 }} // namespace fem::loadcase

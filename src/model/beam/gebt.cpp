@@ -549,11 +549,11 @@ Mat6 GEBT<N>::constitutive_matrix() {
  * Without temperature field or thermal expansion the strain is zero.
  *
  * @param point       Integration point.
- * @param temperature Optional nodal temperature field; null means no thermal strain.
+ * @param temperature Optional nodal temperature field; empty means no thermal strain.
  * @return Free thermal section strain in the section frame.
  */
 template<Index N>
-BeamGeneralizedStrain GEBT<N>::thermal_strain(const ReferencePoint& point, const Field* temperature) {
+BeamGeneralizedStrain GEBT<N>::thermal_strain(const ReferencePoint& point, const Field& temperature) {
     BeamGeneralizedStrain strain;
     if (!temperature) return strain;
 
@@ -563,7 +563,7 @@ BeamGeneralizedStrain GEBT<N>::thermal_strain(const ReferencePoint& point, const
     // Interpolate the nodal temperatures
     Precision value = Precision(0);
     for (Index node = 0; node < N; ++node) {
-        value += point.shape(node) * (*temperature)(this->node_ids[node], 0);
+        value += point.shape(node) * temperature(this->node_ids[node], 0);
     }
 
     strain[BeamGeneralizedStrain::Component::Epsilon] =
@@ -580,11 +580,11 @@ BeamGeneralizedStrain GEBT<N>::thermal_strain(const ReferencePoint& point, const
  *     [n, m] = C ([Gamma, K]_strain - [Gamma, K]_thermal).
  *
  * @param state       Kinematic state.
- * @param temperature Optional nodal temperature field; null means no thermal strain.
+ * @param temperature Optional nodal temperature field; empty means no thermal strain.
  * @return Resultants at every integration point, moments about the shear point.
  */
 template<Index N>
-typename GEBT<N>::Resultants GEBT<N>::section_resultants(const Kinematics& state, const Field* temperature) {
+typename GEBT<N>::Resultants GEBT<N>::section_resultants(const Kinematics& state, const Field& temperature) {
     const Mat6    C            = constitutive_matrix();
     const Strains total_strain = strains(state);
 
@@ -858,8 +858,8 @@ MapMatrix GEBT<N>::evaluate(
     const bool needs_tangent = with_tangent || affine_force;
 
     const Kinematics state             = kinematics(q0, true, needs_tangent || with_geometric);
-    const Resultants base_resultants   = section_resultants(state, base.temperature.get());
-    const Resultants target_resultants = section_resultants(state, target.temperature.get());
+    const Resultants base_resultants   = section_resultants(state, base.temperature);
+    const Resultants target_resultants = section_resultants(state, target.temperature);
 
     Mat6N tangent = Mat6N::Zero();
     if (needs_tangent) {
@@ -1231,7 +1231,7 @@ void GEBT<N>::compute_stress_strain(
     const Vec6N      delta       = element_displacement(target.displacement) - q0;
     const Kinematics state       = kinematics(q0, true, false);
     const Strains    base_strain = strains(state);
-    const Resultants resultants  = continue_resultants(state, section_resultants(state, target.temperature.get()), delta);
+    const Resultants resultants  = continue_resultants(state, section_resultants(state, target.temperature), delta);
     const Vec3       lever       = shear_point_offset();
 
     for (Index ip = 0; ip < num_ip(); ++ip) {
@@ -1272,7 +1272,7 @@ bool GEBT<N>::compute_section_forces(
     const Vec6N      q0         = element_displacement(base.displacement);
     const Vec6N      delta      = element_displacement(target.displacement) - q0;
     const Kinematics state      = kinematics(q0, true, false);
-    const Resultants resultants = continue_resultants(state, section_resultants(state, target.temperature.get()), delta);
+    const Resultants resultants = continue_resultants(state, section_resultants(state, target.temperature), delta);
     const Vec3       lever      = shear_point_offset();
 
     // Resultants about the reference point, one row per integration point

@@ -174,7 +174,8 @@ TEST(State, CopiesOwnIndependentHistory) {
 }
 
 TEST(State, ReferenceKeepsHistoryAtZeroDisplacement) {
-    auto temperature = std::make_shared<model::Field>("T", model::FieldDomain::NODE, 1, 1);
+    model::Field temperature("T", model::FieldDomain::NODE, 1, 1);
+    temperature(0, 0) = Precision(20);
 
     model::State state;
     state.displacement       = model::Field("U", model::FieldDomain::NODE, 1, 6);
@@ -185,7 +186,8 @@ TEST(State, ReferenceKeepsHistoryAtZeroDisplacement) {
     const model::State reference = state.reference(temperature);
     EXPECT_EQ(reference.displacement(0, 0), Precision(0));
     EXPECT_EQ(reference.material    (0, 0), Precision(5));
-    EXPECT_EQ(reference.temperature       , temperature);
+    EXPECT_EQ(reference.temperature(0, 0), Precision(20));
+    EXPECT_FALSE(state.temperature);
     EXPECT_EQ(state.displacement    (0, 0), Precision(3));
 }
 
@@ -196,4 +198,35 @@ TEST(State, StatelessMaterialsOwnNoHistoryValues) {
     model.step_begin(state);
     EXPECT_EQ(state.material.domain, model::FieldDomain::ELEMENT_MP);
     EXPECT_EQ(state.material.rows(), 0);
+}
+
+TEST(State, OptionalFieldsHaveValueSemantics) {
+    model::State accepted;
+    EXPECT_TRUE(accepted.temperature.empty());
+    EXPECT_FALSE(accepted.temperature);
+    EXPECT_FALSE(accepted.velocity);
+    EXPECT_FALSE(accepted.acceleration);
+    model::Field zero_rows("EMPTY", model::FieldDomain::NODE, 0, 1);
+    EXPECT_FALSE(zero_rows);
+
+    accepted.temperature  = model::Field("T", model::FieldDomain::NODE, 1, 1);
+    accepted.velocity     = model::Field("V", model::FieldDomain::NODE, 1, 6);
+    accepted.acceleration = model::Field("A", model::FieldDomain::NODE, 1, 6);
+    // Allocated, zero-valued fields are not empty.
+    EXPECT_TRUE(accepted.temperature);
+    EXPECT_TRUE(accepted.velocity);
+    EXPECT_TRUE(accepted.acceleration);
+
+    model::State trial = accepted;
+    trial.temperature(0, 0)  = Precision(100);
+    trial.velocity(0, 0)     = Precision(2);
+    trial.acceleration(0, 0) = Precision(3);
+    EXPECT_EQ(accepted.temperature(0, 0),  Precision(0));
+    EXPECT_EQ(accepted.velocity(0, 0),     Precision(0));
+    EXPECT_EQ(accepted.acceleration(0, 0), Precision(0));
+
+    std::swap(accepted, trial);
+    EXPECT_EQ(accepted.temperature(0, 0),  Precision(100));
+    EXPECT_EQ(accepted.velocity(0, 0),     Precision(2));
+    EXPECT_EQ(accepted.acceleration(0, 0), Precision(3));
 }

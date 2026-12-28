@@ -191,7 +191,7 @@ void NonlinearStatic::execute() {
     // overwrites the trial state. A rejected trial needs no restoration.
     model::State& accepted = state;
     model::State  trial    = state;
-    trial.temperature      = step_temperature;
+    trial.temperature      = step_temperature ? *step_temperature : model::Field{};
 
     // Results are recovered exactly at the accepted state
     output.set_base(&accepted);

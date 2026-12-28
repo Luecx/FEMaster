@@ -155,10 +155,10 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     // thermal contribution
     // -------------------------------------------------------------------------
 
-    // Thermal expansion is evaluated for both temperature states. A null field
+    // Thermal expansion is evaluated for both temperature states. An empty field
     // denotes the material stress-free temperature.
     const auto material = get_material();
-    const auto thermal_strain = [&](const Field* temperature_field) {
+    const auto thermal_strain = [&](const Field& temperature_field) {
         if (!temperature_field || !material->has_thermal_expansion()) {
             return Precision(0);
         }
@@ -168,7 +168,7 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
 
         Precision temperature = Precision(0);
         for (Index node = 0; node < N; ++node) {
-            temperature += (*temperature_field)(node_ids[node], 0);
+            temperature += temperature_field(node_ids[node], 0);
         }
 
         temperature /= static_cast<Precision>(N);
@@ -178,9 +178,9 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
     // Only the axial component is prescribed; the uniaxial-stress reduction of
     // the material determines all lateral and shear strains.
     const GreenLagrangeStrain mechanical_strain_base(
-        Vec6((strain_base - thermal_strain(base.temperature.get())) * Vec6::Unit(0)));
+        Vec6((strain_base - thermal_strain(base.temperature)) * Vec6::Unit(0)));
     const GreenLagrangeStrain mechanical_strain_target(
-        Vec6((strain_base - thermal_strain(target.temperature.get())) * Vec6::Unit(0)));
+        Vec6((strain_base - thermal_strain(target.temperature)) * Vec6::Unit(0)));
 
     // -------------------------------------------------------------------------
     // material model evaluation
@@ -200,7 +200,7 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
         &material_tangent
     );
 
-    if (target.temperature == base.temperature) {
+    if (this->same_temperature(base.temperature, target.temperature)) {
         stress_target_base = stress_base;
     } else {
         elasticity->evaluate_uniaxial_stress(

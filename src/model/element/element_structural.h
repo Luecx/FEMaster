@@ -79,7 +79,7 @@ struct StructuralElement : ElementInterface {
     // target    evaluation point (u, T), reached linearly from the base state.
     //           Its material history is never read or written.
     //
-    // A null temperature denotes the material stress-free reference temperature.
+    // An empty temperature denotes the material stress-free reference temperature.
     //
     // The complete tangent is evaluated at the base state:
     //
@@ -104,7 +104,7 @@ struct StructuralElement : ElementInterface {
     //                         linearly.
     //
     // Passing a copy instead of the same object therefore changes the behavior.
-    // Temperatures are compared by their shared handle, see State.
+    // Temperature fields are compared by their element-local values.
     //
     //     analysis              previous   base       target
     //     --------------------  ---------  ---------  ---------
@@ -148,6 +148,17 @@ struct StructuralElement : ElementInterface {
         logging::error(&base == &target,
             "Element ", label(), ": material state requires an exact evaluation at the base state");
         return base.material.view(field_entry);
+    }
+
+    // Compare the temperatures that actually enter this element. Copies of
+    // the same temperature field are equivalent; empty means stress-free.
+    bool same_temperature(const Field& a, const Field& b) const {
+        if (&a == &b || (!a && !b)) return true;
+        if (!a || !b) return false;
+        for (Index node : *this) {
+            if (a(node, 0) != b(node, 0)) return false;
+        }
+        return true;
     }
 
     // Inertial operator and formulation classification

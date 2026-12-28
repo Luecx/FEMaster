@@ -636,7 +636,7 @@ MapMatrix FRTShell<N>::evaluate(
 
     EvaluationData data = init_evaluation(
         state,
-        base.temperature.get(),
+        &base.temperature,
         old_material,
         true,
         need_B,
@@ -650,7 +650,7 @@ MapMatrix FRTShell<N>::evaluate(
     // B matrices and tangent remain those of (q0,T0).
     thread_local std::vector<Vec8> target_resultants;
     const bool separate_target_temperature =
-        (with_force || with_geometric) && target.temperature != base.temperature;
+        (with_force || with_geometric) && !this->same_temperature(base.temperature, target.temperature);
 
     if (separate_target_temperature) {
         const auto& points = reference_data().ip_points;
@@ -665,7 +665,7 @@ MapMatrix FRTShell<N>::evaluate(
 
             Vec8 strain_values = data.ip_strain[id];
             const Precision free =
-                thermal_strain_at(target.temperature.get(), point.r, point.s);
+                thermal_strain_at(&target.temperature, point.r, point.s);
             strain_values -= thermal_generalized_strain(point, free);
 
             const ConstFieldView old_state = old_material[ip];

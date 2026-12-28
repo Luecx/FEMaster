@@ -148,7 +148,8 @@ struct ModelData {
     Field::Ptr temperature_reference       = nullptr;
     Field::Ptr temperature                 = nullptr;
     Field::Ptr temperature_target          = nullptr;
-    Field::Ptr velocity                    = nullptr;
+    // Prescribed initial velocity (input only); evolving values live in State.
+    Field::Ptr initial_velocity            = nullptr;
 
     // Shared layouts of the element domains, built by initialize_element_enumeration():
     // [element], [element, node], [element, ip] and [element, ip, mp]

@@ -222,8 +222,8 @@ private:
 
     // Section response
     Mat6                  constitutive_matrix();
-    BeamGeneralizedStrain thermal_strain     (const ReferencePoint& point, const Field* temperature);
-    Resultants            section_resultants (const Kinematics& state, const Field* temperature);
+    BeamGeneralizedStrain thermal_strain     (const ReferencePoint& point, const Field& temperature);
+    Resultants            section_resultants (const Kinematics& state, const Field& temperature);
     Vec3                  shear_point_offset ();
     Resultants            continue_resultants(
         const Kinematics& base_state,

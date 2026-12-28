@@ -143,3 +143,37 @@ TEST(ConstraintBuilder, WithoutOffsetKeepsAbsoluteRhs) {
     EXPECT_FALSE(transformer->homogeneous());
     EXPECT_EQ   (transformer->unknowns   (), 1);
 }
+
+TEST(LoadCaseLifecycle, InitialVelocityAndResumedRates) {
+    DatacheckGuard guard;
+    global_config.datacheck_only = false;
+
+    model::Model model;
+    model.set_node(0, 0.0, 0.0, 0.0);
+    model.compile();
+    model._data->initial_velocity = std::make_shared<model::Field>(
+        "V0", model::FieldDomain::NODE, 1, 6);
+    (*model._data->initial_velocity)(0, 0) = Precision(2);
+
+    ProbeLoadCase analysis;
+    analysis.model = &model;
+    analysis.resume = false;
+    analysis.prepare_state();
+    analysis.run();
+    EXPECT_EQ(analysis.state.velocity(0, 0), Precision(2));
+
+    analysis.state.velocity(0, 0) = Precision(5);
+    analysis.state.acceleration = model::Field("A", model::FieldDomain::NODE, 1, 6);
+    analysis.state.acceleration(0, 0) = Precision(3);
+    analysis.resume = true;
+    analysis.prepare_state();
+    analysis.run();
+    EXPECT_EQ(analysis.state.velocity(0, 0), Precision(5));
+    EXPECT_EQ(analysis.state.acceleration(0, 0), Precision(3));
+    EXPECT_EQ((*model._data->initial_velocity)(0, 0), Precision(2));
+
+    analysis.resume = false;
+    analysis.prepare_state();
+    EXPECT_EQ(analysis.state.velocity(0, 0), Precision(2));
+    EXPECT_FALSE(analysis.state.acceleration);
+}

@@ -355,3 +355,65 @@ TEST(NonlinearContinuation, ReactionOnlyStartLoadsDoNotRelaxNewtonTolerance) {
 *END STEP
 )", Precision(9.39110609885));
 }
+
+// The final displacement of two resumed Newmark steps must agree with the
+// same number of increments in one step. A fresh step restores the input IC.
+TEST(TransientContinuation, CarriesDisplacementAndVelocity) {
+    const auto run = [](const std::string& label, const std::string& steps) {
+        const std::string base = "tests/TMP_TRANSIENT_CONTINUATION_" + label;
+        struct Cleanup {
+            std::string base;
+            ~Cleanup() {
+                for (const char* ext : {".inp", ".res", ".frd", ".femr"}) {
+                    std::filesystem::remove(base + ext);
+                }
+            }
+        } cleanup{base};
+
+        {
+            std::ofstream input(base + ".inp");
+            input << R"(*NODE
+1, 0., 0., 0.
+2, 1., 0., 0.
+*ELEMENT, TYPE=T3, ELSET=BAR
+1, 1, 2
+*MATERIAL, NAME=STEEL
+*ELASTIC
+4., 0.3
+*DENSITY
+1.
+*TRUSS SECTION, ELSET=BAR, MATERIAL=STEEL
+1.
+*BOUNDARY
+1, 1, 3, 0.
+2, 2, 3, 0.
+*INITIALCONDITION, TYPE=VELOCITY
+2, 1., 0., 0.
+)" << steps;
+        }
+        io::reader::Parser parser;
+        parser.run(base + ".inp", base + ".res");
+        return parser.model().get_displacement()(parser.model().compiled_node_id(2), 0);
+    };
+
+    const std::string half = R"(*STEP, RESUME=YES
+*DYNAMIC, DIRECT
+0.125, 0.25
+*END STEP
+)";
+    const Precision full = run("FULL", R"(*STEP
+*DYNAMIC, DIRECT
+0.125, 0.5
+*END STEP
+)");
+    const Precision split = run("SPLIT", half + half);
+    EXPECT_GT(std::abs(full), Precision(1e-3));
+    EXPECT_NEAR(split, full, Precision(1e-6));
+    const Precision half_result = run("HALF", half);
+    const Precision fresh = run("RESET", half + R"(*STEP, RESUME=NO
+*DYNAMIC, DIRECT
+0.125, 0.25
+*END STEP
+)");
+    EXPECT_NEAR(fresh, half_result, Precision(1e-6));
+}

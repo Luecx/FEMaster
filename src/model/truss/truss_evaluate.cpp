@@ -247,10 +247,10 @@ MapMatrix T3::evaluate(
     const Precision strain_base = Precision(0.5) * (stretch_base * stretch_base - Precision(1));
 
     // Thermal expansion is evaluated independently for the base and target
-    // temperature states. A null temperature denotes the material stress-free
+    // temperature states. An empty temperature denotes the material stress-free
     // temperature and therefore contributes zero free strain.
     auto material = get_material();
-    const auto thermal_strain = [&](const Field* temperature_field) {
+    const auto thermal_strain = [&](const Field& temperature_field) {
         if (!temperature_field || !material->has_thermal_expansion()) {
             return Precision(0);
         }
@@ -260,15 +260,15 @@ MapMatrix T3::evaluate(
 
         Precision temperature = Precision(0);
         for (Index node = 0; node < N; ++node) {
-            temperature += (*temperature_field)(node_ids[node], 0);
+            temperature += temperature_field(node_ids[node], 0);
         }
 
         temperature /= static_cast<Precision>(N);
         return alpha * (temperature - T_zero);
     };
 
-    const Precision thermal_strain_base   = thermal_strain(base.temperature.get());
-    const Precision thermal_strain_target = thermal_strain(target.temperature.get());
+    const Precision thermal_strain_base   = thermal_strain(base.temperature);
+    const Precision thermal_strain_target = thermal_strain(target.temperature);
 
     // The complete tangent is evaluated at the thermo-mechanical base state
     //
@@ -294,7 +294,7 @@ MapMatrix T3::evaluate(
     //
     //     E_mech,T = E0 - E_th(T).
     PK2Stress       stress_target_base = stress_base;
-    if ((with_force || with_geometric) && target.temperature != base.temperature) {
+    if ((with_force || with_geometric) && !this->same_temperature(base.temperature, target.temperature)) {
         const GreenLagrangeStrain mechanical_strain_target(
             Vec6((strain_base - thermal_strain_target) * Vec6::Unit(0)));
 

@@ -167,7 +167,7 @@ void LinearStatic::execute() {
     // The total displacement is solved from the reference in ordinary statics.
     // Only perturbations use the accepted configuration as tangent base:
     // tangent at (0,Tref) for ordinary statics or (u0,T0) for perturbation.
-    model::State base = perturbation ? state : state.reference(model->_data->temperature_reference);
+    model::State base = perturbation ? state : state.reference(model->_data->temperature_reference ? *model->_data->temperature_reference : model::Field{});
 
     // Incremental boundary condition: C du = d - C u0.
     if (perturbation) constraints.offset(base.displacement);
@@ -178,7 +178,7 @@ void LinearStatic::execute() {
     // The internal-force anchor uses the target temperature at the base geometry
     model::State anchor;
     anchor.displacement = base.displacement;
-    anchor.temperature  = target_temperature;
+    anchor.temperature  = target_temperature ? *target_temperature : model::Field{};
 
     model::Field reference_internal = model->_data->create_field_(
         "REFERENCE_INTERNAL_FORCES", model::FieldDomain::ELEMENT_NODAL, 6, false);
@@ -318,7 +318,9 @@ void LinearStatic::execute() {
 
     // Commit the total displacement only for ordinary linear statics.
     if (!perturbation) {
-        model->set_displacement(global_disp_mat);
+        state.displacement = global_disp_mat;
+        state.temperature  = anchor.temperature;
+        model->set_displacement(state.displacement);
         committed_structural_load = std::make_shared<model::Field>(global_load_mat);
     }
 }

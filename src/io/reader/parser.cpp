@@ -657,6 +657,8 @@ void Parser::end_loadcase() {
                                            analysis_type == "NONLINEARSTATIC";
     }
     model_->_data->temperature = std::move(model_->_data->temperature_target);
+    accepted_state_.temperature = model_->_data->temperature
+        ? *model_->_data->temperature : model::Field{};
 }
 
 /**

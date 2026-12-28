@@ -218,7 +218,7 @@ private:
         const StaticVector<N>* thermal_strain = nullptr);
 
     // Current nodal free thermal strain used by the finite constitutive state.
-    StaticVector<N> nodal_thermal_strain(const Field* temperature);
+    StaticVector<N> nodal_thermal_strain(const Field& temperature);
 
     // Map between the common global nodal fields and the element-local
     // translational ordering [u1x,u1y,u1z,...,u8x,u8y,u8z].

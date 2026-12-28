@@ -360,7 +360,8 @@ void SteadyStateHeatTransfer::execute() {
     }
 
     // Publish the total temperature for output and subsequent structural steps
-    model->_data->temperature_target = std::make_shared<model::Field>(std::move(temperature));
+    state.temperature = std::move(temperature);
+    model->_data->temperature_target = std::make_shared<model::Field>(state.temperature);
 
     // HFL is recovered on demand from the newly solved absolute temperature
     using io::writer::OutputField;

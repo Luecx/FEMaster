@@ -514,7 +514,7 @@ MapMatrix C3D8I::stiffness_geom(
  * vector. Nodal temperature values are consumed directly so invalid values
  * propagate into the constitutive response.
  */
-StaticVector<C3D8I::N> C3D8I::nodal_thermal_strain(const Field* temperature_field) {
+StaticVector<C3D8I::N> C3D8I::nodal_thermal_strain(const Field& temperature_field) {
     StaticVector<N> free = StaticVector<N>::Zero();
 
     auto mat = material();
@@ -527,7 +527,7 @@ StaticVector<C3D8I::N> C3D8I::nodal_thermal_strain(const Field* temperature_fiel
 
     for (Index node = 0; node < N; ++node) {
         const Precision temperature =
-            (*temperature_field)(node_ids[node], 0);
+            temperature_field(node_ids[node], 0);
         free(node) = alpha * (temperature - zero);
     }
 
@@ -935,12 +935,12 @@ MapMatrix C3D8I::evaluate(
         local_u.row(node) = u_base.template segment<3>(D * node).transpose();
     }
 
-    // Build the two thermal states explicitly. A null temperature field denotes
+    // Build the two thermal states explicitly. An empty temperature field denotes
     // the material stress-free temperature and therefore contributes no free
     // strain.
     const bool has_expansion = material() && material()->has_thermal_expansion();
-    const StaticVector<N> thermal_base_values   = nodal_thermal_strain(base.temperature.get());
-    const StaticVector<N> thermal_target_values = nodal_thermal_strain(target.temperature.get());
+    const StaticVector<N> thermal_base_values   = nodal_thermal_strain(base.temperature);
+    const StaticVector<N> thermal_target_values = nodal_thermal_strain(target.temperature);
     const StaticVector<N>* thermal_base =
         base.temperature && has_expansion ? &thermal_base_values : nullptr;
     const StaticVector<N>* thermal_target =
@@ -977,7 +977,7 @@ MapMatrix C3D8I::evaluate(
     // Temperature changes are evaluated exactly at the fixed base nodal
     // geometry. The local enhanced state must therefore also be stationary at T.
     Vector13 alpha_target = alpha_base;
-    if ((with_force || with_geometric) && target.temperature != base.temperature) {
+    if ((with_force || with_geometric) && !this->same_temperature(base.temperature, target.temperature)) {
         alpha_target = solve_nonlinear_modes(points, old_material, thermal_target);
     }
 
@@ -1004,7 +1004,7 @@ MapMatrix C3D8I::evaluate(
         Vector24 force = system_base.ru;
 
         // The force anchor is f_int(u0,T), not f_int(u0,T0).
-        if (target.temperature != base.temperature) {
+        if (!this->same_temperature(base.temperature, target.temperature)) {
             const EnhancedSystem system_target = assemble_nonlinear_system(
                 points,
                 alpha_target,
@@ -1081,11 +1081,11 @@ void C3D8I::compute_stress_strain(
     const StaticMatrix<N, D> local_base       = this->nodal_data<D>(base.displacement);
     const StaticMatrix<N, D> local_delta      = local_target - local_base;
 
-    // Build both thermal states explicitly. A null field denotes the material
+    // Build both thermal states explicitly. An empty field denotes the material
     // stress-free temperature.
     const bool has_expansion = material() && material()->has_thermal_expansion();
-    const StaticVector<N> thermal_base_values   = nodal_thermal_strain(base.temperature.get());
-    const StaticVector<N> thermal_target_values = nodal_thermal_strain(target.temperature.get());
+    const StaticVector<N> thermal_base_values   = nodal_thermal_strain(base.temperature);
+    const StaticVector<N> thermal_target_values = nodal_thermal_strain(target.temperature);
     const StaticVector<N>* thermal_base =
         base.temperature && has_expansion ? &thermal_base_values : nullptr;
     const StaticVector<N>* thermal_target =
@@ -1100,7 +1100,7 @@ void C3D8I::compute_stress_strain(
     // enhanced parameters even at the same nodal geometry u0.
     const Vector13 alpha_base = solve_nonlinear_modes(points, old_material, thermal_base);
     Vector13 alpha_target = alpha_base;
-    if (target.temperature != base.temperature) {
+    if (!this->same_temperature(base.temperature, target.temperature)) {
         alpha_target = solve_nonlinear_modes(points, old_material, thermal_target);
     }
 
@@ -1169,7 +1169,7 @@ void C3D8I::compute_stress_strain(
             exact_displacement ? nullptr : &tangent);
 
         PK2Stress stress_target = stress_base;
-        if (target.temperature != base.temperature) {
+        if (!this->same_temperature(base.temperature, target.temperature)) {
             evaluate_material(
                 point.natural(0), point.natural(1), point.natural(2),
                 GreenLagrangeStrain(constitutive_strain_target),

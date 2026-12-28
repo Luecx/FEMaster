@@ -484,7 +484,7 @@ void FRTShell<N>::transform_strain_to_local(
  *  8. Evaluate generalized stress resultants locally when requested.
  *
  * @param state Current or trial nodal shell state.
- * @param temperature Nodal temperature of this state, null if stress-free.
+ * @param temperature Nodal temperature of this state, empty if stress-free.
  * @param old_material Material history of this element.
  * @param with_strain Request generalized strain values.
  * @param with_B Request first generalized strain derivatives.

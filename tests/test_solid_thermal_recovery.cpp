@@ -65,7 +65,7 @@ TEST(SolidThermal, FreeExpansionAndRestrainedPrestress) {
 
     model::State target;
     target.displacement = displacement;
-    target.temperature  = temperature;
+    target.temperature  = *temperature;
 
     auto stress_strain = model.compute_stress(state, state, target);
     // Project unaveraged recovery to the nodal values tested here

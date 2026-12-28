@@ -231,7 +231,7 @@ struct B33 : BeamElement<2> {
 
             Precision temperature = Precision(0);
             for (Index node = 0; node < 2; ++node) {
-                temperature += (*target.temperature)(this->node_ids[node], 0);
+                temperature += target.temperature(this->node_ids[node], 0);
             }
             temperature *= Precision(0.5);
             thermal_strain = alpha * (temperature - T0);
@@ -283,7 +283,7 @@ struct B33 : BeamElement<2> {
         const StaticVector<12> u_local = T * u_global;
 
         auto material = get_material();
-        const auto thermal_strain = [&](const Field* temperature_field) {
+        const auto thermal_strain = [&](const Field& temperature_field) {
             if (!temperature_field || !material->has_thermal_expansion()) {
                 return Precision(0);
             }
@@ -293,7 +293,7 @@ struct B33 : BeamElement<2> {
 
             Precision temperature = Precision(0);
             for (Index node = 0; node < 2; ++node) {
-                temperature += (*temperature_field)(this->node_ids[node], 0);
+                temperature += temperature_field(this->node_ids[node], 0);
             }
 
             temperature *= Precision(0.5);
@@ -303,8 +303,8 @@ struct B33 : BeamElement<2> {
         const Precision N_axial =
             get_elasticity()->youngs * get_profile()->area_
             * ((u_local(6) - u_local(0)) / L
-             - thermal_strain(target.temperature.get())
-             + thermal_strain(base.temperature.get()));
+             - thermal_strain(target.temperature)
+             + thermal_strain(base.temperature));
 
         if (std::abs(N_axial) <= std::numeric_limits<Precision>::epsilon()) {
             return StaticMatrix<12, 12>::Zero();

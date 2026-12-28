@@ -250,7 +250,8 @@ model::Field& OutputRequestHandler::compute(OutputField field, model::FieldDomai
     if (!nonlinear_) {
         continued.displacement = displacement;
         continued.temperature  = model_->_data->temperature_target
-            ? model_->_data->temperature_target : model_->_data->temperature;
+            ? *model_->_data->temperature_target
+            : (model_->_data->temperature ? *model_->_data->temperature : model::Field{});
 
         // The frame of a perturbation holds the increment relative to the base
         if (perturbation_) continued.displacement += base.displacement;

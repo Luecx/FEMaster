@@ -45,7 +45,7 @@ namespace fem::io::reader::commands {
  * rows overwrite only supplied components. Explicit NaN and infinity use the
  * same parsing semantics as FIELD. Extra components and invalid node references
  * are rejected before row assignment. ModelData retains shared ownership through
- * its temperature or velocity pointer; no named field is created in inline mode.
+ * its temperature or initial-velocity pointer; no named field is created in inline mode.
  * Both command aliases execute after model compilation in the root scope.
  *
  * @param registry Reader registry receiving both initial-condition aliases.
@@ -95,7 +95,7 @@ void register_initial_condition(fem::io::dsl::Registry& registry, model::Model& 
                 if (type == "TEMPERATURE") {
                     model._data->temperature = *field;
                 } else {
-                    model._data->velocity = *field;
+                    model._data->initial_velocity = *field;
                 }
             });
 

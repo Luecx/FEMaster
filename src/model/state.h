@@ -17,17 +17,13 @@
 
 #include "../data/field.h"
 
-#include <memory>
-#include <utility>
-
 namespace fem::model {
 
 /**
- * @brief Displacement, temperature and material history of one configuration.
+ * @brief Solution fields and material history of one configuration.
  *
- * Copies own independent displacement and material values. The temperature is
- * prescribed and never modified by an evaluation, so states share its field.
- * Two states with the same temperature handle have the same temperature.
+ * Copies own independent numerical values for every field. Empty fields denote
+ * quantities that are not available in this configuration.
  *
  * The material history belongs to the displacement and temperature of the same
  * object. States that are only reached by linear continuation carry no history,
@@ -37,17 +33,23 @@ struct State {
     // Total nodal displacements and rotations relative to the reference geometry
     Field displacement;
 
-    // Nodal temperature, null denotes the stress-free temperature of the material
-    std::shared_ptr<const Field> temperature = nullptr;
+    // Nodal generalized velocity and acceleration (translations and rotations)
+    Field velocity;
+    Field acceleration;
+
+    // Empty denotes the material stress-free temperature
+    Field temperature;
 
     // Constitutive history in the layout [element, ip, mp, value]
     Field material;
 
     // State at zero displacement with the history of this state
-    [[nodiscard]] State reference(std::shared_ptr<const Field> reference_temperature = nullptr) const {
-        State result = *this;
+    [[nodiscard]] State reference(const Field& reference_temperature = {}) const {
+        State result;
+        result.displacement = displacement;
         result.displacement.set_zero();
-        result.temperature = std::move(reference_temperature);
+        result.material = material;
+        result.temperature = reference_temperature;
         return result;
     }
 };

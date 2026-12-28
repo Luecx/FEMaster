@@ -37,7 +37,7 @@ Precision FRTShell<N>::thermal_strain_at(
     Precision    r,
     Precision    s
 ) const {
-    if (!temperature_field) return Precision(0);
+    if (!temperature_field || !*temperature_field) return Precision(0);
 
     // temperature interpolated at (r, s)
     const VecN shape       = shape_function(r, s);
@@ -239,10 +239,10 @@ void FRTShell<N>::physical_stress_strain_at(
     const Vec8 generalized_strain      = generalized_strain_at(data, displacement_increment, r, s);
     const Vec8 generalized_increment   = generalized_strain - generalized_total_base;
 
-    // A shared temperature field (including two null pointers) has no thermal
+    // Equal element-local temperatures (including two empty fields) has no thermal
     // increment. The target and base stress anchors then cancel exactly, so
     // only the displacement-perturbed base stress needs to be recovered.
-    const bool same_temperature = target_temperature == data.temperature;
+    const bool same_temperature = this->same_temperature(*data.temperature, *target_temperature);
 
     Vec8 generalized_base = generalized_total_base;
     generalized_base -= thermal_generalized_strain(
@@ -356,7 +356,7 @@ void FRTShell<N>::compute_stress_strain(
     // resultant request keeps section evaluation on the same Green-Lagrange
     // constitutive path used by mechanical evaluation.
     const EvaluationData data = init_evaluation(
-        state, base.temperature.get(), previous.material.view(this->field_entry), true, true, false, true);
+        state, &base.temperature, previous.material.view(this->field_entry), true, true, false, true);
 
     for (Index ip = 0; ip < this->num_ip(); ++ip) {
         Vec6 strain_value;
@@ -365,7 +365,7 @@ void FRTShell<N>::compute_stress_strain(
         // Evaluate the physical state at the in-plane IP and thickness position
         physical_stress_strain_at(
             data,
-            target.temperature.get(),
+            &target.temperature,
             delta,
             ip,
             zeta,
@@ -543,7 +543,7 @@ bool FRTShell<N>::compute_section_forces(
     const RowMatrix rst = this->stress_strain_nodal_rst();
     const CurrentState state = current_state_from_displacement(base.displacement);
     const EvaluationData data = init_evaluation(
-        state, base.temperature.get(), previous.material.view(this->field_entry), true, true, false, false);
+        state, &base.temperature, previous.material.view(this->field_entry), true, true, false, false);
 
     const Vec6N q0    = element_displacement_vector(base.displacement);
     const Vec6N q     = element_displacement_vector(target.displacement);
@@ -574,11 +574,11 @@ bool FRTShell<N>::compute_section_forces(
 
         Vec8 strain_base = strain_total_base;
         strain_base -= thermal_generalized_strain(
-            point, thermal_strain_at(base.temperature.get(), r, s));
+            point, thermal_strain_at(&base.temperature, r, s));
 
         Vec8 strain_target = strain_total_base;
         strain_target -= thermal_generalized_strain(
-            point, thermal_strain_at(target.temperature.get(), r, s));
+            point, thermal_strain_at(&target.temperature, r, s));
 
         // Natural nodal output points own no independent constitutive history.
         // Reuse the history block of the closest in-plane integration point.
@@ -619,7 +619,7 @@ bool FRTShell<N>::compute_section_forces(
             tangent_base
         );
 
-        if (target.temperature == base.temperature) {
+        if (this->same_temperature(base.temperature, target.temperature)) {
             resultants_target = resultants_base;
         } else {
             section->evaluate(

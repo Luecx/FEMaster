@@ -297,6 +297,10 @@ struct Field {
     [[nodiscard]] Index                   components() const;
     [[nodiscard]] const FieldLayout::Ptr& layout    () const;
 
+    // Empty fields have no numerical rows; a zero-valued field is still present.
+    [[nodiscard]] bool empty() const { return rows() == 0; }
+    [[nodiscard]] explicit operator bool() const { return !empty(); }
+
     // Creates independent storage with this field's domain and dimensions.
     [[nodiscard]] Field zeros_like(std::string field_name) const;
     [[nodiscard]] Field nan_like(std::string field_name) const;

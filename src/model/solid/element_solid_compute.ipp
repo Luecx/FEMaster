@@ -114,10 +114,10 @@ void SolidElement<N>::compute_stress_strain(
     const StaticMatrix<N, D> current_coords = reference_coords + local_state;
 
     // Build element-local free thermal strains for the base and target
-    // temperature states. A null field denotes the material stress-free
+    // temperature states. An empty field denotes the material stress-free
     // temperature.
     auto material = this->material();
-    const auto nodal_thermal_strain = [&](const Field* temperature_field) {
+    const auto nodal_thermal_strain = [&](const Field& temperature_field) {
         StaticVector<N> result = StaticVector<N>::Zero();
 
         if (!temperature_field || !material || !material->has_thermal_expansion()) {
@@ -128,15 +128,15 @@ void SolidElement<N>::compute_stress_strain(
         const Precision alpha  = material->get_thermal_expansion();
 
         for (Index node = 0; node < N; ++node) {
-            const Precision temperature = (*temperature_field)(this->node_ids[node], 0);
+            const Precision temperature = temperature_field(this->node_ids[node], 0);
             result(node) = alpha * (temperature - T_zero);
         }
 
         return result;
     };
 
-    const StaticVector<N> thermal_base   = nodal_thermal_strain(base.temperature.get());
-    const StaticVector<N> thermal_target = nodal_thermal_strain(target.temperature.get());
+    const StaticVector<N> thermal_base   = nodal_thermal_strain(base.temperature);
+    const StaticVector<N> thermal_target = nodal_thermal_strain(target.temperature);
 
     RowMatrix ip_strain = RowMatrix::Zero(scheme.count(), n_strain);
     RowMatrix ip_stress = RowMatrix::Zero(scheme.count(), n_strain);
@@ -175,7 +175,7 @@ void SolidElement<N>::compute_stress_strain(
 
         // The stress anchor for recovery is evaluated exactly at (u0,T).
         PK2Stress stress_target_base = stress_base;
-        if (target.temperature != base.temperature) {
+        if (!this->same_temperature(base.temperature, target.temperature)) {
             Vec6 constitutive_strain_target = green.voigt();
             constitutive_strain_target.head<3>().array() -= free_target;
 
@@ -335,7 +335,7 @@ MapMatrix SolidElement<N>::evaluate(
     // Evaluate isotropic free thermal strain for both temperature states.
     // Null temperature fields denote the material stress-free temperature.
     auto material = this->material();
-    const auto nodal_thermal_strain = [&](const Field* temperature_field) {
+    const auto nodal_thermal_strain = [&](const Field& temperature_field) {
         StaticVector<N> result = StaticVector<N>::Zero();
 
         if (!temperature_field || !material || !material->has_thermal_expansion()) {
@@ -346,15 +346,15 @@ MapMatrix SolidElement<N>::evaluate(
         const Precision alpha  = material->get_thermal_expansion();
 
         for (Index node = 0; node < N; ++node) {
-            const Precision temperature = (*temperature_field)(this->node_ids[node], 0);
+            const Precision temperature = temperature_field(this->node_ids[node], 0);
             result(node) = alpha * (temperature - T_zero);
         }
 
         return result;
     };
 
-    const StaticVector<N> thermal_base   = nodal_thermal_strain(base.temperature.get());
-    const StaticVector<N> thermal_target = nodal_thermal_strain(target.temperature.get());
+    const StaticVector<N> thermal_base   = nodal_thermal_strain(base.temperature);
+    const StaticVector<N> thermal_target = nodal_thermal_strain(target.temperature);
 
     // -----------------------------------------------------------------------------
     // main loop
@@ -452,7 +452,7 @@ MapMatrix SolidElement<N>::evaluate(
         // The force anchor is evaluated at the target temperature but at the
         // same base geometry u0.
         PK2Stress       stress_target_base = stress_base;
-        if ((with_force || with_geometric) && target.temperature != base.temperature) {
+        if ((with_force || with_geometric) && !this->same_temperature(base.temperature, target.temperature)) {
             Vec6 constitutive_strain_target = strain.voigt();
             constitutive_strain_target.head<3>().array() -= thermal_strain_target;
 
