@@ -157,7 +157,7 @@ TEST(ShellInclinedDirector, NeoHookePlaneStressRepairsInitialMetric) {
     values(4) = Precision(0.6);
 
     // With E33 = 0, det(C) = -0.16. Only E33 may change.
-    const GreenLagrangeStrain strain(values);
+    const GreenLagrangeStrain<> strain(values);
     Precision state = Precision(0);
     PK2Stress stress;
     Mat6 tangent;
@@ -175,7 +175,7 @@ TEST(ShellInclinedDirector, NeoHookePlaneStressRepairsInitialMetric) {
     values(2) = Precision(1);
     PK2Stress reference;
     Mat6 reference_tangent;
-    neo.evaluate_plane_stress(GreenLagrangeStrain(values), &state, nullptr,
+    neo.evaluate_plane_stress(GreenLagrangeStrain<>(values), &state, nullptr,
                               reference, &reference_tangent);
 
     EXPECT_TRUE(stress.voigt().isApprox(reference.voigt(), Precision(1e-8)));

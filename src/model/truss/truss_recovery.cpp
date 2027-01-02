@@ -185,9 +185,9 @@ std::pair<Precision, Precision> T3::evaluate_axial_response(
 
     // Only the axial component is prescribed; the uniaxial-stress reduction of
     // the material determines all lateral and shear strains.
-    const GreenLagrangeStrain mechanical_strain_base(
+    const GreenLagrangeStrain<> mechanical_strain_base(
         Vec6((strain_base - thermal_strain(base_temperature)) * Vec6::Unit(0)));
-    const GreenLagrangeStrain mechanical_strain_target(
+    const GreenLagrangeStrain<> mechanical_strain_target(
         Vec6((strain_base - thermal_strain(target_temperature)) * Vec6::Unit(0)));
 
     // -------------------------------------------------------------------------

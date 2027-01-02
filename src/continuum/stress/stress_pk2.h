@@ -53,21 +53,21 @@ struct PK2Stress : Stress {
                                               const cos::Basis& to_basis)                       const;
 
     // Pushes forward to sigma = F S F^T / J
-    [[nodiscard]] CauchyStress    to_cauchy(const DeformationGradient& deformation_gradient)    const;
+    [[nodiscard]] CauchyStress    to_cauchy(const DeformationGradient<>& deformation_gradient)    const;
 
     // Returns the directional derivative d(F S F^T / J) for increments dF and dS
-    [[nodiscard]] CauchyStress    cauchy_increment(const DeformationGradient& deformation_gradient,
+    [[nodiscard]] CauchyStress    cauchy_increment(const DeformationGradient<>& deformation_gradient,
                                                    const Mat3&                deformation_increment,
                                                    const PK2Stress&           stress_increment) const;
 
     // Pushes forward to tau = F S F^T
-    [[nodiscard]] KirchhoffStress to_kirchhoff(const DeformationGradient& deformation_gradient) const;
+    [[nodiscard]] KirchhoffStress to_kirchhoff(const DeformationGradient<>& deformation_gradient) const;
 
     // Converts to M = C S using the metric of the configuration S is defined in
-    [[nodiscard]] MandelStress    to_mandel(const RightCauchyGreen& right_cauchy_green)         const;
+    [[nodiscard]] MandelStress    to_mandel(const RightCauchyGreen<>& right_cauchy_green)         const;
 
     // Pulls back through a further mapping, S_0 = F^-1 S F^-T
-    [[nodiscard]] PK2Stress       pull_back(const DeformationGradient& deformation_gradient)    const;
+    [[nodiscard]] PK2Stress       pull_back(const DeformationGradient<>& deformation_gradient)    const;
 };
 
 } // namespace fem

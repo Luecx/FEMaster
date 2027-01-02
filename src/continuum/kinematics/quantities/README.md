@@ -12,19 +12,20 @@ is `continuum/quantity.h`:
 - Missing derivatives are empty member types via `std::conditional_t`.
   Derivative calculations are guarded by `if constexpr`.
 
-The old names are aliases for order zero in `continuum/quantity_fwd.h`.
-For example, `GreenLagrangeStrain` is exactly
-`GreenLagrangeStrainQuantity<0,0>`. That lets all existing element,
-section and constitutive signatures keep using the old names without
-templating virtual material interfaces.
+The physical class names are the actual templates. Both the input dimension
+and derivative order default to zero in `continuum/quantity_fwd.h`, so
+`GreenLagrangeStrain<>` is exactly `GreenLagrangeStrain<0,0>`.
+Material/section virtual signatures explicitly use `<>`; existing element
+formulations are unchanged apart from these type spellings. There are no
+value-only aliases or parallel quantity classes.
 
 ```cpp
-// Physical value only (existing unchanged call):
-DeformationGradient F(F_matrix);
-GreenLagrangeStrain E = F.green_lagrange();
+// Physical value only (default arguments):
+DeformationGradient<> F(F_matrix);
+GreenLagrangeStrain<> E = F.green_lagrange();
 
 // Twelve independent nodal translations:
-DeformationGradientQuantity<12,2> F2(q,dNdX);
+DeformationGradient<12,2> F2(q,dNdX);
 auto E2 = F2.green_lagrange();
 auto C2 = F2.right_cauchy_green();
 auto E3 = C2.green_lagrange();
@@ -62,7 +63,7 @@ this does not introduce constitutive differentiation.
   and complete GEBT interpolation remain follow-ups; there is no silent
   derivative fallback.
 - No element implementation, material law or section algorithm changed.
-  Only the material forward declarations were adapted to the aliases.
+  Only the type references were adjusted to use default template arguments.
 
 ## Tests
 

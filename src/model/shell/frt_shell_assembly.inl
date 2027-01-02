@@ -70,7 +70,7 @@ void FRTShell<N>::compute_material_resultants(EvaluationData& data) const {
         const Precision free = thermal_strain_at(data.temperature, point.r, point.s);
         strain_values -= thermal_generalized_strain(point, free);
 
-        ShellGeneralizedStrain strain(strain_values);
+        ShellGeneralizedStrain<> strain(strain_values);
         ShellStressResultants  resultants;
         Mat8                   tangent;
 
@@ -153,7 +153,7 @@ void FRTShell<N>::add_weighted_natural_hessian(
     const Vec8&           weights,
     Mat6N&                Kgeo
 ) const {
-    using Component = ShellGeneralizedStrain::Component;
+    using Component = ShellGeneralizedStrain<>::Component;
 
     constexpr Index epsilon_rr = static_cast<Index>(Component::EpsilonXX);
     constexpr Index epsilon_ss = static_cast<Index>(Component::EpsilonYY);
@@ -682,7 +682,7 @@ MapMatrix FRTShell<N>::evaluate(
             section->evaluate(
                 reference_position(point.r, point.s),
                 basis,
-                ShellGeneralizedStrain(strain_values),
+                ShellGeneralizedStrain<>(strain_values),
                 old_state,
                 FieldView{},
                 resultants,

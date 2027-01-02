@@ -55,26 +55,26 @@ void check_map(Evaluate evaluate, Coordinates coordinates, const StaticVector<N>
 }
 
 void existing_value_types() {
-    static_assert(std::is_same_v<GreenLagrangeStrain,GreenLagrangeStrainQuantity<0,0>>);
-    static_assert(std::is_same_v<DeformationGradient,DeformationGradientQuantity<0,0>>);
-    static_assert(std::is_same_v<ShellGeneralizedStrain,ShellGeneralizedStrainQuantity<0,0>>);
-    static_assert(std::is_base_of_v<Quantity<6,24,2,Mat3>,GreenLagrangeStrainQuantity<24,2>>);
+    static_assert(std::is_same_v<GreenLagrangeStrain<>,GreenLagrangeStrain<0,0>>);
+    static_assert(std::is_same_v<DeformationGradient<>,DeformationGradient<0,0>>);
+    static_assert(std::is_same_v<ShellGeneralizedStrain<>,ShellGeneralizedStrain<0,0>>);
+    static_assert(std::is_base_of_v<Quantity<6,24,2,Mat3>,GreenLagrangeStrain<24,2>>);
     static_assert(std::is_base_of_v<Quantity<9,0,0,Mat3>,PK2Stress>);
     static_assert(std::is_base_of_v<Quantity<8>,ShellStressResultants>);
-    const DeformationGradient F;
+    const DeformationGradient<> F;
     require(F.tensor().isIdentity(tol) && F.jacobian()==Precision(1),"undeformed F");
     require(F.green_lagrange().voigt().isZero(tol),"zero GL strain");
     const auto C=F.right_cauchy_green();
     require(C.tensor().isIdentity(tol) && C.stretch().tensor().isIdentity(tol),"undeformed C");
-    GreenLagrangeStrain E;
-    E.set(Strain::Component::GammaXY,Precision(0.2));
+    GreenLagrangeStrain<> E;
+    E.set(Strain<>::Component::GammaXY,Precision(0.2));
     require(std::abs(E.tensor()(0,1)-Precision(0.1))<tol,"strain shear convention");
     PK2Stress S;
     S.set(Stress::Component::XY,Precision(0.2));
     require(std::abs(S.tensor()(0,1)-Precision(0.2))<tol,"stress shear convention");
     require(S.to_cauchy(F).tensor().isApprox(S.tensor(),tol),"stress push forward at identity");
-    require(BeamGeneralizedStrain().values().isZero(tol),"zero beam strain");
-    require(ShellGeneralizedStrain().values().isZero(tol),"zero shell strain");
+    require(BeamGeneralizedStrain<>().values().isZero(tol),"zero beam strain");
+    require(ShellGeneralizedStrain<>().values().isZero(tol),"zero shell strain");
     require(BeamStressResultants().values().isZero(tol),"zero beam resultants");
     require(ShellStressResultants().values().isZero(tol),"zero shell resultants");
 }
@@ -92,26 +92,26 @@ void scalar_and_rotation() {
 
 void solid_maps() {
     const auto voigt=[](const auto& v){return v.voigt();};
-    const auto metric=[](const auto& v){return Strain(v.tensor()).voigt();};
+    const auto metric=[](const auto& v){return Strain<>(v.tensor()).voigt();};
     StaticMatrix<4,3> d;
     d << -1,-1,-1, 1,0,0, 0,1,0, 0,0,1;
     StaticVector<12> q;
     for (Index i=0;i<12;++i) q(i)=Precision(0.08)*std::sin(Precision(i));
     check_map([&](const auto& x,auto order){
-        return DeformationGradientQuantity<12,decltype(order)::value>(x,d).right_cauchy_green();
+        return DeformationGradient<12,decltype(order)::value>(x,d).right_cauchy_green();
     },metric,q);
     check_map([&](const auto& x,auto order){
-        return DeformationGradientQuantity<12,decltype(order)::value>(x,d).left_cauchy_green();
+        return DeformationGradient<12,decltype(order)::value>(x,d).left_cauchy_green();
     },metric,q);
     check_map([&](const auto& x,auto order){
-        return DeformationGradientQuantity<12,decltype(order)::value>(x,d).green_lagrange();
+        return DeformationGradient<12,decltype(order)::value>(x,d).green_lagrange();
     },voigt,q);
     // Non-affine F exercises the second chain rule term J_outer * H_inner.
     check_map([](const Vec3& x,auto order) {
         constexpr int O=decltype(order)::value;
         Mat3 F=Mat3::Identity();
         F(0,0)+=x(0)*x(0); F(1,2)=std::sin(x(1)); F(2,0)=x(0)*x(2);
-        DeformationGradientQuantity<3,O> f{F};
+        DeformationGradient<3,O> f{F};
         if constexpr (O>=1) {
             f.gradient(0,0)=2*x(0);
             f.gradient(7,1)=std::cos(x(1));
@@ -124,13 +124,13 @@ void solid_maps() {
         }
         return f.green_lagrange();
     },voigt,Vec3(0.2,0.3,-0.4));
-    const auto F=DeformationGradientQuantity<12,2>(q,d);
+    const auto F=DeformationGradient<12,2>(q,d);
     const auto direct=F.green_lagrange(), chained=F.right_cauchy_green().green_lagrange();
     require(direct.voigt().isApprox(chained.voigt(),tol),"direct/chained strain");
     require(direct.gradient.isApprox(chained.gradient,tol),"direct/chained gradient");
     for (Index i=0;i<6;++i) require(direct.hessian[i].isApprox(chained.hessian[i],tol),"direct/chained Hessian");
     require(direct.right_cauchy_green().gradient.isApprox(F.right_cauchy_green().gradient,tol),"inverse metric");
-    const auto H=DeformationGradient(F.tensor()).hencky();
+    const auto H=DeformationGradient<>(F.tensor()).hencky();
     require(H.right_cauchy_green().tensor().isApprox(F.right_cauchy_green().tensor(),tol),"Hencky value");
 }
 
@@ -165,11 +165,11 @@ void shell_maps() {
         Quantity<8,24,O> natural;
         natural.set_zero();
         natural.add_transformed(Mat8::Identity(),raw);
-        return ShellGeneralizedStrainQuantity<24,O>(natural,Mat8::Identity());
+        return ShellGeneralizedStrain<24,O>(natural,Mat8::Identity());
     },[](const auto& v){return v.values();},q);
     check_map([](const StaticVector<8>& x,auto order){
         constexpr int O=decltype(order)::value;
-        ShellGeneralizedStrainQuantity<8,O> s{x};
+        ShellGeneralizedStrain<8,O> s{x};
         if constexpr (O>=1) s.gradient.setIdentity();
         Mat2 R; R << 0,-1,1,0;
         return s.transformed(R).at_thickness(Precision(0.15));

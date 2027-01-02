@@ -43,7 +43,7 @@ struct IsotropicElasticity : Elasticity {
     // Finite-strain response using the same constant Hooke operator. Input is
     // Green-Lagrange strain and output is second Piola-Kirchhoff stress.
     void evaluate_impl(
-        const GreenLagrangeStrain& strain,
+        const GreenLagrangeStrain<>& strain,
         const Precision* old_state,
         Precision* new_state,
         PK2Stress& stress,

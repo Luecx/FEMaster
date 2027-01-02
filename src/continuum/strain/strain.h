@@ -13,17 +13,17 @@ namespace fem {
 // The physical tensor is stored once. Independent derivative rows use
 // engineering Voigt coordinates [xx, yy, zz, 2yz, 2xz, 2xy].
 template<int N, int Order>
-struct StrainQuantity : Quantity<6,N,Order,Mat3> {
+struct Strain : Quantity<6,N,Order,Mat3> {
     using Base = Quantity<6,N,Order,Mat3>;
     enum class Component : Index {XX, YY, ZZ, GammaYZ, GammaXZ, GammaXY};
 
-    StrainQuantity() : Base(Mat3::Zero()) {}
-    explicit StrainQuantity(const Vec6& v) : Base(Mat3::Zero()) {
+    Strain() : Base(Mat3::Zero()) {}
+    explicit Strain(const Vec6& v) : Base(Mat3::Zero()) {
         this->value << v(0), Precision(0.5)*v(5), Precision(0.5)*v(4),
                        Precision(0.5)*v(5), v(1), Precision(0.5)*v(3),
                        Precision(0.5)*v(4), Precision(0.5)*v(3), v(2);
     }
-    explicit StrainQuantity(const Mat3& tensor)
+    explicit Strain(const Mat3& tensor)
         : Base(Mat3(Precision(0.5)*(tensor+tensor.transpose()))) {}
 
     Precision operator[](Component component) const {
@@ -60,9 +60,9 @@ struct StrainQuantity : Quantity<6,N,Order,Mat3> {
     static Mat6 get_transformation_matrix(const cos::Basis& from_basis,const cos::Basis& to_basis) {
         return detail::strain_transformation_matrix(from_basis,to_basis);
     }
-    [[nodiscard]] StrainQuantity transformed(const cos::Basis& from_basis,const cos::Basis& to_basis) const {
+    [[nodiscard]] Strain transformed(const cos::Basis& from_basis,const cos::Basis& to_basis) const {
         const Mat3 R=to_basis.transpose()*from_basis;
-        StrainQuantity out(Mat3(R*this->value*R.transpose()));
+        Strain out(Mat3(R*this->value*R.transpose()));
         if constexpr (Order>=1)
             kinematics::detail::linear_derivatives(out,*this,get_transformation_matrix(from_basis,to_basis));
         return out;

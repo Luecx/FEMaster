@@ -118,7 +118,7 @@ IntegratedShellSection::IntegratedShellSection(
 void IntegratedShellSection::evaluate(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
-    const ShellGeneralizedStrain& strain_shell,
+    const ShellGeneralizedStrain<>& strain_shell,
     model::ConstFieldView         old_material_state,
     model::FieldView              new_material_state,
     ShellStressResultants&        resultants_shell,
@@ -141,8 +141,8 @@ void IntegratedShellSection::evaluate(
     // Transform generalized shell strain into material-section coordinates once
     // before integrating through the thickness.
     const Mat8 strain_shell_to_section =
-        ShellGeneralizedStrain::transformation(section_axes_in_shell);
-    const ShellGeneralizedStrain strain_section(
+        ShellGeneralizedStrain<>::transformation(section_axes_in_shell);
+    const ShellGeneralizedStrain<> strain_section(
         strain_shell_to_section * strain_shell.values()
     );
 
@@ -161,7 +161,7 @@ void IntegratedShellSection::evaluate(
 
         // Reconstruct the material-point strain at the current thickness
         // coordinate; E_zz follows from the plane-stress reduction.
-        const GreenLagrangeStrain material_strain = strain_section.at_thickness(z);
+        const GreenLagrangeStrain<> material_strain = strain_section.at_thickness(z);
 
         // Resolve the material-point history rows without advancing a null output
         // pointer during state-neutral evaluations.
@@ -195,7 +195,7 @@ void IntegratedShellSection::evaluate(
         tangent_section.noalias() += w
             * ShellStressResultants::thickness_map(z, shear_correction)
             * material_tangent
-            * ShellGeneralizedStrain::thickness_map(z);
+            * ShellGeneralizedStrain<>::thickness_map(z);
     }
 
     // Without material orientation, section and shell bases are identical and no
@@ -233,8 +233,8 @@ void IntegratedShellSection::evaluate(
 CauchyStress IntegratedShellSection::recover_stress(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
-    const ShellGeneralizedStrain& strain_base,
-    const ShellGeneralizedStrain& strain_increment,
+    const ShellGeneralizedStrain<>& strain_base,
+    const ShellGeneralizedStrain<>& strain_increment,
     model::ConstFieldView         old_material_state,
     Precision                     z,
     const Mat3&                   deformation_gradient_base,
@@ -251,12 +251,12 @@ CauchyStress IntegratedShellSection::recover_stress(
         shell_basis_global.template block<3, 2>(0, 0).transpose()
         * recovery_basis_global.template block<3, 2>(0, 0);
 
-    const ShellGeneralizedStrain base_material      = strain_base.transformed(recovery_axes_in_shell);
-    const ShellGeneralizedStrain increment_material = strain_increment.transformed(recovery_axes_in_shell);
+    const ShellGeneralizedStrain<> base_material      = strain_base.transformed(recovery_axes_in_shell);
+    const ShellGeneralizedStrain<> increment_material = strain_increment.transformed(recovery_axes_in_shell);
 
     // Reconstruct base and increment material strain at the recovery thickness
-    const GreenLagrangeStrain material_strain_base      = base_material.at_thickness(z);
-    const GreenLagrangeStrain material_strain_increment = increment_material.at_thickness(z);
+    const GreenLagrangeStrain<> material_strain_base      = base_material.at_thickness(z);
+    const GreenLagrangeStrain<> material_strain_increment = increment_material.at_thickness(z);
 
     Index state_mp = 0;
     Precision state_distance = std::abs(z - Precision(0.5) * thickness_ * simpson_points[0]);
@@ -285,7 +285,7 @@ CauchyStress IntegratedShellSection::recover_stress(
     const PK2Stress stress_base_global      = stress_base.transformed(recovery_basis_global, Mat3::Identity());
     const PK2Stress stress_increment_global = stress_increment.transformed(recovery_basis_global, Mat3::Identity());
 
-    const DeformationGradient deformation_base(deformation_gradient_base);
+    const DeformationGradient<> deformation_base(deformation_gradient_base);
     const Precision           J0 = deformation_base.jacobian();
     logging::error(J0 > Precision(0) && std::isfinite(J0),
         "IntegratedShellSection: invalid base deformation gradient during stress linearization, J = ", J0);

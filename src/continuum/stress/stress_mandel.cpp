@@ -111,7 +111,7 @@ Precision MandelStress::equivalent() const {
  * @param elastic_deformation_gradient Elastic deformation gradient Fe of the multiplicative split F = Fe Fp.
  * @return Kirchhoff stress in the current configuration.
  */
-KirchhoffStress MandelStress::to_kirchhoff(const DeformationGradient& elastic_deformation_gradient) const {
+KirchhoffStress MandelStress::to_kirchhoff(const DeformationGradient<>& elastic_deformation_gradient) const {
     const Mat3& Fe         = elastic_deformation_gradient.tensor();
     const Mat3  Fe_inverse = elastic_deformation_gradient.inverse();
 
@@ -133,7 +133,7 @@ KirchhoffStress MandelStress::to_kirchhoff(const DeformationGradient& elastic_de
  * @param right_cauchy_green Metric C of the configuration in which the stress is defined (Ce for the intermediate configuration).
  * @return PK2 stress of the same configuration.
  */
-PK2Stress MandelStress::to_pk2(const RightCauchyGreen& right_cauchy_green) const {
+PK2Stress MandelStress::to_pk2(const RightCauchyGreen<>& right_cauchy_green) const {
     // Remove the metric contraction, S_IJ = C^-1_IK M_KJ
     return PK2Stress(Mat3(right_cauchy_green.inverse() * value));
 }

@@ -463,7 +463,7 @@ typename FRTShell<N>::Mat8 FRTShell<N>::resultant_stiffness(
     Precision s
 ) const {
     // Construct the zero-strain generalized query in the pointwise shell basis
-    ShellGeneralizedStrain zero_strain(Vec8::Zero());
+    ShellGeneralizedStrain<> zero_strain(Vec8::Zero());
     ShellStressResultants  zero_resultants;
     Mat8                   H;
 

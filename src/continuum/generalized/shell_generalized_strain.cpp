@@ -17,9 +17,9 @@ Mat8 shell_strain_transformation(const Mat2& rotation) {
         b1 * b1,       b2 * b2,       b1 * b2,
         two * a1 * b1, two * a2 * b2, a1 * b2 + a2 * b1;
 
-    const Index membrane_start  = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonXX);
-    const Index curvature_start = static_cast<Index>(ShellGeneralizedStrain::Component::KappaXX);
-    const Index shear_start     = static_cast<Index>(ShellGeneralizedStrain::Component::GammaXZ);
+    const Index membrane_start  = static_cast<Index>(ShellGeneralizedStrain<>::Component::EpsilonXX);
+    const Index curvature_start = static_cast<Index>(ShellGeneralizedStrain<>::Component::KappaXX);
+    const Index shear_start     = static_cast<Index>(ShellGeneralizedStrain<>::Component::GammaXZ);
 
     // Apply the same in-plane tensor rotation to membrane strain and curvature,
     // and rotate the transverse shear vector into the target basis
@@ -32,14 +32,14 @@ Mat8 shell_strain_transformation(const Mat2& rotation) {
 }
 
 StaticMatrix<6, 8> shell_strain_thickness_map(Precision z) {
-    constexpr Index EXX = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonXX);
-    constexpr Index EYY = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonYY);
-    constexpr Index GXY = static_cast<Index>(ShellGeneralizedStrain::Component::GammaXY);
-    constexpr Index KXX = static_cast<Index>(ShellGeneralizedStrain::Component::KappaXX);
-    constexpr Index KYY = static_cast<Index>(ShellGeneralizedStrain::Component::KappaYY);
-    constexpr Index KXY = static_cast<Index>(ShellGeneralizedStrain::Component::KappaXY);
-    constexpr Index GXZ = static_cast<Index>(ShellGeneralizedStrain::Component::GammaXZ);
-    constexpr Index GYZ = static_cast<Index>(ShellGeneralizedStrain::Component::GammaYZ);
+    constexpr Index EXX = static_cast<Index>(ShellGeneralizedStrain<>::Component::EpsilonXX);
+    constexpr Index EYY = static_cast<Index>(ShellGeneralizedStrain<>::Component::EpsilonYY);
+    constexpr Index GXY = static_cast<Index>(ShellGeneralizedStrain<>::Component::GammaXY);
+    constexpr Index KXX = static_cast<Index>(ShellGeneralizedStrain<>::Component::KappaXX);
+    constexpr Index KYY = static_cast<Index>(ShellGeneralizedStrain<>::Component::KappaYY);
+    constexpr Index KXY = static_cast<Index>(ShellGeneralizedStrain<>::Component::KappaXY);
+    constexpr Index GXZ = static_cast<Index>(ShellGeneralizedStrain<>::Component::GammaXZ);
+    constexpr Index GYZ = static_cast<Index>(ShellGeneralizedStrain<>::Component::GammaYZ);
 
     StaticMatrix<6, 8> map = StaticMatrix<6, 8>::Zero();
 

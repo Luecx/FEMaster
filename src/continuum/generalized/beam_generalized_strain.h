@@ -7,12 +7,12 @@ namespace fem {
 
 // [epsilon, gamma_2, gamma_3, kappa_1, kappa_2, kappa_3] in the section frame.
 template<int N, int Order>
-struct BeamGeneralizedStrainQuantity : Quantity<6,N,Order> {
+struct BeamGeneralizedStrain : Quantity<6,N,Order> {
     using Base=Quantity<6,N,Order>;
     enum class Component : Index {Epsilon,Gamma2,Gamma3,Kappa1,Kappa2,Kappa3};
-    BeamGeneralizedStrainQuantity() : Base(Vec6::Zero()) {}
-    explicit BeamGeneralizedStrainQuantity(const Vec6& values) : Base(values) {}
-    BeamGeneralizedStrainQuantity(const Vec3& translational,const Vec3& rotational)
+    BeamGeneralizedStrain() : Base(Vec6::Zero()) {}
+    explicit BeamGeneralizedStrain(const Vec6& values) : Base(values) {}
+    BeamGeneralizedStrain(const Vec3& translational,const Vec3& rotational)
         : Base(Vec6::Zero()) {
         this->value.template head<3>()=translational;
         this->value.template tail<3>()=rotational;

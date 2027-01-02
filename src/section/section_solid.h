@@ -46,7 +46,7 @@ struct SolidSection : Section {
     // into the global reference basis without changing their stress measure.
     void evaluate(const Vec3&                position_reference,
                   const Mat3&                additional_rotation,
-                  const GreenLagrangeStrain& strain_global,
+                  const GreenLagrangeStrain<>& strain_global,
                   const Precision*           old_state,
                   Precision*                 new_state,
                   PK2Stress&                 stress_global,
@@ -57,7 +57,7 @@ struct SolidSection : Section {
     // allows expensive constitutive tangent work to be omitted.
     void evaluate(const Vec3&                position_reference,
                   const Mat3&                additional_rotation,
-                  const GreenLagrangeStrain& strain_global,
+                  const GreenLagrangeStrain<>& strain_global,
                   const Precision*           old_state,
                   Precision*                 new_state,
                   PK2Stress&                 stress_global,

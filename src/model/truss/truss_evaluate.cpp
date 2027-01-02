@@ -290,7 +290,7 @@ MapMatrix T3::evaluate(
     //
     // Only the axial component is prescribed; the uniaxial-stress reduction of
     // the material determines all lateral and shear strains.
-    const GreenLagrangeStrain mechanical_strain_base(
+    const GreenLagrangeStrain<> mechanical_strain_base(
         Vec6((strain_base - thermal_strain_base) * Vec6::Unit(0)));
 
     PK2Stress stress_base;
@@ -309,7 +309,7 @@ MapMatrix T3::evaluate(
     //     E_mech,T = E0 - E_th(T).
     PK2Stress       stress_target_base = stress_base;
     if ((with_force || with_geometric) && target_temperature != base_temperature) {
-        const GreenLagrangeStrain mechanical_strain_target(
+        const GreenLagrangeStrain<> mechanical_strain_target(
             Vec6((strain_base - thermal_strain_target) * Vec6::Unit(0)));
 
         elasticity->evaluate_uniaxial_stress(

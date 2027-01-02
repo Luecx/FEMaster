@@ -64,10 +64,10 @@ struct MandelStress : Stress {
     [[nodiscard]] Precision       equivalent()                                                          const;
 
     // Pushes forward to tau = Fe^-T M Fe^T with the elastic deformation gradient
-    [[nodiscard]] KirchhoffStress to_kirchhoff(const DeformationGradient& elastic_deformation_gradient) const;
+    [[nodiscard]] KirchhoffStress to_kirchhoff(const DeformationGradient<>& elastic_deformation_gradient) const;
 
     // Converts to S = C^-1 M with the metric of the configuration M is defined in
-    [[nodiscard]] PK2Stress       to_pk2(const RightCauchyGreen& right_cauchy_green)                    const;
+    [[nodiscard]] PK2Stress       to_pk2(const RightCauchyGreen<>& right_cauchy_green)                    const;
 };
 
 } // namespace fem

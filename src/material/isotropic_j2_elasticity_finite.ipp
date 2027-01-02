@@ -37,11 +37,11 @@ struct FinitePoint {
     SymmetricExponential exp_A;
 
     // Updated plastic deformation gradient and its cached inverse
-    DeformationGradient  Fp;
+    DeformationGradient<>  Fp;
     Mat3                 Fp_inv = Mat3::Identity();
 
     // Elastic metric and PK2 stress in the intermediate configuration
-    RightCauchyGreen     Ce;
+    RightCauchyGreen<>     Ce;
     PK2Stress            Se;
 
     // Mandel stress, its deviator, the J2 equivalent stress and flow direction
@@ -64,8 +64,8 @@ struct FiniteResponse {
     PK2Stress           stress;
 
     // Total metric and committed plastic history the return map started from
-    RightCauchyGreen    C;
-    DeformationGradient Fp_old;
+    RightCauchyGreen<>    C;
+    DeformationGradient<> Fp_old;
     Precision           alpha_old = Precision(0);
 
     // Converged local unknowns and the constitutive point they produce
@@ -126,8 +126,8 @@ struct LocalLinearization {
  * @param bulk Elastic bulk modulus K.
  * @return Fully evaluated local constitutive point.
  */
-FinitePoint finite_point(const RightCauchyGreen&    C,
-                         const DeformationGradient& Fp_old,
+FinitePoint finite_point(const RightCauchyGreen<>&    C,
+                         const DeformationGradient<>& Fp_old,
                          const Vec6&                x,
                          Precision                  shear,
                          Precision                  bulk) {
@@ -172,13 +172,13 @@ FinitePoint finite_point(const RightCauchyGreen&    C,
     // -------------------------------------------------------------------------
     // Apply the multiplicative plastic update and construct the elastic metric.
     // -------------------------------------------------------------------------
-    point.Fp     = DeformationGradient(Mat3(point.exp_A.value * Fp_old.tensor()));
+    point.Fp     = DeformationGradient<>(Mat3(point.exp_A.value * Fp_old.tensor()));
     point.Fp_inv = point.Fp.inverse();
 
     // Ce = Fp^-T C Fp^-1, symmetrized against round-off
     Mat3 elastic_metric = point.Fp_inv.transpose() * C.tensor() * point.Fp_inv;
     elastic_metric      = Precision(0.5) * (elastic_metric + elastic_metric.transpose());
-    point.Ce            = RightCauchyGreen(elastic_metric);
+    point.Ce            = RightCauchyGreen<>(elastic_metric);
 
     // Ce must remain symmetric positive definite. The check is kept directly at
     // the construction site because loss of positive definiteness means the local
@@ -292,8 +292,8 @@ FinitePoint finite_point(const RightCauchyGreen&    C,
  * @return Analytical directional stress and residual derivatives.
  */
 DirectionalResponse directional_response(const FinitePoint&         point,
-                                         const RightCauchyGreen&    C,
-                                         const DeformationGradient& Fp_old,
+                                         const RightCauchyGreen<>&    C,
+                                         const DeformationGradient<>& Fp_old,
                                          Precision                  alpha_old,
                                          const Vec6&                x,
                                          const Mat3&                dC,
@@ -504,8 +504,8 @@ DirectionalResponse directional_response(const FinitePoint&         point,
  * @return Exact local residual and stress Jacobian blocks.
  */
 LocalLinearization local_linearization(const FinitePoint&         point,
-                                       const RightCauchyGreen&    C,
-                                       const DeformationGradient& Fp_old,
+                                       const RightCauchyGreen<>&    C,
+                                       const DeformationGradient<>& Fp_old,
                                        Precision                  alpha_old,
                                        const Vec6&                x,
                                        Precision                  shear,
@@ -597,7 +597,7 @@ LocalLinearization local_linearization(const FinitePoint&         point,
  * @param yield_curve Piecewise-linear isotropic hardening law.
  * @return Converged finite-strain constitutive response.
  */
-FiniteResponse integrate_finite_strain(const GreenLagrangeStrain& green_lagrange,
+FiniteResponse integrate_finite_strain(const GreenLagrangeStrain<>& green_lagrange,
                                        State& state,
                                        Precision shear,
                                        Precision bulk,
@@ -639,7 +639,7 @@ FiniteResponse integrate_finite_strain(const GreenLagrangeStrain& green_lagrange
     plastic_metric = Precision(0.5) * (plastic_metric + plastic_metric.transpose());
 
     // Cp_n = Fp_n^T Fp_n is the right Cauchy-Green metric of the plastic deformation
-    const RightCauchyGreen Cp_old(plastic_metric);
+    const RightCauchyGreen<> Cp_old(plastic_metric);
     result.alpha_old = state[eqp_index];
 
     // -------------------------------------------------------------------------
@@ -895,7 +895,7 @@ Mat6 tangent_finite_exact(const FiniteResponse& base,
     //     dC = 2 dE.
     // -------------------------------------------------------------------------
     for (Index column = 0; column < 6; ++column) {
-        const GreenLagrangeStrain strain_direction(Vec6(Vec6::Unit(column)));
+        const GreenLagrangeStrain<> strain_direction(Vec6(Vec6::Unit(column)));
 
         const Mat3 dC = Precision(2) * strain_direction.tensor();
 

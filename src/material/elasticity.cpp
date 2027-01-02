@@ -42,7 +42,7 @@ void Elasticity::initialize_state(Precision* state) const {
  * @brief Evaluates the three-dimensional response with a symmetric tangent.
  */
 void Elasticity::evaluate_volume(
-    const GreenLagrangeStrain& strain,
+    const GreenLagrangeStrain<>& strain,
     const Precision* old_state,
     Precision* new_state,
     PK2Stress& stress,
@@ -72,7 +72,7 @@ void Elasticity::evaluate_volume(
  * @param tangent Optional condensed tangent dS/dE with zero zz row and column.
  */
 void Elasticity::evaluate_plane_stress(
-    const GreenLagrangeStrain& strain,
+    const GreenLagrangeStrain<>& strain,
     const Precision* old_state,
     Precision* new_state,
     PK2Stress& stress,
@@ -101,7 +101,7 @@ void Elasticity::evaluate_plane_stress(
  * @param tangent Optional condensed tangent dS/dE with only the xx entry non-zero.
  */
 void Elasticity::evaluate_uniaxial_stress(
-    const GreenLagrangeStrain& strain,
+    const GreenLagrangeStrain<>& strain,
     const Precision* old_state,
     Precision* new_state,
     PK2Stress& stress,
@@ -146,7 +146,7 @@ void Elasticity::evaluate_uniaxial_stress(
  */
 template<int N>
 void Elasticity::evaluate_reduced(
-    const GreenLagrangeStrain& strain,
+    const GreenLagrangeStrain<>& strain,
     const Precision* old_state,
     Precision* new_state,
     PK2Stress& stress,
@@ -177,7 +177,7 @@ void Elasticity::evaluate_reduced(
             E.tail<5>().setZero();
         }
 
-        logging::error(GreenLagrangeStrain(E).is_valid(),
+        logging::error(GreenLagrangeStrain<>(E).is_valid(),
             "Elasticity: no admissible initial metric for stress reduction");
     }
 
@@ -188,7 +188,7 @@ void Elasticity::evaluate_reduced(
     // Evaluate the starting state. Every trial below uses the same old_state;
     // a successful evaluation overwrites the separate output history row.
     Mat6 D;
-    evaluate_impl(GreenLagrangeStrain(E), old_state, new_state, stress, &D);
+    evaluate_impl(GreenLagrangeStrain<>(E), old_state, new_state, stress, &D);
 
     // Solve A S(E) = 0 by Newton iteration directly on the full strain vector.
     // The correction lies in the range of A^T, so prescribed strains stay fixed.
@@ -221,7 +221,7 @@ void Elasticity::evaluate_reduced(
 
         for (Index k = 0; k < max_halvings; ++k, alpha *= Precision(0.5)) {
             const Vec6 trial = E + alpha * dE;
-            const GreenLagrangeStrain trial_strain(trial);
+            const GreenLagrangeStrain<> trial_strain(trial);
 
             if (!trial_strain.is_valid()) {
                 continue;
@@ -269,12 +269,12 @@ void Elasticity::evaluate_reduced(
 
 // Explicitly instantiate the two supported stress reductions in this file.
 template void Elasticity::evaluate_reduced<1>(
-    const GreenLagrangeStrain&, const Precision*, Precision*, PK2Stress&, Mat6*,
+    const GreenLagrangeStrain<>&, const Precision*, Precision*, PK2Stress&, Mat6*,
     const StaticMatrix<1, 6>&
 ) const;
 
 template void Elasticity::evaluate_reduced<5>(
-    const GreenLagrangeStrain&, const Precision*, Precision*, PK2Stress&, Mat6*,
+    const GreenLagrangeStrain<>&, const Precision*, Precision*, PK2Stress&, Mat6*,
     const StaticMatrix<5, 6>&
 ) const;
 

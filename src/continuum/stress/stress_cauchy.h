@@ -47,10 +47,10 @@ struct CauchyStress : Stress {
                                               const cos::Basis& to_basis)                       const;
 
     // Scales to tau = J sigma
-    [[nodiscard]] KirchhoffStress to_kirchhoff(const DeformationGradient& deformation_gradient) const;
+    [[nodiscard]] KirchhoffStress to_kirchhoff(const DeformationGradient<>& deformation_gradient) const;
 
     // Pulls back to S = J F^-1 sigma F^-T
-    [[nodiscard]] PK2Stress       to_pk2(const DeformationGradient& deformation_gradient)       const;
+    [[nodiscard]] PK2Stress       to_pk2(const DeformationGradient<>& deformation_gradient)       const;
 };
 
 } // namespace fem

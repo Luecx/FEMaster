@@ -130,7 +130,7 @@ public:
         Precision                  r,
         Precision                  s,
         Precision                  t,
-        const GreenLagrangeStrain& global_strain,
+        const GreenLagrangeStrain<>& global_strain,
         const Precision*           old_state,
         Precision*                 new_state,
         PK2Stress&                 global_stress,

@@ -96,7 +96,7 @@ Mat6 OrthotropicElasticity::volume_tangent() const {
  * @param tangent Optional material derivative `dS/dE`.
  */
 void OrthotropicElasticity::evaluate_impl(
-    const GreenLagrangeStrain& strain,
+    const GreenLagrangeStrain<>& strain,
     const Precision* old_state,
     Precision* new_state,
     PK2Stress& stress,

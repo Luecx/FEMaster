@@ -111,7 +111,7 @@ CompositeShellSection::CompositeShellSection(
 void CompositeShellSection::evaluate(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
-    const ShellGeneralizedStrain& strain_shell,
+    const ShellGeneralizedStrain<>& strain_shell,
     model::ConstFieldView         old_material_state,
     model::FieldView              new_material_state,
     ShellStressResultants&        resultants_shell,
@@ -146,11 +146,11 @@ void CompositeShellSection::evaluate(
                           s,  c;
 
         const Mat2 layer_axes_in_shell     = section_axes_in_shell * layer_rotation;
-        const Mat8 strain_shell_to_layer   = ShellGeneralizedStrain::transformation(layer_axes_in_shell);
+        const Mat8 strain_shell_to_layer   = ShellGeneralizedStrain<>::transformation(layer_axes_in_shell);
         const Mat8 resultants_layer_to_shell =
             ShellStressResultants::transformation(layer_axes_in_shell.transpose());
 
-        const ShellGeneralizedStrain strain_layer(strain_shell_to_layer * strain_shell.values());
+        const ShellGeneralizedStrain<> strain_layer(strain_shell_to_layer * strain_shell.values());
 
         ShellStressResultants resultants_layer;
         Mat8                  tangent_layer;
@@ -169,7 +169,7 @@ void CompositeShellSection::evaluate(
 
             // Reconstruct the material-point strain in the layer axes; E_zz
             // follows from the plane-stress reduction.
-            const GreenLagrangeStrain material_strain = strain_layer.at_thickness(z);
+            const GreenLagrangeStrain<> material_strain = strain_layer.at_thickness(z);
 
             const Precision* old_state = old_material_state[mp].data();
             Precision* new_state = new_material_state
@@ -194,7 +194,7 @@ void CompositeShellSection::evaluate(
             tangent_layer.noalias() += w
                 * ShellStressResultants::thickness_map(z, shear_correction)
                 * material_tangent
-                * ShellGeneralizedStrain::thickness_map(z);
+                * ShellGeneralizedStrain<>::thickness_map(z);
         }
 
         // Rotate the layer contribution back into the geometric shell basis.
@@ -216,8 +216,8 @@ void CompositeShellSection::evaluate(
 CauchyStress CompositeShellSection::recover_stress(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
-    const ShellGeneralizedStrain& strain_base,
-    const ShellGeneralizedStrain& strain_increment,
+    const ShellGeneralizedStrain<>& strain_base,
+    const ShellGeneralizedStrain<>& strain_increment,
     model::ConstFieldView         old_material_state,
     Precision                     z,
     const Mat3&                   deformation_gradient_base,
@@ -265,12 +265,12 @@ CauchyStress CompositeShellSection::recover_stress(
         shell_basis_global.template block<3, 2>(0, 0).transpose()
         * layer_basis_global.template block<3, 2>(0, 0);
 
-    const ShellGeneralizedStrain base_layer      = strain_base.transformed(layer_axes_in_shell);
-    const ShellGeneralizedStrain increment_layer = strain_increment.transformed(layer_axes_in_shell);
+    const ShellGeneralizedStrain<> base_layer      = strain_base.transformed(layer_axes_in_shell);
+    const ShellGeneralizedStrain<> increment_layer = strain_increment.transformed(layer_axes_in_shell);
 
     // Reconstruct base and increment material strain at the recovery thickness
-    const GreenLagrangeStrain material_strain_base      = base_layer.at_thickness(z);
-    const GreenLagrangeStrain material_strain_increment = increment_layer.at_thickness(z);
+    const GreenLagrangeStrain<> material_strain_base      = base_layer.at_thickness(z);
+    const GreenLagrangeStrain<> material_strain_increment = increment_layer.at_thickness(z);
 
     PK2Stress stress_base;
     Mat6      material_tangent;
@@ -286,7 +286,7 @@ CauchyStress CompositeShellSection::recover_stress(
     const PK2Stress stress_base_global      = stress_base.transformed(layer_basis_global, Mat3::Identity());
     const PK2Stress stress_increment_global = stress_increment.transformed(layer_basis_global, Mat3::Identity());
 
-    const DeformationGradient deformation_base(deformation_gradient_base);
+    const DeformationGradient<> deformation_base(deformation_gradient_base);
     const Precision           J0 = deformation_base.jacobian();
     logging::error(J0 > Precision(0) && std::isfinite(J0),
         "CompositeShellSection: invalid base deformation gradient during stress linearization, J = ", J0);

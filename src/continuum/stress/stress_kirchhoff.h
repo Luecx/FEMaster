@@ -51,13 +51,13 @@ struct KirchhoffStress : Stress {
                                               const cos::Basis& to_basis)                            const;
 
     // Scales to sigma = tau / J
-    [[nodiscard]] CauchyStress    to_cauchy(const DeformationGradient& deformation_gradient)         const;
+    [[nodiscard]] CauchyStress    to_cauchy(const DeformationGradient<>& deformation_gradient)         const;
 
     // Pulls back to S = F^-1 tau F^-T
-    [[nodiscard]] PK2Stress       to_pk2(const DeformationGradient& deformation_gradient)            const;
+    [[nodiscard]] PK2Stress       to_pk2(const DeformationGradient<>& deformation_gradient)            const;
 
     // Pulls back to M = Fe^T tau Fe^-T with the elastic deformation gradient
-    [[nodiscard]] MandelStress    to_mandel(const DeformationGradient& elastic_deformation_gradient) const;
+    [[nodiscard]] MandelStress    to_mandel(const DeformationGradient<>& elastic_deformation_gradient) const;
 };
 
 } // namespace fem

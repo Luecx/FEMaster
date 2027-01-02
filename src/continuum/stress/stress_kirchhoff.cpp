@@ -53,7 +53,7 @@ KirchhoffStress KirchhoffStress::transformed(const cos::Basis& from_basis,
  * @param deformation_gradient Deformation gradient F of the current state.
  * @return True stress in the current configuration.
  */
-CauchyStress KirchhoffStress::to_cauchy(const DeformationGradient& deformation_gradient) const {
+CauchyStress KirchhoffStress::to_cauchy(const DeformationGradient<>& deformation_gradient) const {
     // Remove the volume weighting from every component
     return CauchyStress(Mat3(value / deformation_gradient.jacobian()));
 }
@@ -70,7 +70,7 @@ CauchyStress KirchhoffStress::to_cauchy(const DeformationGradient& deformation_g
  * @param deformation_gradient Deformation gradient F of the current state.
  * @return PK2 stress in the reference configuration.
  */
-PK2Stress KirchhoffStress::to_pk2(const DeformationGradient& deformation_gradient) const {
+PK2Stress KirchhoffStress::to_pk2(const DeformationGradient<>& deformation_gradient) const {
     const Mat3 F_inverse = deformation_gradient.inverse();
 
     // Pull both indices back, S_IJ = F^-1_Ik tau_kl F^-1_Jl
@@ -95,7 +95,7 @@ PK2Stress KirchhoffStress::to_pk2(const DeformationGradient& deformation_gradien
  * @param elastic_deformation_gradient Elastic deformation gradient Fe of the multiplicative split F = Fe Fp.
  * @return Mandel stress in the intermediate configuration.
  */
-MandelStress KirchhoffStress::to_mandel(const DeformationGradient& elastic_deformation_gradient) const {
+MandelStress KirchhoffStress::to_mandel(const DeformationGradient<>& elastic_deformation_gradient) const {
     const Mat3& Fe         = elastic_deformation_gradient.tensor();
     const Mat3  Fe_inverse = elastic_deformation_gradient.inverse();
 

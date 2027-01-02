@@ -252,11 +252,11 @@ void FRTShell<N>::physical_stress_strain_at(
     const Precision z = Precision(0.5) * h * zeta;
 
     // Reconstruct the material-point strain at the requested thickness coordinate
-    const GreenLagrangeStrain strain_local = ShellGeneralizedStrain(generalized_strain).at_thickness(z);
+    const GreenLagrangeStrain<> strain_local = ShellGeneralizedStrain<>(generalized_strain).at_thickness(z);
 
     const Mat3 reference_basis       = reference_basis_global(r, s);
     const Mat3 green_lagrange_global = reference_basis * strain_local.tensor() * reference_basis.transpose();
-    strain_out = GreenLagrangeStrain(green_lagrange_global).voigt();
+    strain_out = GreenLagrangeStrain<>(green_lagrange_global).voigt();
 
     const Mat3 deformation_gradient_base = deformation_gradient_at(data.state, r, s, z);
     const Mat3 deformation_gradient_increment =
@@ -264,7 +264,7 @@ void FRTShell<N>::physical_stress_strain_at(
 
     const ConstFieldView old_state = this->_model_data->material_state_old->view(this->field_entry)[ip];
 
-    const ShellGeneralizedStrain zero_increment(Vec8::Zero());
+    const ShellGeneralizedStrain<> zero_increment(Vec8::Zero());
     const Mat3 zero_deformation_increment = Mat3::Zero();
 
     // Recover the response to the displacement increment at the base
@@ -273,8 +273,8 @@ void FRTShell<N>::physical_stress_strain_at(
     const CauchyStress base_perturbed = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
-        ShellGeneralizedStrain(generalized_base),
-        ShellGeneralizedStrain(generalized_increment),
+        ShellGeneralizedStrain<>(generalized_base),
+        ShellGeneralizedStrain<>(generalized_increment),
         old_state,
         z,
         deformation_gradient_base,
@@ -295,7 +295,7 @@ void FRTShell<N>::physical_stress_strain_at(
     const CauchyStress target_stress = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
-        ShellGeneralizedStrain(generalized_target),
+        ShellGeneralizedStrain<>(generalized_target),
         zero_increment,
         old_state,
         z,
@@ -306,7 +306,7 @@ void FRTShell<N>::physical_stress_strain_at(
     const CauchyStress base_stress = this->get_section()->recover_stress(
         reference_position(r, s),
         reference_basis,
-        ShellGeneralizedStrain(generalized_base),
+        ShellGeneralizedStrain<>(generalized_base),
         zero_increment,
         old_state,
         z,
@@ -626,7 +626,7 @@ bool FRTShell<N>::compute_section_forces(
         section->evaluate(
             position,
             shell_basis,
-            ShellGeneralizedStrain(strain_base),
+            ShellGeneralizedStrain<>(strain_base),
             old_state,
             FieldView{},
             resultants_base,
@@ -639,7 +639,7 @@ bool FRTShell<N>::compute_section_forces(
             section->evaluate(
                 position,
                 shell_basis,
-                ShellGeneralizedStrain(strain_target),
+                ShellGeneralizedStrain<>(strain_target),
                 old_state,
                 FieldView{},
                 resultants_target,

@@ -11,11 +11,11 @@ namespace fem {
 
 // [epsilon_xx, epsilon_yy, gamma_xy, kappa_xx, kappa_yy, kappa_xy, gamma_xz, gamma_yz]
 template<int N, int Order>
-struct ShellGeneralizedStrainQuantity : Quantity<8,N,Order> {
+struct ShellGeneralizedStrain : Quantity<8,N,Order> {
     using Base=Quantity<8,N,Order>;
     enum class Component : Index {EpsilonXX,EpsilonYY,GammaXY,KappaXX,KappaYY,KappaXY,GammaXZ,GammaYZ};
-    ShellGeneralizedStrainQuantity() : Base(Vec8::Zero()) {}
-    explicit ShellGeneralizedStrainQuantity(const Vec8& values) : Base(values) {}
+    ShellGeneralizedStrain() : Base(Vec8::Zero()) {}
+    explicit ShellGeneralizedStrain(const Vec8& values) : Base(values) {}
     Precision& operator[](Component c) requires(Order==0) {return this->value(static_cast<Index>(c));}
     Precision operator[](Component c) const {return this->value(static_cast<Index>(c));}
     [[nodiscard]] Vec3 membrane() const {return this->value.template head<3>();}
@@ -26,7 +26,7 @@ struct ShellGeneralizedStrainQuantity : Quantity<8,N,Order> {
 
     // Natural components are not yet local physical generalized strains.
     template<int K,class Derived>
-    ShellGeneralizedStrainQuantity(const Quantity<K,N,Order>& natural,
+    ShellGeneralizedStrain(const Quantity<K,N,Order>& natural,
                                     const Eigen::MatrixBase<Derived>& map)
         : Base(Vec8(map*natural.value)) {
         kinematics::detail::linear_derivatives(*this,natural,map);
@@ -34,18 +34,18 @@ struct ShellGeneralizedStrainQuantity : Quantity<8,N,Order> {
     [[nodiscard]] static Mat8 transformation(const Mat2& rotation) {
         return detail::shell_strain_transformation(rotation);
     }
-    [[nodiscard]] ShellGeneralizedStrainQuantity transformed(const Mat2& rotation) const {
+    [[nodiscard]] ShellGeneralizedStrain transformed(const Mat2& rotation) const {
         const Mat8 map=transformation(rotation);
-        ShellGeneralizedStrainQuantity out(Vec8(map*this->value));
+        ShellGeneralizedStrain out(Vec8(map*this->value));
         kinematics::detail::linear_derivatives(out,*this,map);
         return out;
     }
     [[nodiscard]] static StaticMatrix<6,8> thickness_map(Precision z) {
         return detail::shell_strain_thickness_map(z);
     }
-    [[nodiscard]] GreenLagrangeStrainQuantity<N,Order> at_thickness(Precision z) const {
+    [[nodiscard]] GreenLagrangeStrain<N,Order> at_thickness(Precision z) const {
         const auto map=thickness_map(z);
-        GreenLagrangeStrainQuantity<N,Order> out(Vec6(map*this->value));
+        GreenLagrangeStrain<N,Order> out(Vec6(map*this->value));
         kinematics::detail::linear_derivatives(out,*this,map);
         return out;
     }

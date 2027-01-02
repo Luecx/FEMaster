@@ -397,12 +397,12 @@ MapMatrix C3D8I::stiffness_geom(
         //     Delta E_th   = 0,
         //     Delta E_mech = Delta E = sym(F^T dF).
         const Vec6 mechanical_increment =
-            DeformationGradient(F).green_lagrange_increment(delta_F).voigt();
+            DeformationGradient<>(F).green_lagrange_increment(delta_F).voigt();
 
-        const GreenLagrangeStrain strain_base =
-            DeformationGradient(F).green_lagrange();
-        const GreenLagrangeStrain strain_target =
-            DeformationGradient(F_target).green_lagrange();
+        const GreenLagrangeStrain<> strain_base =
+            DeformationGradient<>(F).green_lagrange();
+        const GreenLagrangeStrain<> strain_target =
+            DeformationGradient<>(F_target).green_lagrange();
 
         const auto shape = this->shape_function(
             point.natural(0), point.natural(1), point.natural(2));
@@ -426,12 +426,12 @@ MapMatrix C3D8I::stiffness_geom(
         Mat6      material_tangent;
         evaluate_material(
             point.natural(0), point.natural(1), point.natural(2),
-            GreenLagrangeStrain(constitutive_strain_base),
+            GreenLagrangeStrain<>(constitutive_strain_base),
             old_state, nullptr, stress_base, &material_tangent);
 
         evaluate_material(
             point.natural(0), point.natural(1), point.natural(2),
-            GreenLagrangeStrain(constitutive_strain_target),
+            GreenLagrangeStrain<>(constitutive_strain_target),
             old_state, nullptr, stress_target, nullptr);
 
         const Mat3 stress_increment =
@@ -655,8 +655,8 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
         const StaticMatrix<N, D> enhanced_shape_derivatives = dN_dX * enhancement;
 
         // Evaluate the work-conjugate PK2 material response in the reference configuration
-        const GreenLagrangeStrain strain =
-            DeformationGradient(F).green_lagrange();
+        const GreenLagrangeStrain<> strain =
+            DeformationGradient<>(F).green_lagrange();
 
         Vec6 constitutive_strain_values = strain.voigt();
         if (thermal_strain) {
@@ -666,7 +666,7 @@ C3D8I::EnhancedSystem C3D8I::assemble_nonlinear_system(
                     .dot(*thermal_strain);
             constitutive_strain_values.head<3>().array() -= free;
         }
-        const GreenLagrangeStrain constitutive_strain(
+        const GreenLagrangeStrain<> constitutive_strain(
             constitutive_strain_values);
 
         const Precision* old_state = this->material_state(*this->_model_data->material_state_old, ip);
@@ -1130,10 +1130,10 @@ void C3D8I::compute_stress_strain(
         const Mat3 F_base   = point.compatible * enhancement_base;
         const Mat3 F_target = point.compatible * enhancement_target;
 
-        const GreenLagrangeStrain green_base =
-            DeformationGradient(F_base).green_lagrange();
-        const GreenLagrangeStrain green_target =
-            DeformationGradient(F_target).green_lagrange();
+        const GreenLagrangeStrain<> green_base =
+            DeformationGradient<>(F_base).green_lagrange();
+        const GreenLagrangeStrain<> green_target =
+            DeformationGradient<>(F_target).green_lagrange();
 
         const auto shape = this->shape_function(
             point.natural(0), point.natural(1), point.natural(2));
@@ -1155,7 +1155,7 @@ void C3D8I::compute_stress_strain(
         Mat6      tangent;
         evaluate_material(
             point.natural(0), point.natural(1), point.natural(2),
-            GreenLagrangeStrain(constitutive_strain_base),
+            GreenLagrangeStrain<>(constitutive_strain_base),
             old_state, nullptr, stress_base,
             exact_displacement ? nullptr : &tangent);
 
@@ -1163,13 +1163,13 @@ void C3D8I::compute_stress_strain(
         if (target_temperature != base_temperature) {
             evaluate_material(
                 point.natural(0), point.natural(1), point.natural(2),
-                GreenLagrangeStrain(constitutive_strain_target),
+                GreenLagrangeStrain<>(constitutive_strain_target),
                 old_state, nullptr, stress_target, nullptr);
         }
 
         Vec6 recovered_strain = green_target.voigt();
-        const DeformationGradient deformation_base(F_base);
-        const Mat3 sigma_target = stress_target.to_cauchy(DeformationGradient(F_target)).tensor();
+        const DeformationGradient<> deformation_base(F_base);
+        const Mat3 sigma_target = stress_target.to_cauchy(DeformationGradient<>(F_target)).tensor();
         Mat3 recovered_stress   = sigma_target;
 
         if (!exact_displacement) {

@@ -555,8 +555,8 @@ Mat6 GEBT<N>::constitutive_matrix() {
  * @return Free thermal section strain in the section frame.
  */
 template<Index N>
-BeamGeneralizedStrain GEBT<N>::thermal_strain(const ReferencePoint& point, const Field* temperature) {
-    BeamGeneralizedStrain strain;
+BeamGeneralizedStrain<> GEBT<N>::thermal_strain(const ReferencePoint& point, const Field* temperature) {
+    BeamGeneralizedStrain<> strain;
     if (!temperature) return strain;
 
     const auto material = this->get_material();
@@ -568,7 +568,7 @@ BeamGeneralizedStrain GEBT<N>::thermal_strain(const ReferencePoint& point, const
         value += point.shape(node) * (*temperature)(this->node_ids[node], 0);
     }
 
-    strain[BeamGeneralizedStrain::Component::Epsilon] =
+    strain[BeamGeneralizedStrain<>::Component::Epsilon] =
         material->get_thermal_expansion()
         * (value - material->get_thermal_zero_temperature());
     return strain;

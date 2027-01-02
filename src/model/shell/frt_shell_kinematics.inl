@@ -225,7 +225,7 @@ void FRTShell<N>::compute_natural_strain(
     Vec8&                 strain_nat,
     Mat8x6N*              B_nat
 ) const {
-    using Component = ShellGeneralizedStrain::Component;
+    using Component = ShellGeneralizedStrain<>::Component;
 
     constexpr Index epsilon_rr = static_cast<Index>(Component::EpsilonXX);
     constexpr Index epsilon_ss = static_cast<Index>(Component::EpsilonYY);
@@ -623,12 +623,12 @@ typename FRTShell<N>::EvaluationData FRTShell<N>::init_evaluation(
     // overwrite the physical trial material state.
     if (with_B) {
         std::call_once(ref.drill_stiffness_once, [&]() {
-            using Component = ShellGeneralizedStrain::Component;
+            using Component = ShellGeneralizedStrain<>::Component;
             constexpr Index gamma_12 = static_cast<Index>(Component::GammaXY);
 
             for (Index ip = 0; ip < static_cast<Index>(reference_data_->ip_points.size()); ++ip) {
                 ReferencePoint& point = reference_data_->ip_points[ip];
-                ShellGeneralizedStrain zero_strain(Vec8::Zero());
+                ShellGeneralizedStrain<> zero_strain(Vec8::Zero());
                 ShellStressResultants  zero_resultants;
                 Mat8                   H0;
                 Mat3                   basis = point.basis;
