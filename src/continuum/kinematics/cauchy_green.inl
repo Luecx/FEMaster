@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "../tensor_components.h"
+
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
 
@@ -21,10 +23,10 @@ namespace fem::continuum {
 // Starts from the identity metric of the undeformed state.
 template<int N, int Order>
 CauchyGreen<N, Order>::CauchyGreen()
-    : Base(Mat3::Identity()) {}
+    : Base(detail::symmetric_to_voigt(Mat3::Identity(), Precision(2))) {}
 
 /**
- * @brief Stores the supplied metric as given.
+ * @brief Stores the supplied symmetric metric in engineering Voigt order.
  *
  * Symmetry and positive definiteness are caller preconditions: every metric
  * of the library is formed as F^T F or F F^T, which guarantees both for
@@ -34,23 +36,18 @@ CauchyGreen<N, Order>::CauchyGreen()
  */
 template<int N, int Order>
 CauchyGreen<N, Order>::CauchyGreen(const Mat3& tensor)
-    : Base(tensor) {}
+    : Base(detail::symmetric_to_voigt(tensor, Precision(2))) {}
 
-// Exposes the full metric for tensor algebra in constitutive models.
+// Reconstructs the metric from engineering Voigt components.
 template<int N, int Order>
-const Mat3& CauchyGreen<N, Order>::tensor() const {
-    return this->value;
-}
-
-template<int N, int Order>
-Mat3& CauchyGreen<N, Order>::tensor() requires(Order == 0) {
-    return this->value;
+Mat3 CauchyGreen<N, Order>::tensor() const {
+    return detail::voigt_to_symmetric(this->value, Precision(0.5));
 }
 
 /** @brief Checks whether the symmetric metric is finite and positive definite. */
 template<int N, int Order>
 bool CauchyGreen<N, Order>::is_positive_definite() const {
-    return this->value.allFinite() && Eigen::LLT<Mat3>(this->value).info() == Eigen::Success;
+    return this->value.allFinite() && Eigen::LLT<Mat3>(tensor()).info() == Eigen::Success;
 }
 
 /**
@@ -69,7 +66,7 @@ bool CauchyGreen<N, Order>::is_positive_definite() const {
 template<int N, int Order>
 Precision CauchyGreen<N, Order>::jacobian() const {
     // J = sqrt(det(C)) = sqrt(det(b))
-    return std::sqrt(this->value.determinant());
+    return std::sqrt(tensor().determinant());
 }
 
 /**
@@ -83,7 +80,7 @@ Precision CauchyGreen<N, Order>::jacobian() const {
  */
 template<int N, int Order>
 Mat3 CauchyGreen<N, Order>::inverse() const {
-    return this->value.inverse();
+    return tensor().inverse();
 }
 
 /**
@@ -106,15 +103,17 @@ Mat3 CauchyGreen<N, Order>::inverse() const {
  */
 template<int N, int Order>
 Vec3 CauchyGreen<N, Order>::invariants() const {
+    const Mat3 C = tensor();
+
     // First invariant: sum of the squared principal stretches
-    const Precision first  = this->value.trace();
+    const Precision first  = C.trace();
 
     // Second invariant: sum of the pairwise products of the principal values,
     // written via the identity (sum c_i)^2 = sum c_i^2 + 2 sum_{i<j} c_i c_j
-    const Precision second = Precision(0.5) * (first * first - (this->value * this->value).trace());
+    const Precision second = Precision(0.5) * (first * first - (C * C).trace());
 
     // Third invariant: product of the principal values, i.e. J^2
-    const Precision third  = this->value.determinant();
+    const Precision third  = C.determinant();
 
     return Vec3(first, second, third);
 }

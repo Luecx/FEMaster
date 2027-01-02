@@ -10,7 +10,7 @@
  * F = Fe Fp, and for the stretch tensors U and V of the polar decomposition.
  *
  * F is a general, non-symmetric second-order tensor and is therefore stored as a
- * full three-by-three matrix. Derived metrics and strain measures are obtained
+ * nine-entry column-major vector. Derived metrics and strain measures are obtained
  * through the conversion members declared here.
  *
  * With Order >= 1 the gradient carries derivatives with respect to N inputs. The
@@ -43,8 +43,8 @@ namespace fem::continuum {
  * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
  */
 template<int N, int Order>
-struct DeformationGradient : Quantity<9, N, Order, Mat3> {
-    using Base = Quantity<9, N, Order, Mat3>;
+struct DeformationGradient : Quantity<9, N, Order> {
+    using Base = Quantity<9, N, Order>;
 
     // Constructs the identity deformation gradient of the undeformed state
     DeformationGradient();
@@ -58,10 +58,8 @@ struct DeformationGradient : Quantity<9, N, Order, Mat3> {
     DeformationGradient(const StaticVector<3 * Nodes>& displacements,
                         const StaticMatrix<Nodes, 3>&  dNdX) requires(N == 3 * Nodes);
 
-    // Returns the stored tensor F. Mutable access would invalidate stored
-    // derivatives and is limited to the value-only form.
-    [[nodiscard]] const Mat3& tensor() const;
-    [[nodiscard]] Mat3&       tensor() requires(Order == 0);
+    // Reconstructs the full tensor F.
+    [[nodiscard]] Mat3 tensor() const;
 
     // Returns the volume ratio J = det(F)
     [[nodiscard]] Precision jacobian() const;

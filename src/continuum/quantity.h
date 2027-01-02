@@ -9,9 +9,8 @@
  *     Order = 1:  y and the gradient G_ij = dy_i / dq_j
  *     Order = 2:  y, G and the Hessians H^i_jk = d2y_i / (dq_j dq_k).
  *
- * The value may be stored in another shape than its derivative rows. Tensor
- * measures keep a three-by-three matrix, while their derivative rows follow the
- * component order documented by the concrete measure.
+ * The value and derivative rows always use the same component order. Tensor
+ * measures provide their matrix representation separately.
  *
  * @see quantity.inl
  * @see quantity_fwd.h
@@ -40,9 +39,8 @@ namespace fem::continuum {
  * @tparam M Number of scalar components.
  * @tparam N Number of independent inputs, zero for a pure value.
  * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
- * @tparam Storage Eigen type of the value, for example Mat3 for tensor measures.
  */
-template<int M, int N = 0, int Order = 0, class Storage = StaticVector<M>>
+template<int M, int N = 0, int Order = 0>
 struct Quantity {
     static_assert(M > 0 && N >= 0);
     static_assert(Order >= 0 && Order <= 2);
@@ -60,8 +58,8 @@ struct Quantity {
     // Placeholder of a derivative that is not stored
     struct Empty {};
 
-    // Value in its natural shape
-    Storage value;
+    // Value with one entry per component
+    StaticVector<M> value;
 
     // Gradient dy_i / dq_j with one row per component
     std::conditional_t<has_jacobian, StaticMatrix<M, N>, Empty> gradient;
@@ -73,16 +71,16 @@ struct Quantity {
     Quantity() = default;
 
     // Constructs a constant map with zero derivatives
-    explicit Quantity(Storage value);
+    explicit Quantity(StaticVector<M> value);
 
     // Resets the stored derivatives, or value and derivatives
     void zero_derivatives();
-    void set_zero() requires(std::is_same_v<Storage, StaticVector<M>>);
+    void set_zero();
 
     // Adds the constant linear map A of another quantity with equal inputs
     template<int K, class Derived>
     void add_transformed(const Eigen::MatrixBase<Derived>& A,
-                         const Quantity<K, N, Order>&      other) requires(std::is_same_v<Storage, StaticVector<M>>);
+                         const Quantity<K, N, Order>&      other);
 
     // Adds sum_i w_i H^i, the contraction of all Hessians with M weights
     template<class Derived>

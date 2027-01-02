@@ -41,7 +41,7 @@ template<int N, int Order>
 RightCauchyGreen<N, Order> HenckyStrain<N, Order>::right_cauchy_green() const requires(N == 0 && Order == 0) {
     // Decompose the symmetric logarithmic strain into principal values h_i and
     // orthonormal principal directions Q
-    Eigen::SelfAdjointEigenSolver<Mat3> solver(this->value);
+    Eigen::SelfAdjointEigenSolver<Mat3> solver(this->tensor());
     logging::error(solver.info() == Eigen::Success,
         "HenckyStrain: eigendecomposition failed during metric reconstruction");
 

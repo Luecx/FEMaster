@@ -73,7 +73,7 @@ HenckyStrain<N, Order> HenckyStrain<N, Order>::transformed(const cos::Basis& fro
 template<int N, int Order>
 HenckyStrain<N, Order> HenckyStrain<N, Order>::deviator() const {
     // Remove the spherical part tr(H) / 3 from every diagonal entry
-    HenckyStrain out(Mat3(this->value - (volumetric() / Precision(3)) * Mat3::Identity()));
+    HenckyStrain out(Mat3(this->tensor() - (volumetric() / Precision(3)) * Mat3::Identity()));
 
     // Apply the same projection to the Voigt rows of the derivatives
     if constexpr (Base::has_jacobian) {
@@ -97,7 +97,7 @@ HenckyStrain<N, Order> HenckyStrain<N, Order>::deviator() const {
  */
 template<int N, int Order>
 Precision HenckyStrain<N, Order>::volumetric() const {
-    return this->value.trace();
+    return this->tensor().trace();
 }
 
 } // namespace fem::continuum

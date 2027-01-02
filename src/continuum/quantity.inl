@@ -19,17 +19,17 @@ namespace fem::continuum {
  *
  * A given value does not depend on the inputs, hence all derivatives are zero.
  *
- * @param value Value in its storage shape.
+ * @param value Value in component order.
  */
-template<int M, int N, int Order, class Storage>
-Quantity<M, N, Order, Storage>::Quantity(Storage value)
+template<int M, int N, int Order>
+Quantity<M, N, Order>::Quantity(StaticVector<M> value)
     : value(std::move(value)) {
     zero_derivatives();
 }
 
 /** @brief Sets every stored derivative to zero and keeps the value. */
-template<int M, int N, int Order, class Storage>
-void Quantity<M, N, Order, Storage>::zero_derivatives() {
+template<int M, int N, int Order>
+void Quantity<M, N, Order>::zero_derivatives() {
     if constexpr (has_jacobian) gradient.setZero();
     if constexpr (has_hessian) {
         for (auto& component : hessian) component.setZero();
@@ -37,8 +37,8 @@ void Quantity<M, N, Order, Storage>::zero_derivatives() {
 }
 
 /** @brief Sets value and derivatives to zero, the start of an accumulation. */
-template<int M, int N, int Order, class Storage>
-void Quantity<M, N, Order, Storage>::set_zero() requires(std::is_same_v<Storage, StaticVector<M>>) {
+template<int M, int N, int Order>
+void Quantity<M, N, Order>::set_zero() {
     value.setZero();
     zero_derivatives();
 }
@@ -56,12 +56,12 @@ void Quantity<M, N, Order, Storage>::set_zero() requires(std::is_same_v<Storage,
  * @param A Constant M x K map.
  * @param other Quantity with the same inputs and order.
  */
-template<int M, int N, int Order, class Storage>
+template<int M, int N, int Order>
 template<int K, class Derived>
-void Quantity<M, N, Order, Storage>::add_transformed(
+void Quantity<M, N, Order>::add_transformed(
     const Eigen::MatrixBase<Derived>& A,
     const Quantity<K, N, Order>&      other
-) requires(std::is_same_v<Storage, StaticVector<M>>) {
+) {
     // Map value and gradient rows
     value.noalias() += A * other.value;
     if constexpr (has_jacobian) gradient.noalias() += A * other.gradient;
@@ -88,9 +88,9 @@ void Quantity<M, N, Order, Storage>::add_transformed(
  * @param target N x N matrix that receives the contribution.
  * @param weights One weight per component.
  */
-template<int M, int N, int Order, class Storage>
+template<int M, int N, int Order>
 template<class Derived>
-void Quantity<M, N, Order, Storage>::add_weighted_hessian(
+void Quantity<M, N, Order>::add_weighted_hessian(
     StaticMatrix<N, N>&               target,
     const Eigen::MatrixBase<Derived>& weights
 ) const requires(has_hessian) {

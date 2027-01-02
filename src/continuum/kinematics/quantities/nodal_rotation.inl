@@ -26,15 +26,16 @@ namespace fem::continuum {
  */
 template<int Order>
 NodalRotation<Order>::NodalRotation(const Vec3& theta) {
+    Mat3 R;
     if constexpr (Order == 0) {
-        this->value = math::so3::rotation_matrix(theta);
+        R = math::so3::rotation_matrix(theta);
     } else {
         std::array<Mat3, 3> first;
 
         if constexpr (Base::has_hessian) {
             // Evaluate all derivatives together and sort the second ones
             std::array<std::array<Mat3, 3>, 3> second;
-            math::so3::rotation_matrix_second_derivatives(theta, this->value, first, second);
+            math::so3::rotation_matrix_second_derivatives(theta, R, first, second);
 
             for (Index a = 0; a < 3; ++a) {
                 for (Index b = 0; b < 3; ++b) {
@@ -42,13 +43,19 @@ NodalRotation<Order>::NodalRotation(const Vec3& theta) {
                 }
             }
         } else {
-            math::so3::rotation_matrix_first_derivatives(theta, this->value, first);
+            math::so3::rotation_matrix_first_derivatives(theta, R, first);
         }
 
         // Column a of the gradient is vec(dR / dtheta_a)
         for (Index a = 0; a < 3; ++a)
             this->gradient.col(a) = Eigen::Map<const StaticVector<9>>(first[a].data());
     }
+    this->value = Eigen::Map<const StaticVector<9>>(R.data());
+}
+
+template<int Order>
+Mat3 NodalRotation<Order>::tensor() const {
+    return Eigen::Map<const Mat3>(this->value.data());
 }
 
 /**
@@ -66,7 +73,7 @@ NodalRotation<Order>::NodalRotation(const Vec3& theta) {
  */
 template<int Order>
 Quantity<3, 3, Order> NodalRotation<Order>::rotate(const Vec3& reference) const {
-    Quantity<3, 3, Order> out(Vec3(this->value * reference));
+    Quantity<3, 3, Order> out(Vec3(tensor() * reference));
 
     // Combine the gradient blocks of the three columns of R
     if constexpr (Base::has_jacobian) {

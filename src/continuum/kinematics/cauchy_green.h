@@ -12,12 +12,9 @@
  * J = sqrt(det). This base provides exactly these shared quantities; the derived
  * types `RightCauchyGreen` and `LeftCauchyGreen` carry the configuration.
  *
- * The metric is stored as a full three-by-three matrix. It is used almost
- * exclusively inside tensor algebra (inverses, eigen decompositions, products),
- * where a Voigt representation would only add conversions.
- *
- * With Order >= 1 the metric carries derivatives whose rows use the coordinates
+ * Values and derivative rows use engineering Voigt coordinates
  * [C_xx, C_yy, C_zz, 2C_yz, 2C_xz, 2C_xy], the same order as strain.
+ * The symmetric tensor is reconstructed on demand.
  *
  * @see cauchy_green.inl
  * @see cauchy_green.cpp
@@ -39,14 +36,14 @@ namespace fem::continuum {
  * @brief Common storage and invariants of the Cauchy-Green deformation tensors.
  *
  * Default construction gives the identity metric of the undeformed state.
- * Symmetry is a caller precondition; the stored tensor is used as supplied.
+ * Symmetry is a caller precondition; the stored components reconstruct a symmetric tensor.
  *
  * @tparam N Number of independent inputs of the derivatives.
  * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
  */
 template<int N, int Order>
-struct CauchyGreen : Quantity<6, N, Order, Mat3> {
-    using Base = Quantity<6, N, Order, Mat3>;
+struct CauchyGreen : Quantity<6, N, Order> {
+    using Base = Quantity<6, N, Order>;
 
     // Constructs the identity metric of the undeformed state
     CauchyGreen();
@@ -54,10 +51,8 @@ struct CauchyGreen : Quantity<6, N, Order, Mat3> {
     // Constructs from a symmetric positive-definite metric tensor
     explicit CauchyGreen(const Mat3& tensor);
 
-    // Returns the stored metric. Mutable access would invalidate stored
-    // derivatives and is limited to the value-only form.
-    [[nodiscard]] const Mat3& tensor() const;
-    [[nodiscard]] Mat3&       tensor() requires(Order == 0);
+    // Reconstructs the symmetric metric.
+    [[nodiscard]] Mat3 tensor() const;
 
     // Checks whether the symmetric metric is finite and positive definite.
     [[nodiscard]] bool is_positive_definite() const;

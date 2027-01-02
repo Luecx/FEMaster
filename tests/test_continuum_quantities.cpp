@@ -2,6 +2,8 @@
 #include "../src/continuum/generalized/shell_generalized_strain.h"
 #include "../src/continuum/generalized/beam_generalized_strain.h"
 #include "../src/continuum/stress/stress_pk2.h"
+#include "../src/continuum/stress/stress_kirchhoff.h"
+#include "../src/continuum/stress/stress_mandel.h"
 #include "../src/continuum/generalized/beam_stress_resultants.h"
 #include "../src/continuum/generalized/shell_stress_resultants.h"
 #include "../src/continuum/kinematics/quantities/norm.h"
@@ -56,8 +58,8 @@ void existing_value_types() {
     static_assert(std::is_same_v<fem::GreenLagrangeStrain,GreenLagrangeStrain<0,0>>);
     static_assert(std::is_same_v<DeformationGradient<>,DeformationGradient<0,0>>);
     static_assert(std::is_same_v<ShellGeneralizedStrain<>,ShellGeneralizedStrain<0,0>>);
-    static_assert(std::is_base_of_v<Quantity<6,24,2,Mat3>,GreenLagrangeStrain<24,2>>);
-    static_assert(std::is_base_of_v<Quantity<9,0,0,Mat3>,PK2Stress>);
+    static_assert(std::is_base_of_v<Quantity<6,24,2>,GreenLagrangeStrain<24,2>>);
+    static_assert(std::is_base_of_v<Quantity<6>,PK2Stress>);
     static_assert(std::is_base_of_v<Quantity<8>,ShellStressResultants>);
     const DeformationGradient<> F;
     require(F.tensor().isIdentity(tol) && F.jacobian()==Precision(1),"undeformed F");
@@ -77,24 +79,85 @@ void existing_value_types() {
     require(ShellStressResultants().values().isZero(tol),"zero shell resultants");
 }
 
+void tensor_storage() {
+    static_assert(std::is_same_v<decltype(GreenLagrangeStrain<24,2>::value), Vec6>);
+    static_assert(std::is_same_v<decltype(RightCauchyGreen<24,2>::value), Vec6>);
+    static_assert(std::is_same_v<decltype(PK2Stress::value), Vec6>);
+    static_assert(std::is_same_v<decltype(MandelStress::value), StaticVector<9>>);
+    static_assert(std::is_same_v<decltype(DeformationGradient<>::value), StaticVector<9>>);
+    static_assert(std::is_same_v<decltype(NodalRotation<>::value), StaticVector<9>>);
+    static_assert(std::is_same_v<decltype(DeformationGradient<>().tensor()), Mat3>);
+
+    Mat3 A;
+    A << 1.2,0.2,0.3, -0.1,1.3,0.4, 0.1,-0.2,1.1;
+    const Mat3 sym = Precision(0.5)*(A+A.transpose());
+    Vec6 physical, engineering;
+    physical << sym(0,0),sym(1,1),sym(2,2),sym(1,2),sym(0,2),sym(0,1);
+    engineering = physical;
+    engineering.tail<3>() *= Precision(2);
+    const GreenLagrangeStrain<> E(A);
+    const PK2Stress S(A);
+    require(E.value.isApprox(engineering,tol) && E.tensor().isApprox(sym,tol),"strain vector/tensor");
+    require(S.value.isApprox(physical,tol) && S.tensor().isApprox(sym,tol),"stress vector/tensor");
+    require(std::abs(S.value.dot(E.value) - (S.tensor().array()*E.tensor().array()).sum())<tol,
+            "work conjugacy");
+
+    const DeformationGradient<> F(A);
+    const RightCauchyGreen<> C(Mat3(A.transpose()*A));
+    const LeftCauchyGreen<> b(Mat3(A*A.transpose()));
+    require(F.tensor().isApprox(A,tol),"full F tensor");
+    require(F.value.isApprox(Eigen::Map<const StaticVector<9>>(A.data()),tol),"column-major F");
+    require(C.tensor().isApprox(A.transpose()*A,tol),"right metric tensor");
+    require(b.tensor().isApprox(A*A.transpose(),tol),"left metric tensor");
+    require(C.value.isApprox(Strain<>(C.tensor()).value,tol),"metric component order");
+    require(b.value.isApprox(Strain<>(b.tensor()).value,tol),"left metric component order");
+    require(C.green_lagrange().right_cauchy_green().value.isApprox(C.value,tol),"metric round trip");
+
+    const MandelStress M(A);
+    require(M.tensor().isApprox(A,tol),"non-symmetric Mandel tensor");
+    require(M.value.isApprox(F.value,tol),"column-major Mandel");
+    require(M.symmetric().tensor().isApprox(sym,tol),"symmetric Mandel");
+    const auto tau = S.to_kirchhoff(F);
+    require(tau.to_mandel(F).to_kirchhoff(F).tensor().isApprox(tau.tensor(),tol),"Mandel Kirchhoff round trip");
+    require(S.to_mandel(C).to_pk2(C).tensor().isApprox(S.tensor(),tol),"Mandel PK2 round trip");
+
+    Mat3 R;
+    R << 0,-1,0, 1,0,0, 0,0,1;
+    require(M.transformed(Mat3::Identity(),R).tensor().isApprox(R.transpose()*A*R,tol),"Mandel rotation");
+    require(S.transformed(Mat3::Identity(),R).tensor().isApprox(R.transpose()*sym*R,tol),"stress rotation");
+    require(E.transformed(Mat3::Identity(),R).tensor().isApprox(R.transpose()*sym*R,tol),"strain rotation");
+
+    GreenLagrangeStrain<3,2> differentiated(A);
+    differentiated.gradient.setOnes();
+    for (auto& H : differentiated.hessian) H.setOnes();
+    differentiated.set(Strain<3,2>::Component::GammaXY,Precision(0.5));
+    require(differentiated.value(5)==Precision(0.5) &&
+            differentiated.gradient.row(5).isZero() && differentiated.hessian[5].isZero(),
+            "component write resets matching derivative row");
+}
+
 void scalar_and_rotation() {
     static_assert(std::is_empty_v<decltype(Quantity<8,24,0>::gradient)>);
     static_assert(std::is_empty_v<decltype(Quantity<8,24,1>::hessian)>);
     const auto as_vector=[](const auto& v){return v.value;};
     const Vec3 q(0.3,-0.4,0.2);
     check_map([](const Vec3& x,auto order){return Norm<3,decltype(order)::value>(x);},as_vector,q);
+    check_map([](const Vec3& x,auto order){return NodalRotation<decltype(order)::value>(x);},as_vector,q);
     check_map([](const Vec3& x,auto order){
         return NodalRotation<decltype(order)::value>(x).rotate(Vec3(0.4,0.3,1.0));
     },as_vector,q);
 }
 
 void solid_maps() {
-    const auto voigt=[](const auto& v){return v.voigt();};
-    const auto metric=[](const auto& v){return Strain<>(v.tensor()).voigt();};
+    const auto voigt=[](const auto& v){return v.value;};
+    const auto metric=[](const auto& v){return v.value;};
     StaticMatrix<4,3> d;
     d << -1,-1,-1, 1,0,0, 0,1,0, 0,0,1;
     StaticVector<12> q;
     for (Index i=0;i<12;++i) q(i)=Precision(0.08)*std::sin(Precision(i));
+    check_map([&](const auto& x,auto order){
+        return DeformationGradient<12,decltype(order)::value>(x,d);
+    },voigt,q);
     check_map([&](const auto& x,auto order){
         return DeformationGradient<12,decltype(order)::value>(x,d).right_cauchy_green();
     },metric,q);
@@ -168,12 +231,13 @@ void weighted_hessian() {
 #ifdef FEM_QUANTITY_STANDALONE_TEST
 #include <iostream>
 int main() {
-    try {fem::continuum::existing_value_types(); fem::continuum::scalar_and_rotation(); fem::continuum::solid_maps(); fem::continuum::generalized_strain_maps(); fem::continuum::weighted_hessian();}
+    try {fem::continuum::existing_value_types(); fem::continuum::tensor_storage(); fem::continuum::scalar_and_rotation(); fem::continuum::solid_maps(); fem::continuum::generalized_strain_maps(); fem::continuum::weighted_hessian();}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Quantity value/first/second derivative tests passed\n";
 }
 #else
 TEST(ContinuumQuantities, ExistingValueTypes) {EXPECT_NO_THROW(fem::continuum::existing_value_types());}
+TEST(ContinuumQuantities, TensorStorage) {EXPECT_NO_THROW(fem::continuum::tensor_storage());}
 TEST(ContinuumQuantities, ScalarAndRotation) {EXPECT_NO_THROW(fem::continuum::scalar_and_rotation());}
 TEST(ContinuumQuantities, SolidMaps) {EXPECT_NO_THROW(fem::continuum::solid_maps());}
 TEST(ContinuumQuantities, GeneralizedStrainMaps) {EXPECT_NO_THROW(fem::continuum::generalized_strain_maps());}

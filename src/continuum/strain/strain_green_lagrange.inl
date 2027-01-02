@@ -70,7 +70,7 @@ GreenLagrangeStrain<N, Order> GreenLagrangeStrain<N, Order>::transformed(const c
 template<int N, int Order>
 RightCauchyGreen<N, Order> GreenLagrangeStrain<N, Order>::right_cauchy_green() const {
     // Add twice the strain tensor to the undeformed metric I
-    Mat3 metric = Mat3::Identity() + Precision(2) * this->value;
+    Mat3 metric = Mat3::Identity() + Precision(2) * this->tensor();
 
     // E is stored symmetric, so this only guards against round-off before the
     // metric enters symmetric eigen decompositions

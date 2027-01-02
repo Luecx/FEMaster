@@ -46,7 +46,7 @@ template<int N, int Order>
 HenckyStrain<N, Order> RightCauchyGreen<N, Order>::hencky() const requires(N == 0 && Order == 0) {
     // Decompose the symmetric metric into squared principal stretches c_i and
     // principal directions (the columns of Q)
-    Eigen::SelfAdjointEigenSolver<Mat3> solver(this->value);
+    Eigen::SelfAdjointEigenSolver<Mat3> solver(this->tensor());
     logging::error(solver.info() == Eigen::Success,
         "RightCauchyGreen: eigendecomposition failed during Hencky strain evaluation");
 

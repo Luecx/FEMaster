@@ -9,9 +9,8 @@
  * not symmetric; it becomes symmetric when the elastic response is isotropic,
  * because C and S then commute.
  *
- * M shares the tensor storage of `Stress` but hides every accessor that
- * presumes symmetry: the Voigt view and component-wise access are deleted, so
- * the full tensor is the only way to read or build it.
+ * M stores all nine column-major components and provides a full tensor view.
+ * It does not derive from the symmetric Stress base.
  *
  * @see stress_mandel.cpp
  *
@@ -21,7 +20,8 @@
 
 #pragma once
 
-#include "stress.h"
+#include "../quantity.h"
+#include "../../cos/coordinate_system.h"
 #include "../quantity_fwd.h"
 
 namespace fem {
@@ -36,18 +36,15 @@ struct PK2Stress;
  * deviator and the J2 equivalent stress are provided because every yield
  * function formulated in Mandel stress needs them.
  */
-struct MandelStress : Stress {
+struct MandelStress : continuum::Quantity<9> {
     // Constructs a zero Mandel stress
-    MandelStress() = default;
+    MandelStress();
 
     // Constructs from the full, generally non-symmetric tensor M, stored as supplied
     explicit MandelStress(const Mat3& tensor);
 
-    // Symmetric-only accessors are meaningless for a non-symmetric tensor
-    explicit MandelStress(const Vec6& voigt)             = delete;
-    Precision  operator[](Component component) const     = delete;
-    void       set(Component component, Precision value) = delete;
-    const Vec6 voigt() const                             = delete;
+    // Reconstructs the full, generally non-symmetric tensor
+    [[nodiscard]] Mat3 tensor() const;
 
     // Expresses the Mandel stress in another orthonormal basis
     [[nodiscard]] MandelStress    transformed(const cos::Basis& from_basis,

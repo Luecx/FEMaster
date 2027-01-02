@@ -34,7 +34,7 @@ CauchyStress::CauchyStress(const Vec6& voigt)
  * @param tensor Cauchy stress tensor; its symmetric part is stored.
  */
 CauchyStress::CauchyStress(const Mat3& tensor)
-    : Stress(Mat3(Precision(0.5) * (tensor + tensor.transpose()))) {}
+    : Stress(tensor) {}
 
 // Rotates the Cauchy stress into another orthonormal basis, sigma' = R sigma R^T.
 CauchyStress CauchyStress::transformed(const cos::Basis& from_basis,
@@ -56,7 +56,7 @@ CauchyStress CauchyStress::transformed(const cos::Basis& from_basis,
  */
 KirchhoffStress CauchyStress::to_kirchhoff(const DeformationGradient& deformation_gradient) const {
     // Weight the true stress with the local volume ratio
-    return KirchhoffStress(Mat3(deformation_gradient.jacobian() * value));
+    return KirchhoffStress(Mat3(deformation_gradient.jacobian() * this->tensor()));
 }
 
 /**
@@ -78,7 +78,7 @@ PK2Stress CauchyStress::to_pk2(const DeformationGradient& deformation_gradient) 
 
     // Pull both indices back and restore the reference volume weighting,
     // S_IJ = J F^-1_Ik sigma_kl F^-1_Jl
-    return PK2Stress(Mat3(determinant * F_inverse * value * F_inverse.transpose()));
+    return PK2Stress(Mat3(determinant * F_inverse * this->tensor() * F_inverse.transpose()));
 }
 
 } // namespace fem

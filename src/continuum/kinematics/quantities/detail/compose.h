@@ -23,8 +23,6 @@ namespace fem::continuum::detail {
  *     dy_i / dq   = J_ij dx_j / dq,
  *     d2y_i / dq2 = (dx/dq)^T H^i (dx/dq) + sum_j J_ij d2x_j / dq2.
  *
- * The inner value may be stored in another shape than its derivative rows.
- *
  * @param outer Outer map y(x) with derivatives with respect to x.
  * @param inner Inner map x(q) with derivatives with respect to q.
  * @param out Composed map y(q).
@@ -57,7 +55,7 @@ void compose(const Outer& outer, const Inner& inner, Result& out) {
  *
  * Basis changes, component scales and tying interpolations do not depend on the
  * inputs, so gradient rows and Hessians are combined with A alone. The caller
- * sets the mapped value, which may use another storage shape.
+ * sets the mapped value.
  *
  * @param out Mapped quantity whose value has already been set.
  * @param in Quantity x(q).

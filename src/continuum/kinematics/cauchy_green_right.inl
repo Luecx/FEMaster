@@ -45,7 +45,7 @@ RightCauchyGreen<N, Order>::RightCauchyGreen(const Mat3& tensor)
 template<int N, int Order>
 GreenLagrangeStrain<N, Order> RightCauchyGreen<N, Order>::green_lagrange() const {
     // Subtract the undeformed metric and halve the difference
-    GreenLagrangeStrain<N, Order> out(Mat3(Precision(0.5) * (this->value - Mat3::Identity())));
+    GreenLagrangeStrain<N, Order> out(Mat3(Precision(0.5) * (this->tensor() - Mat3::Identity())));
 
     // dE = 0.5 dC and d2E = 0.5 d2C
     detail::linear_derivatives(out, *this, Precision(0.5) * Mat6::Identity());

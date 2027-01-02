@@ -1,7 +1,6 @@
 # Continuum quantities
 
-Every continuum measure is one class template in `fem::continuum` on top of
-`Quantity<M, N, Order, Storage>`:
+Continuum measures use `Quantity<M, N, Order>` with fixed-size vector storage:
 
 - `Order = 0` stores the value, `1` adds the gradient, `2` the Hessians.
 - N is the number of independent inputs.
@@ -17,13 +16,17 @@ GreenLagrangeStrain E = F.green_lagrange();
 continuum::DeformationGradient<12, 2> F2(q, dNdX);
 auto E2 = F2.green_lagrange();
 
-E2.tensor();   // tensor value
+E2.value;      // engineering Voigt vector
+E2.tensor();   // reconstructed tensor value
 E2.gradient;   // B matrix
 E2.hessian;    // one Hessian per Voigt component
 ```
 
-Derivative rows use vec(F) in column-major order for F and R and the
-engineering Voigt order [xx, yy, zz, 2yz, 2xz, 2xy] for symmetric tensors.
+Value components and derivative rows have identical coordinates. F, R and
+Mandel stress use column-major vectorization; strains and metrics use
+engineering Voigt [xx, yy, zz, 2yz, 2xz, 2xy]; symmetric stresses use physical
+Voigt [xx, yy, zz, yz, xz, xy]. Tensor measures return a Mat3 by value
+from tensor(); use construction or the stored value to change components.
 
 The matrix logarithm, exponential and square root exist only without
 derivatives, as does the multiplicative split.

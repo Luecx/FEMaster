@@ -27,7 +27,7 @@ namespace fem::continuum {
 // Starts from the identity of the undeformed state.
 template<int N, int Order>
 DeformationGradient<N, Order>::DeformationGradient()
-    : Base(Mat3::Identity()) {}
+    : DeformationGradient(Mat3::Identity()) {}
 
 /**
  * @brief Stores the supplied gradient as given.
@@ -39,7 +39,7 @@ DeformationGradient<N, Order>::DeformationGradient()
  */
 template<int N, int Order>
 DeformationGradient<N, Order>::DeformationGradient(const Mat3& tensor)
-    : Base(tensor) {}
+    : Base(Eigen::Map<const StaticVector<9>>(tensor.data())) {}
 
 /**
  * @brief Interpolates the deformation gradient from nodal translations.
@@ -65,10 +65,10 @@ DeformationGradient<N, Order>::DeformationGradient(
     const StaticVector<3 * Nodes>& displacements,
     const StaticMatrix<Nodes, 3>&  dNdX
 ) requires(N == 3 * Nodes)
-    : Base(Mat3::Identity()) {
+    : DeformationGradient() {
     for (Index a = 0; a < Nodes; ++a) {
         // Add the displacement gradient u_a (dN_a/dX)^T of this node
-        this->value.noalias() += displacements.template segment<3>(3 * a) * dNdX.row(a);
+        Eigen::Map<Mat3>(this->value.data()).noalias() += displacements.template segment<3>(3 * a) * dNdX.row(a);
 
         // Column j of F occupies the rows 3j .. 3j + 2 of vec(F)
         if constexpr (Base::has_jacobian) {
@@ -78,15 +78,10 @@ DeformationGradient<N, Order>::DeformationGradient(
     }
 }
 
-// Exposes the full tensor for linearizations that operate on raw matrices.
+// Reconstructs the full tensor from column-major components.
 template<int N, int Order>
-const Mat3& DeformationGradient<N, Order>::tensor() const {
-    return this->value;
-}
-
-template<int N, int Order>
-Mat3& DeformationGradient<N, Order>::tensor() requires(Order == 0) {
-    return this->value;
+Mat3 DeformationGradient<N, Order>::tensor() const {
+    return Eigen::Map<const Mat3>(this->value.data());
 }
 
 /**
@@ -103,7 +98,7 @@ Mat3& DeformationGradient<N, Order>::tensor() requires(Order == 0) {
  */
 template<int N, int Order>
 Precision DeformationGradient<N, Order>::jacobian() const {
-    return this->value.determinant();
+    return tensor().determinant();
 }
 
 /**
@@ -118,7 +113,7 @@ Precision DeformationGradient<N, Order>::jacobian() const {
  */
 template<int N, int Order>
 Mat3 DeformationGradient<N, Order>::inverse() const {
-    return this->value.inverse();
+    return tensor().inverse();
 }
 
 /**
@@ -138,7 +133,8 @@ Mat3 DeformationGradient<N, Order>::inverse() const {
 template<int N, int Order>
 RightCauchyGreen<N, Order> DeformationGradient<N, Order>::right_cauchy_green() const {
     // Contract both factors over the current index: C_IJ = F_kI F_kJ
-    RightCauchyGreen<N, Order> out(Mat3(this->value.transpose() * this->value));
+    const Mat3 F = tensor();
+    RightCauchyGreen<N, Order> out(Mat3(F.transpose() * F));
 
     // Chain dC = dF^T F + F^T dF with the derivatives of F
     differentiate_metric<true>(out, Precision(1));
@@ -157,7 +153,8 @@ RightCauchyGreen<N, Order> DeformationGradient<N, Order>::right_cauchy_green() c
 template<int N, int Order>
 LeftCauchyGreen<N, Order> DeformationGradient<N, Order>::left_cauchy_green() const {
     // Contract both factors over the reference index: b_ij = F_iK F_jK
-    LeftCauchyGreen<N, Order> out(Mat3(this->value * this->value.transpose()));
+    const Mat3 F = tensor();
+    LeftCauchyGreen<N, Order> out(Mat3(F * F.transpose()));
 
     // Chain db = dF F^T + F dF^T with the derivatives of F
     differentiate_metric<false>(out, Precision(1));
@@ -176,7 +173,8 @@ LeftCauchyGreen<N, Order> DeformationGradient<N, Order>::left_cauchy_green() con
 template<int N, int Order>
 GreenLagrangeStrain<N, Order> DeformationGradient<N, Order>::green_lagrange() const {
     // Halve the change of the material metric, E = 0.5 * (C - I)
-    GreenLagrangeStrain<N, Order> out(Mat3(Precision(0.5) * (this->value.transpose() * this->value - Mat3::Identity())));
+    const Mat3 F = tensor();
+    GreenLagrangeStrain<N, Order> out(Mat3(Precision(0.5) * (F.transpose() * F - Mat3::Identity())));
 
     // Chain dE = 0.5 * (dF^T F + F^T dF) with the derivatives of F
     differentiate_metric<true>(out, Precision(0.5));
@@ -204,7 +202,7 @@ GreenLagrangeStrain<N, Order> DeformationGradient<N, Order>::green_lagrange() co
 template<int N, int Order>
 GreenLagrangeStrain<N, Order> DeformationGradient<N, Order>::green_lagrange_increment(const Mat3& increment) const requires(Order == 0) {
     // First-order change of F^T F in the direction dF
-    const Mat3 metric_increment = this->value.transpose() * increment;
+    const Mat3 metric_increment = tensor().transpose() * increment;
 
     // Symmetric part of F^T dF, i.e. half the change of the metric C
     return GreenLagrangeStrain<N, Order>(Mat3(Precision(0.5) * (metric_increment + metric_increment.transpose())));
@@ -233,7 +231,7 @@ HenckyStrain<N, Order> DeformationGradient<N, Order>::hencky() const requires(N 
 template<int N, int Order>
 DeformationGradient<N, Order> DeformationGradient<N, Order>::elastic_part(const DeformationGradient<>& Fp) const requires(Order == 0) {
     // Remove the plastic mapping from the right: Fe = F Fp^-1
-    return DeformationGradient(Mat3(this->value * Fp.inverse()));
+    return DeformationGradient(Mat3(tensor() * Fp.inverse()));
 }
 
 /**
@@ -251,7 +249,7 @@ DeformationGradient<N, Order> DeformationGradient<N, Order>::elastic_part(const 
 template<int N, int Order>
 DeformationGradient<N, Order> DeformationGradient<N, Order>::plastic_part(const DeformationGradient<>& Fe) const requires(Order == 0) {
     // Remove the elastic mapping from the left: Fp = Fe^-1 F
-    return DeformationGradient(Mat3(Fe.inverse() * this->value));
+    return DeformationGradient(Mat3(Fe.inverse() * tensor()));
 }
 
 /**
@@ -280,10 +278,10 @@ template<int N, int Order>
 template<bool Right, class Result>
 void DeformationGradient<N, Order>::differentiate_metric(Result& out, Precision scale) const {
     if constexpr (Base::has_jacobian) {
-        const Mat3& F = this->value;
+        const Mat3 F = tensor();
 
         // Derivatives of the metric with respect to vec(F)
-        Quantity<6, 9, Order, Mat3> local(out.value);
+        Quantity<6, 9, Order> local(out.value);
 
         for (Index a = 0; a < 9; ++a) {
             // Unit direction of component a, column-major

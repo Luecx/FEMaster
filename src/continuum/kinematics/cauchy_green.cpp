@@ -51,7 +51,7 @@ template<int N, int Order>
 DeformationGradient<N, Order> CauchyGreen<N, Order>::stretch() const requires(N == 0 && Order == 0) {
     // Decompose the symmetric metric into principal values c_i (squared
     // principal stretches) and orthonormal principal directions Q
-    Eigen::SelfAdjointEigenSolver<Mat3> solver(this->value);
+    Eigen::SelfAdjointEigenSolver<Mat3> solver(this->tensor());
     logging::error(solver.info() == Eigen::Success,
         "CauchyGreen: eigendecomposition failed during stretch evaluation");
 
