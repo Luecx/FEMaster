@@ -31,3 +31,14 @@ foreach(element IN ITEMS solid shell)
         $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
         $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)
 endforeach()
+
+# No expression graph or generated code is required by this opt-in benchmark.
+add_executable(kinematic_shell benchmark/shell/compare.cpp
+    benchmark/shell/quantity_rotation.cpp
+    ../src/math/so3.cpp ../src/math/vec_util.cpp)
+target_compile_features(kinematic_shell PRIVATE cxx_std_20)
+target_link_libraries(kinematic_shell PRIVATE Eigen3::Eigen)
+target_compile_definitions(kinematic_shell PRIVATE
+    FEM_KINEMATIC_QUANTITIES_BENCHMARK DOUBLE_PRECISION EIGEN_DONT_PARALLELIZE
+    $<$<BOOL:${FEMASTER_FAST_EIGEN_COMPILE}>:EIGEN_UNROLLING_LIMIT=50>
+    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:EIGEN_NO_DEBUG>)

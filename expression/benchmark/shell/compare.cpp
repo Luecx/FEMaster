@@ -1,7 +1,13 @@
 #include "kernels.h"
 
 
+#ifdef FEM_KINEMATIC_QUANTITIES_BENCHMARK
+#include "../../../src/kinematics/shell_strain.h"
+#include "../../../src/kinematics/drilling_strain.h"
+#include "../../../src/kinematics/detail/compose.h"
+#else
 #include "../../condensation/evaluate_condensed_quadratic.h"
+#endif
 #include <Eigen/Dense>
 #include <array>
 #include <algorithm>
@@ -27,6 +33,7 @@ struct Point {
     V8 E0;
     double r,s,w;
 };
+#ifndef FEM_KINEMATIC_QUANTITIES_BENCHMARK
 struct CompleteReference {
     Mat<4,3> D;
     std::array<double,32> n,nr,ns;
@@ -39,10 +46,18 @@ struct CompleteReference {
     M3 center;
     double center_weight;
 };
+#else
+#include "quantity_reference.h"
+#endif
 struct Case {
     Mat<4,3> X,D;V24 q;M8 C;
     std::array<Point,8> points; // first four IP, last four tying
+#ifdef FEM_KINEMATIC_QUANTITIES_BENCHMARK
+    QuantityReference quantity;
+    std::array<std::array<M8,8>,8> cached_forms;
+#else
     CompleteReference complete;
+#endif
 };
 void shapes(double r,double s,V4& n,V4& nr,V4& ns) {
     for(int a=0;a<4;++a) {
@@ -88,6 +103,7 @@ Point make_point(const Case& c,double r,double s) {
     p.E0=raw_value(y,p);
     return p;
 }
+#ifndef FEM_KINEMATIC_QUANTITIES_BENCHMARK
 CompleteReference prepare_complete(const Case& c) {
     CompleteReference d;
     auto verify=[](const double* a,const double* b,int n){
@@ -131,6 +147,9 @@ CompleteReference prepare_complete(const Case& c) {
     const M3 P=pt.local.block<3,3>(0,0);verify(d.center.data(),P.data(),9);
     return d;
 }
+#else
+QuantityReference prepare_quantity(const Case& c);
+#endif
 Case make_case(int i) {
     Case c;for(int a=0;a<4;++a) {
         const double r=signs[a][0],s=signs[a][1];
@@ -160,7 +179,12 @@ Case make_case(int i) {
             c.q.segment<3>(6*a+3)=theta;
         }
     }
+#ifdef FEM_KINEMATIC_QUANTITIES_BENCHMARK
+    c.quantity=prepare_quantity(c);
+    for (int p=0;p<8;++p) c.cached_forms[p]=forms(c.points[p]);
+#else
     c.complete=prepare_complete(c);
+#endif
     return c;
 }
 struct Rotation {
@@ -221,7 +245,17 @@ struct Result {
     std::array<V8,4> E;std::array<Bmat,4> B;
     V24 f;M24 K;double energy;
 };
+#ifdef FEM_KINEMATIC_QUANTITIES_BENCHMARK
+template<bool Cached>
+void evaluate_reference_impl(const Case& c,const V24& q,Result& out) {
+    auto point_forms=[&](int p)->decltype(auto) {
+        if constexpr (Cached) return (c.cached_forms[p]);
+        else return forms(c.points[p]);
+    };
+#else
 void evaluate_reference(const Case& c,const V24& q,Result& out) {
+    auto point_forms=[&](int p) { return forms(c.points[p]); };
+#endif
     out.f.setZero();out.K.setZero();out.energy=0.;
     std::array<Rotation,4> rotations;
     for(int a=0;a<4;++a)rotation(q.data()+6*a+3,rotations[a].R.data(),rotations[a].d.data(),rotations[a].dd.data());
@@ -229,7 +263,7 @@ void evaluate_reference(const Case& c,const V24& q,Result& out) {
     std::array<V8,8> raw,weights;std::array<Bmat,8> B;
     for(int p=0;p<8;++p) {
         const auto& pt=c.points[p];weights[p].setZero();
-            const auto H=forms(pt);
+            const auto& H=point_forms(p);
             for(int j=0;j<8;++j){
                 const Y8 g=H[j]*map.y;raw[p](j)=0.5*(g.array()*map.y.array()).sum();
                 B[p].row(j)=Eigen::Map<const Eigen::Matrix<double,1,24>>(g.data());
@@ -267,11 +301,16 @@ void evaluate_reference(const Case& c,const V24& q,Result& out) {
     M8 total=M8::Zero();
     for(int p=0;p<8;++p) {
         const auto& pt=c.points[p];
-            const auto H=forms(pt);for(int j=0;j<8;++j)total.noalias()+=weights[p](j)*H[j];
+            const auto& H=point_forms(p);for(int j=0;j<8;++j)total.noalias()+=weights[p](j)*H[j];
     }
     map.hessian(total,(total*map.y).eval(),geo);
     out.K=material+geo+drillK;
 }
+#ifdef FEM_KINEMATIC_QUANTITIES_BENCHMARK
+void evaluate_reference(const Case& c,const V24& q,Result& out) { evaluate_reference_impl<false>(c,q,out); }
+void evaluate_reference_cached(const Case& c,const V24& q,Result& out) { evaluate_reference_impl<true>(c,q,out); }
+#include "quantity_path.h"
+#else
 void evaluate_complete(const Case& c,const V24& q,Result& out) {
     const auto& d=c.complete;
     std::array<double,32> E;
@@ -338,6 +377,7 @@ void validate_eas_reference(const Case& c,const Result& base,const Result& enhan
     if((f-enhanced.f).norm()>1e-10||std::abs(energy-enhanced.energy)>1e-10)
         throw std::runtime_error("EAS energy or force mismatch");
 }
+#endif
 template<class A,class B> double check(const A& a,const B& b) {
     const double err=(a-b).cwiseAbs().maxCoeff();
     if(!a.allFinite()||!b.allFinite()||err>2e-10*(1.+a.cwiseAbs().maxCoeff()))throw std::runtime_error("shell result mismatch: "+std::to_string(err));
@@ -357,6 +397,79 @@ std::pair<double,double> measure(Path path,const std::array<Case,count>& cases,s
     return {std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-start).count()/double(n),sum};
 }
 }
+#ifdef FEM_KINEMATIC_QUANTITIES_BENCHMARK
+int main(int argc,char** argv) {
+    using namespace shell_potential;
+    try {
+        const std::size_t n=argc==2?std::stoull(argv[1]):100000;
+        Eigen::setNbThreads(1);
+        std::array<Case,count> cases;
+        for(int i=0;i<count;++i) cases[i]=make_case(i);
+        std::cout<<"MITC4FRT KinematicQuantity benchmark FP64 single thread\n"
+                 <<"elements="<<n<<" cases="<<count<<" IP/element=4 tying=4 repeats="<<repeats<<"\n";
+        // Test the generic second-order composition separately.
+        {
+            fem::kinematics::KinematicQuantity<2,2> x; x.set_zero();
+            x.value<<4.,5.; x.jacobian<<4.,0.,1.,1.; x.hessian[0](0,0)=2.;
+            fem::kinematics::KinematicQuantity<1,2> y; y.value<<20.;
+            y.jacobian<<5.,4.; y.hessian[0]<<0.,1.,1.,0.;
+            const auto z=fem::kinematics::detail::compose(y,x);
+            Vec<1> v; v<<20.; Mat<1,2> j; j<<24.,4.; Mat<2,2> H; H<<18.,4.,4.,0.;
+            check(z.value,v);check(z.jacobian,j);check(z.hessian[0],H);
+        }
+        constexpr std::array<Path,4> paths{evaluate_reference,evaluate_reference_cached,evaluate_quantity_tying,evaluate_quantity_combined};
+        constexpr std::array names{"eigen_quadratic","eigen_cached","quantity_tying","quantity_combined"};
+        constexpr int variants=paths.size();
+        for (const auto& c:cases) {
+            Result a,b; evaluate_reference(c,c.q,a); evaluate_reference_cached(c,c.q,b);
+            for (int ip=0;ip<4;++ip) { check(a.E[ip],b.E[ip]); check(a.B[ip],b.B[ip]); }
+            check(a.f,b.f); check(a.K,b.K);
+            if (std::abs(a.energy-b.energy)>1e-10) throw std::runtime_error("cached reference energy mismatch");
+        }
+        std::cout<<"PASS eigen_cached vs original reference\n";
+        for (int k=2;k<variants;++k) {
+            double ce=0.,cb=0.,cp=0.,cf=0.,ck=0.,cdf=0.,cdk=0.,cdh=0.;
+            for (const auto& c:cases) {
+                Result a,b,plus,minus; evaluate_reference(c,c.q,a);
+                std::array<KinematicQuantity<8,24>,4> trace;
+                if (k==2) evaluate_quantities<false>(c,c.q,b,&trace);
+                else evaluate_quantities<true>(c,c.q,b,&trace);
+                for(int ip=0;ip<4;++ip) {
+                    ce=std::max(ce,check(a.E[ip],b.E[ip]));cb=std::max(cb,check(a.B[ip],b.B[ip]));
+                }
+                cf=std::max(cf,check(a.f,b.f));ck=std::max(ck,check(a.K,b.K));
+                const double err=std::abs(a.energy-b.energy);
+                if(!std::isfinite(b.energy)||err>1e-10*(1.+std::abs(a.energy))) throw std::runtime_error("energy mismatch");
+                cp=std::max(cp,err);
+                V24 v;for(int i=0;i<24;++i)v(i)=std::sin(0.7*i+0.4);v.normalize();
+                constexpr double h=1e-6;
+                paths[k](c,c.q+h*v,plus);paths[k](c,c.q-h*v,minus);
+                cdf=std::max(cdf,std::abs((plus.energy-minus.energy)/(2*h)-b.f.dot(v))/(1.+std::abs(b.f.dot(v))));
+                cdk=std::max(cdk,((plus.f-minus.f)/(2*h)-b.K*v).norm()/(1.+(b.K*v).norm()));
+                for(int ip=0;ip<4;++ip) for(int j=0;j<8;++j) {
+                    const V24 Hv=trace[ip].hessian[j]*v;
+                    const V24 fd=((plus.B[ip].row(j)-minus.B[ip].row(j))/(2*h)).transpose();
+                    cdh=std::max(cdh,(fd-Hv).norm()/(1.+Hv.norm()));
+                    check(trace[ip].hessian[j],trace[ip].hessian[j].transpose());
+                }
+            }
+            if(!(cdf<2e-7 && cdk<2e-7 && cdh<2e-7)) throw std::runtime_error("directional derivative mismatch");
+            std::cout<<"PASS "<<names[k]<<" E/B/energy/force/K max abs: "<<ce<<" "<<cb<<" "<<cp<<" "<<cf<<" "<<ck
+                     <<"\nPASS "<<names[k]<<" energy gradient="<<cdf<<" force tangent="<<cdk<<" strain Hessian="<<cdh<<"\n";
+        }
+        if(!n)return 0;
+        std::array<std::array<double,repeats>,variants> times{};
+        for(int r=0;r<repeats;++r){
+            std::array<double,variants> sums{};
+            for(int j=0;j<variants;++j){int k=(r+j)%variants;auto [time,sum]=measure(paths[k],cases,n);times[k][r]=time;sums[k]=sum;
+                std::cout<<std::fixed<<std::setprecision(2)<<"round="<<r+1<<" "<<names[k]<<" ns/element="<<time<<" ns/ip="<<time/4<<" checksum="<<std::setprecision(12)<<sum<<"\n";
+            }
+            for(int k=1;k<variants;++k) if(!std::isfinite(sums[0])||!std::isfinite(sums[k])||std::abs(sums[0]-sums[k])>1e-9*(1.+std::abs(sums[0]))) throw std::runtime_error("checksum mismatch");
+        }
+        for(int k=0;k<variants;++k){std::sort(times[k].begin(),times[k].end());std::cout<<names[k]<<" median ns/element="<<times[k][repeats/2]<<"\n";}
+    } catch (const std::exception& e) {std::cerr<<e.what()<<"\n";return 1;}
+}
+#else
 int main(int argc,char** argv){
     using namespace shell_potential;
     try{
@@ -410,3 +523,5 @@ int main(int argc,char** argv){
         for(int p=0;p<variants;++p){std::sort(times[p].begin(),times[p].end());std::cout<<names[p]<<" median ns/element="<<times[p][repeats/2]<<"\n";}
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }
+
+#endif
