@@ -1,0 +1,36 @@
+PASS master vs quantities E/B/force/K max abs: 4.16334e-16 2.77556e-16 1.33227e-15 2.66454e-15
+PASS native force directional tangent=3.56793e-10
+MITC4FRT master numerical kernel vs KinematicQuantity FP64 single thread
+elements=20000 cases=16 IP/element=4 tying=4 repeats=7
+round=1 master_frt_numeric ns/element=50561.85 checksum=-3242.101979774260
+round=1 quantity_tying ns/element=33092.18 checksum=-3242.101979774260
+round=1 quantity_combined ns/element=29607.09 checksum=-3242.101979774260
+round=1 eigen_cached ns/element=30252.02 checksum=-3242.101979774261
+round=2 quantity_tying ns/element=29019.45 checksum=-3242.101979774260
+round=2 quantity_combined ns/element=33240.00 checksum=-3242.101979774260
+round=2 eigen_cached ns/element=28075.54 checksum=-3242.101979774261
+round=2 master_frt_numeric ns/element=38339.70 checksum=-3242.101979774260
+round=3 quantity_combined ns/element=28288.26 checksum=-3242.101979774260
+round=3 eigen_cached ns/element=27957.32 checksum=-3242.101979774261
+round=3 master_frt_numeric ns/element=38102.18 checksum=-3242.101979774260
+round=3 quantity_tying ns/element=25598.46 checksum=-3242.101979774260
+round=4 eigen_cached ns/element=24223.01 checksum=-3242.101979774261
+round=4 master_frt_numeric ns/element=41796.61 checksum=-3242.101979774260
+round=4 quantity_tying ns/element=28859.96 checksum=-3242.101979774260
+round=4 quantity_combined ns/element=24760.43 checksum=-3242.101979774260
+round=5 master_frt_numeric ns/element=45752.23 checksum=-3242.101979774260
+round=5 quantity_tying ns/element=26975.15 checksum=-3242.101979774260
+round=5 quantity_combined ns/element=24161.07 checksum=-3242.101979774260
+round=5 eigen_cached ns/element=26129.17 checksum=-3242.101979774261
+round=6 quantity_tying ns/element=26487.17 checksum=-3242.101979774260
+round=6 quantity_combined ns/element=24160.23 checksum=-3242.101979774260
+round=6 eigen_cached ns/element=28920.76 checksum=-3242.101979774261
+round=6 master_frt_numeric ns/element=47864.86 checksum=-3242.101979774260
+round=7 quantity_combined ns/element=26415.77 checksum=-3242.101979774260
+round=7 eigen_cached ns/element=27107.03 checksum=-3242.101979774261
+round=7 master_frt_numeric ns/element=60975.05 checksum=-3242.101979774260
+round=7 quantity_tying ns/element=25715.02 checksum=-3242.101979774260
+master_frt_numeric median ns/element=45752.226049999997
+quantity_tying median ns/element=26975.146199999999
+quantity_combined median ns/element=26415.766650000001
+eigen_cached median ns/element=27957.322550000001
