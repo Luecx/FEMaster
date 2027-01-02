@@ -1,13 +1,47 @@
+/**
+ * @file strain_hencky.cpp
+ * @brief Implements the spectral matrix exponential of Hencky strain.
+ *
+ * The eigendecomposition is kept out of the headers. It has no derivatives with
+ * respect to inputs and is therefore instantiated for the value-only form.
+ *
+ * @see strain_hencky.h
+ * @see strain_hencky.inl
+ *
+ * @author Finn Eggers
+ * @date 11.12.2026
+ */
+
 #include "strain_hencky.h"
+
 #include "../../core/logging.h"
+#include "../kinematics/cauchy_green_right.h"
+
 #include <Eigen/Eigenvalues>
 
-namespace fem::detail {
+#include <cmath>
 
-Mat3 hencky_metric(const Mat3& tensor) {
+namespace fem::continuum {
+
+/**
+ * @brief Recovers the material metric from Hencky strain.
+ *
+ * From H = 0.5 * ln(C) follows C = exp(2 H), the exact inverse of
+ * `RightCauchyGreen::hencky()`. H is symmetric, so the matrix exponential is
+ * evaluated spectrally with the principal logarithmic strains h_i = ln(lambda_i):
+ *
+ *     H = Q diag(h_i) Q^T    =>    C = Q diag(exp(2 h_i)) Q^T = Q diag(lambda_i^2) Q^T.
+ *
+ * Unlike Green-Lagrange strain, every finite H is admissible: exp(2 h_i) > 0
+ * always yields a symmetric positive-definite metric.
+ *
+ * @return Material metric C in the same reference basis as the strain.
+ */
+template<int N, int Order>
+RightCauchyGreen<N, Order> HenckyStrain<N, Order>::right_cauchy_green() const requires(N == 0 && Order == 0) {
     // Decompose the symmetric logarithmic strain into principal values h_i and
     // orthonormal principal directions Q
-    Eigen::SelfAdjointEigenSolver<Mat3> solver(tensor);
+    Eigen::SelfAdjointEigenSolver<Mat3> solver(this->value);
     logging::error(solver.info() == Eigen::Success,
         "HenckyStrain: eigendecomposition failed during metric reconstruction");
 
@@ -28,7 +62,10 @@ Mat3 hencky_metric(const Mat3& tensor) {
     // The reconstruction is symmetric analytically; average out round-off
     metric = Precision(0.5) * (metric + metric.transpose());
 
-    return metric;
+    return RightCauchyGreen<N, Order>(metric);
 }
 
-} // namespace fem::detail
+// Only the value-only form exists, so it is instantiated once here
+template RightCauchyGreen<> HenckyStrain<>::right_cauchy_green() const;
+
+} // namespace fem::continuum

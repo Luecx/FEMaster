@@ -113,7 +113,7 @@ ABDShellSection::ABDShellSection(
 void ABDShellSection::evaluate(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
-    const ShellGeneralizedStrain<>& strain_shell,
+    const ShellGeneralizedStrain& strain_shell,
     model::ConstFieldView         old_material_state,
     model::FieldView              new_material_state,
     ShellStressResultants&        resultants_shell,
@@ -140,18 +140,18 @@ void ABDShellSection::evaluate(
         * section_basis_global.template block<3, 2>(0, 0);
 
     const Mat8 strain_shell_to_section =
-        ShellGeneralizedStrain<>::transformation(section_axes_in_shell);
+        ShellGeneralizedStrain::transformation(section_axes_in_shell);
 
-    const ShellGeneralizedStrain<> strain_section(
+    const ShellGeneralizedStrain strain_section(
         strain_shell_to_section * strain_shell.values()
     );
 
     // Assemble the complete eight-by-eight generalized tangent in the section
     // basis from the prescribed membrane-bending and shear blocks.
     const Index membrane_row = static_cast<Index>(ShellStressResultants::Component::NXX);
-    const Index membrane_col = static_cast<Index>(ShellGeneralizedStrain<>::Component::EpsilonXX);
+    const Index membrane_col = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonXX);
     const Index shear_row    = static_cast<Index>(ShellStressResultants::Component::QX);
-    const Index shear_col    = static_cast<Index>(ShellGeneralizedStrain<>::Component::GammaXZ);
+    const Index shear_col    = static_cast<Index>(ShellGeneralizedStrain::Component::GammaXZ);
 
     Mat8 tangent_section = Mat8::Zero();
     tangent_section.template block<6, 6>(membrane_row, membrane_col) = abd_;
@@ -196,8 +196,8 @@ void ABDShellSection::evaluate(
 CauchyStress ABDShellSection::recover_stress(
     const Vec3&                   position_reference,
     const Mat3&                   shell_basis_global,
-    const ShellGeneralizedStrain<>& strain_base,
-    const ShellGeneralizedStrain<>& strain_increment,
+    const ShellGeneralizedStrain& strain_base,
+    const ShellGeneralizedStrain& strain_increment,
     model::ConstFieldView         old_material_state,
     Precision                     z,
     const Mat3&                   deformation_gradient_base,
@@ -214,13 +214,13 @@ CauchyStress ABDShellSection::recover_stress(
         shell_basis_global.template block<3, 2>(0, 0).transpose()
         * recovery_basis_global.template block<3, 2>(0, 0);
 
-    const ShellGeneralizedStrain<> base_recovery      = strain_base.transformed(recovery_axes_in_shell);
-    const ShellGeneralizedStrain<> increment_recovery = strain_increment.transformed(recovery_axes_in_shell);
+    const ShellGeneralizedStrain base_recovery      = strain_base.transformed(recovery_axes_in_shell);
+    const ShellGeneralizedStrain increment_recovery = strain_increment.transformed(recovery_axes_in_shell);
 
     const Index membrane_row = static_cast<Index>(ShellStressResultants::Component::NXX);
-    const Index membrane_col = static_cast<Index>(ShellGeneralizedStrain<>::Component::EpsilonXX);
+    const Index membrane_col = static_cast<Index>(ShellGeneralizedStrain::Component::EpsilonXX);
     const Index shear_row    = static_cast<Index>(ShellStressResultants::Component::QX);
-    const Index shear_col    = static_cast<Index>(ShellGeneralizedStrain<>::Component::GammaXZ);
+    const Index shear_col    = static_cast<Index>(ShellGeneralizedStrain::Component::GammaXZ);
 
     Mat8 tangent_recovery = Mat8::Zero();
     tangent_recovery.template block<6, 6>(membrane_row, membrane_col) = abd_;
@@ -252,7 +252,7 @@ CauchyStress ABDShellSection::recover_stress(
     const PK2Stress stress_base_global      = stress_at_thickness(resultants_base).transformed(recovery_basis_global, Mat3::Identity());
     const PK2Stress stress_increment_global = stress_at_thickness(resultants_increment).transformed(recovery_basis_global, Mat3::Identity());
 
-    const DeformationGradient<> deformation_base(deformation_gradient_base);
+    const DeformationGradient deformation_base(deformation_gradient_base);
     const Precision           J0 = deformation_base.jacobian();
     logging::error(J0 > Precision(0) && std::isfinite(J0),
         "ABDShellSection: invalid base deformation gradient during stress linearization, J = ", J0);

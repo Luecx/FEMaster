@@ -82,7 +82,7 @@ NeoHookeElasticity::NeoHookeElasticity(Precision c10_in, Precision d1_in)
  * @param tangent Optional consistent derivative `dS/dE`.
  */
 void NeoHookeElasticity::evaluate_impl(
-    const GreenLagrangeStrain<>& strain,
+    const GreenLagrangeStrain& strain,
     const Precision* old_state,
     Precision* new_state,
     PK2Stress& stress,
@@ -92,7 +92,7 @@ void NeoHookeElasticity::evaluate_impl(
     (void) new_state;
 
     // Convert the work-conjugate Green-Lagrange strain to its metric tensor.
-    const RightCauchyGreen<> C = strain.right_cauchy_green();
+    const RightCauchyGreen C = strain.right_cauchy_green();
 
     evaluate_full(C, stress, tangent);
 }
@@ -118,7 +118,7 @@ void NeoHookeElasticity::evaluate_impl(
  * @param stress Second Piola-Kirchhoff stress in the material basis.
  * @param tangent Optional consistent material tangent `dS/dE`.
  */
-void NeoHookeElasticity::evaluate_full(const RightCauchyGreen<>& C,
+void NeoHookeElasticity::evaluate_full(const RightCauchyGreen& C,
                                        PK2Stress&              stress,
                                        Mat6*                   tangent) const {
     // Validate the metric before inversion and square-root evaluation.

@@ -14,6 +14,10 @@
 
 namespace fem {
 
+// Starts from zero resultants.
+BeamStressResultants::BeamStressResultants()
+    : Quantity(Vec6::Zero()) {}
+
 // Stores the six resultants in the order defined by Component.
 BeamStressResultants::BeamStressResultants(const Vec6& values)
     : Quantity(values) {}

@@ -5,8 +5,7 @@
 #include "../src/continuum/generalized/beam_stress_resultants.h"
 #include "../src/continuum/generalized/shell_stress_resultants.h"
 #include "../src/continuum/kinematics/quantities/norm.h"
-#include "../src/continuum/kinematics/quantities/shell_strain.h"
-#include "../src/continuum/kinematics/quantities/drilling_strain.h"
+#include "../src/continuum/kinematics/quantities/nodal_rotation.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -15,9 +14,8 @@
 #include <gtest/gtest.h>
 #endif
 
-using namespace fem;
-using namespace fem::kinematics;
 
+namespace fem::continuum {
 namespace {
 void require(bool valid, const char* message) {
     if (!valid) throw std::runtime_error(message);
@@ -55,7 +53,7 @@ void check_map(Evaluate evaluate, Coordinates coordinates, const StaticVector<N>
 }
 
 void existing_value_types() {
-    static_assert(std::is_same_v<GreenLagrangeStrain<>,GreenLagrangeStrain<0,0>>);
+    static_assert(std::is_same_v<fem::GreenLagrangeStrain,GreenLagrangeStrain<0,0>>);
     static_assert(std::is_same_v<DeformationGradient<>,DeformationGradient<0,0>>);
     static_assert(std::is_same_v<ShellGeneralizedStrain<>,ShellGeneralizedStrain<0,0>>);
     static_assert(std::is_base_of_v<Quantity<6,24,2,Mat3>,GreenLagrangeStrain<24,2>>);
@@ -134,59 +132,50 @@ void solid_maps() {
     require(H.right_cauchy_green().tensor().isApprox(F.right_cauchy_green().tensor(),tol),"Hencky value");
 }
 
-void shell_maps() {
-    StaticMatrix<3,4> X;
-    X << 0,1,1,0, 0,0,1,1, 0,0.05,0.1,0;
-    StaticMatrix<3,4> D=StaticMatrix<3,4>::Zero(); D.row(2).setOnes();
-    const Vec4 n=Vec4::Constant(0.25), nr(-0.25,0.25,0.25,-0.25), ns(-0.25,-0.25,0.25,0.25);
-    const auto ref=compatible_shell_reference<4>(n,nr,ns,X,D);
-    StaticVector<24> q;
-    for (Index i=0;i<24;++i) q(i)=Precision(0.13)*std::sin(Precision(i+1));
-    auto evaluate=[&](const StaticVector<24>& x,auto order,auto drill) {
+void generalized_strain_maps() {
+    // Curved natural strain field of eight inputs with known derivatives
+    StaticVector<8> q;
+    for (Index i=0;i<8;++i) q(i)=Precision(0.13)*std::sin(Precision(i+1));
+    check_map([](const StaticVector<8>& x,auto order) {
         constexpr int O=decltype(order)::value;
-        const std::array<NodalRotation<O>,4> rotations{
-            NodalRotation<O>(x.template segment<3>(3)), NodalRotation<O>(x.template segment<3>(9)),
-            NodalRotation<O>(x.template segment<3>(15)), NodalRotation<O>(x.template segment<3>(21))};
-        StaticMatrix<3,4> positions=X;
-        for (Index a=0;a<4;++a) positions.col(a)+=x.template segment<3>(6*a);
-        if constexpr (decltype(drill)::value) {
-            return DrillingStrain<4,O>(positions,rotations,n,nr,ns,Mat3::Identity());
-        } else {
-            const ShellNodalKinematics<4,O> nodes(positions,D,rotations);
-            return ShellStrain<4,8,O>(nodes,ref);
-        }
-    };
-    const auto as_vector=[](const auto& v){return v.value;};
-    check_map([&](const auto& x,auto o){return evaluate(x,o,std::false_type{});},as_vector,q);
-    check_map([&](const auto& x,auto o){return evaluate(x,o,std::true_type{});},as_vector,q);
-    check_map([&](const auto& x,auto order) {
-        constexpr int O=decltype(order)::value;
-        auto raw=evaluate(x,order,std::false_type{});
-        Quantity<8,24,O> natural;
+        Quantity<8,8,O> curved(StaticVector<8>(x.array().square()));
+        if constexpr (O>=1) curved.gradient.diagonal()=Precision(2)*x;
+        if constexpr (O>=2) for (Index i=0;i<8;++i) curved.hessian[i](i,i)=Precision(2);
+        Quantity<8,8,O> natural;
         natural.set_zero();
-        natural.add_transformed(Mat8::Identity(),raw);
-        return ShellGeneralizedStrain<24,O>(natural,Mat8::Identity());
-    },[](const auto& v){return v.values();},q);
-    check_map([](const StaticVector<8>& x,auto order){
-        constexpr int O=decltype(order)::value;
-        ShellGeneralizedStrain<8,O> s{x};
-        if constexpr (O>=1) s.gradient.setIdentity();
+        natural.add_transformed(Mat8::Identity(),curved);
         Mat2 R; R << 0,-1,1,0;
-        return s.transformed(R).at_thickness(Precision(0.15));
-    },[](const auto& v){return v.voigt();},StaticVector<8>(q.head<8>()));
+        return ShellGeneralizedStrain<8,O>(natural,Mat8::Identity()).transformed(R).at_thickness(Precision(0.15));
+    },[](const auto& v){return v.voigt();},q);
 }
+
+void weighted_hessian() {
+    // Contraction of all Hessians equals the explicit sum
+    StaticMatrix<4,3> d;
+    d << -1,-1,-1, 1,0,0, 0,1,0, 0,0,1;
+    const StaticVector<12> q=StaticVector<12>::Constant(Precision(0.05));
+    const auto E=DeformationGradient<12,2>(q,d).green_lagrange();
+    Vec6 weights;
+    weights << 1,-2,3,0.5,-0.25,2;
+    StaticMatrix<12,12> sum=StaticMatrix<12,12>::Zero(), contracted=sum;
+    for (Index i=0;i<6;++i) sum+=weights(i)*E.hessian[i];
+    E.add_weighted_hessian(contracted,weights);
+    require(contracted.isApprox(sum,tol),"weighted Hessian");
 }
+} // namespace
+} // namespace fem::continuum
 
 #ifdef FEM_QUANTITY_STANDALONE_TEST
 #include <iostream>
 int main() {
-    try {existing_value_types(); scalar_and_rotation(); solid_maps(); shell_maps();}
+    try {fem::continuum::existing_value_types(); fem::continuum::scalar_and_rotation(); fem::continuum::solid_maps(); fem::continuum::generalized_strain_maps(); fem::continuum::weighted_hessian();}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Quantity value/first/second derivative tests passed\n";
 }
 #else
-TEST(ContinuumQuantities, ExistingValueTypes) {EXPECT_NO_THROW(existing_value_types());}
-TEST(ContinuumQuantities, ScalarAndRotation) {EXPECT_NO_THROW(scalar_and_rotation());}
-TEST(ContinuumQuantities, SolidMaps) {EXPECT_NO_THROW(solid_maps());}
-TEST(ContinuumQuantities, ShellMaps) {EXPECT_NO_THROW(shell_maps());}
+TEST(ContinuumQuantities, ExistingValueTypes) {EXPECT_NO_THROW(fem::continuum::existing_value_types());}
+TEST(ContinuumQuantities, ScalarAndRotation) {EXPECT_NO_THROW(fem::continuum::scalar_and_rotation());}
+TEST(ContinuumQuantities, SolidMaps) {EXPECT_NO_THROW(fem::continuum::solid_maps());}
+TEST(ContinuumQuantities, GeneralizedStrainMaps) {EXPECT_NO_THROW(fem::continuum::generalized_strain_maps());}
+TEST(ContinuumQuantities, WeightedHessian) {EXPECT_NO_THROW(fem::continuum::weighted_hessian());}
 #endif

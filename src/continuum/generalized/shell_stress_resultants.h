@@ -16,9 +16,8 @@
  */
 
 #pragma once
-#include "../quantity.h"
 
-#include "../../core/types_eig.h"
+#include "../quantity.h"
 
 namespace fem {
 
@@ -34,7 +33,7 @@ struct PK2Stress;
  * matching stress factor of the section tangent. The type also stores
  * resultant increments.
  */
-struct ShellStressResultants : Quantity<8> {
+struct ShellStressResultants : continuum::Quantity<8> {
     // Component order used by the internal eight-entry vector
     enum class Component : Index {
         NXX = 0,
@@ -48,7 +47,7 @@ struct ShellStressResultants : Quantity<8> {
     };
 
     // Constructs zero shell stress resultants
-    ShellStressResultants() : Quantity(Vec8::Zero()) {}
+    ShellStressResultants();
 
     // Constructs resultants in the documented eight-component order
     explicit ShellStressResultants(const Vec8& values);
@@ -85,7 +84,6 @@ struct ShellStressResultants : Quantity<8> {
     // Returns all generalized resultants by constant or mutable access
     [[nodiscard]] const Vec8& values() const;
     [[nodiscard]] Vec8&       values();
-
 };
 
 } // namespace fem

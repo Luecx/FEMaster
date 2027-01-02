@@ -146,7 +146,7 @@ struct GEBT : BeamElement<N> {
     ) override;
 
 private:
-    using Strains    = std::vector<BeamGeneralizedStrain<>>;
+    using Strains    = std::vector<BeamGeneralizedStrain>;
     using Resultants = std::vector<BeamStressResultants>;
 
     // Interpolation data at one integration point of the reference configuration
@@ -227,7 +227,7 @@ private:
 
     // Section response
     Mat6                  constitutive_matrix();
-    BeamGeneralizedStrain<> thermal_strain     (const ReferencePoint& point, const Field* temperature);
+    BeamGeneralizedStrain thermal_strain     (const ReferencePoint& point, const Field* temperature);
     Resultants            section_resultants (const Kinematics& state, const Field* temperature);
     Vec3                  shear_point_offset ();
     Resultants            continue_resultants(

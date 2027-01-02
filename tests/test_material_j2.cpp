@@ -51,7 +51,7 @@ TEST(Material_J2, EvaluationAlwaysStartsFromCommittedState) {
     // A sufficiently large deviatoric strain drives the material into plasticity.
     Vec6 strain_values = Vec6::Zero();
     strain_values(0) = Precision(0.01);
-    const GreenLagrangeStrain<> strain(strain_values);
+    const GreenLagrangeStrain strain(strain_values);
 
     std::vector<Precision> trial_a(committed.size());
     std::vector<Precision> trial_b(committed.size());
@@ -105,7 +105,7 @@ TEST(Material_J2, NearIncompressibleYieldCheckUsesDeviatoricScale) {
 
     PK2Stress stress;
     j2.evaluate_volume(
-        GreenLagrangeStrain<>(strain_values),
+        GreenLagrangeStrain(strain_values),
         committed.data(),
         trial.data(),
         stress,
@@ -142,7 +142,7 @@ TEST(Material_J2, FiniteStrainPlasticTableUsesCauchyYieldStress) {
 
     PK2Stress stress;
     j2.evaluate_volume(
-        GreenLagrangeStrain<>(strain_values),
+        GreenLagrangeStrain(strain_values),
         committed.data(),
         trial.data(),
         stress,
@@ -172,7 +172,7 @@ TEST(Material_J2, FiniteStrainTangentIsSymmetricApproximationOfReturnMap) {
     PK2Stress preload_stress;
     Mat6 preload_tangent;
     j2.evaluate_volume(
-        GreenLagrangeStrain<>(preload_values),
+        GreenLagrangeStrain(preload_values),
         initial.data(),
         committed.data(),
         preload_stress,
@@ -190,7 +190,7 @@ TEST(Material_J2, FiniteStrainTangentIsSymmetricApproximationOfReturnMap) {
     PK2Stress stress;
     Mat6 tangent;
     j2.evaluate_volume(
-        GreenLagrangeStrain<>(strain_values),
+        GreenLagrangeStrain(strain_values),
         committed.data(),
         nullptr,
         stress,
@@ -211,14 +211,14 @@ TEST(Material_J2, FiniteStrainTangentIsSymmetricApproximationOfReturnMap) {
         PK2Stress stress_plus;
         PK2Stress stress_minus;
         j2.evaluate_volume(
-            GreenLagrangeStrain<>(plus),
+            GreenLagrangeStrain(plus),
             committed.data(),
             nullptr,
             stress_plus,
             nullptr
         );
         j2.evaluate_volume(
-            GreenLagrangeStrain<>(minus),
+            GreenLagrangeStrain(minus),
             committed.data(),
             nullptr,
             stress_minus,
@@ -252,7 +252,7 @@ TEST(Material_J2, FiniteAxialTangentRemainsConsistentWithReducedStress) {
 
     // Uniaxial strain states prescribe only E_xx; the reduction solves the rest
     const auto axial_strain = [](Precision value) {
-        return GreenLagrangeStrain<>(Vec6(value * Vec6::Unit(0)));
+        return GreenLagrangeStrain(Vec6(value * Vec6::Unit(0)));
     };
 
     PK2Stress preload_stress;

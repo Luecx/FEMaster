@@ -159,7 +159,7 @@ Precision QSPT::effective_shear_modulus() {
     shell_basis.col(1) = e2;
     shell_basis.col(2) = e3;
 
-    ShellGeneralizedStrain<> zero_strain;
+    ShellGeneralizedStrain zero_strain;
     ShellStressResultants  zero_resultants;
     Mat8                   tangent;
 

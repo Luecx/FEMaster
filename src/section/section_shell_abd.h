@@ -60,7 +60,7 @@ struct ABDShellSection : ShellSection {
     void evaluate(
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
-        const ShellGeneralizedStrain<>& strain_shell,
+        const ShellGeneralizedStrain& strain_shell,
         model::ConstFieldView         old_material_state,
         model::FieldView              new_material_state,
         ShellStressResultants&        resultants_shell,
@@ -72,8 +72,8 @@ struct ABDShellSection : ShellSection {
     [[nodiscard]] CauchyStress       recover_stress(
         const Vec3&                   position_reference,
         const Mat3&                   shell_basis_global,
-        const ShellGeneralizedStrain<>& strain_base,
-        const ShellGeneralizedStrain<>& strain_increment,
+        const ShellGeneralizedStrain& strain_base,
+        const ShellGeneralizedStrain& strain_increment,
         model::ConstFieldView         old_material_state,
         Precision                     z,
         const Mat3&                   deformation_gradient_base,

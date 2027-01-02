@@ -26,8 +26,6 @@
 #pragma once
 
 #include "../quantity.h"
-#include "../../core/types_eig.h"
-#include "../../core/types_num.h"
 #include "../../cos/coordinate_system.h"
 
 namespace fem {
@@ -43,7 +41,7 @@ namespace fem {
  * non-symmetric tensor and hides the symmetric-only accessors. Default
  * construction gives the zero stress; the type owns no material history.
  */
-struct Stress : Quantity<9,0,0,Mat3> {
+struct Stress : continuum::Quantity<9, 0, 0, Mat3> {
     // Voigt component order using physical shear stresses
     enum class Component : Index {
         XX = 0,
@@ -55,7 +53,7 @@ struct Stress : Quantity<9,0,0,Mat3> {
     };
 
     // Constructs a zero stress
-    Stress() : Quantity(Mat3::Zero()) {}
+    Stress();
 
     // Constructs from [xx, yy, zz, yz, xz, xy]
     explicit Stress(const Vec6& voigt);
@@ -82,7 +80,6 @@ struct Stress : Quantity<9,0,0,Mat3> {
     // Builds the physical-shear Voigt transformation matrix for tangents
     static Mat6 get_transformation_matrix(const cos::Basis& from_basis,
                                           const cos::Basis& to_basis);
-
 };
 
 } // namespace fem

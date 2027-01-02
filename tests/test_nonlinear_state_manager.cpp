@@ -21,7 +21,7 @@ using namespace fem;
 
 struct StatefulElasticity final : material::Elasticity {
     void evaluate_impl(
-        const GreenLagrangeStrain<>&,
+        const GreenLagrangeStrain&,
         const Precision*,
         Precision*,
         PK2Stress&,

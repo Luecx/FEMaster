@@ -61,7 +61,7 @@ PK2Stress PK2Stress::transformed(const cos::Basis& from_basis,
  * @param deformation_gradient Deformation gradient F of the current state.
  * @return True stress in the current configuration.
  */
-CauchyStress PK2Stress::to_cauchy(const DeformationGradient<>& deformation_gradient) const {
+CauchyStress PK2Stress::to_cauchy(const DeformationGradient& deformation_gradient) const {
     const Mat3&     F           = deformation_gradient.tensor();
     const Precision determinant = deformation_gradient.jacobian();
 
@@ -94,7 +94,7 @@ CauchyStress PK2Stress::to_cauchy(const DeformationGradient<>& deformation_gradi
  * @param stress_increment PK2 stress increment dS in the same basis as this stress, typically D dE.
  * @return Cauchy stress increment d sigma in the current configuration.
  */
-CauchyStress PK2Stress::cauchy_increment(const DeformationGradient<>& deformation_gradient,
+CauchyStress PK2Stress::cauchy_increment(const DeformationGradient& deformation_gradient,
                                          const Mat3&                deformation_increment,
                                          const PK2Stress&           stress_increment) const {
     const Mat3&     F           = deformation_gradient.tensor();
@@ -131,7 +131,7 @@ CauchyStress PK2Stress::cauchy_increment(const DeformationGradient<>& deformatio
  * @param deformation_gradient Deformation gradient F of the current state.
  * @return Kirchhoff stress in the current configuration.
  */
-KirchhoffStress PK2Stress::to_kirchhoff(const DeformationGradient<>& deformation_gradient) const {
+KirchhoffStress PK2Stress::to_kirchhoff(const DeformationGradient& deformation_gradient) const {
     const Mat3& F = deformation_gradient.tensor();
 
     // Push both indices forward, tau_ij = F_iK S_KL F_jL
@@ -154,7 +154,7 @@ KirchhoffStress PK2Stress::to_kirchhoff(const DeformationGradient<>& deformation
  * @param right_cauchy_green Metric C of the configuration in which the stress is defined (Ce for the intermediate configuration).
  * @return Mandel stress of the same configuration.
  */
-MandelStress PK2Stress::to_mandel(const RightCauchyGreen<>& right_cauchy_green) const {
+MandelStress PK2Stress::to_mandel(const RightCauchyGreen& right_cauchy_green) const {
     // Contract the metric with the stress, M_IJ = C_IK S_KJ
     return MandelStress(Mat3(right_cauchy_green.tensor() * value));
 }
@@ -175,7 +175,7 @@ MandelStress PK2Stress::to_mandel(const RightCauchyGreen<>& right_cauchy_green) 
  * @param deformation_gradient Deformation gradient F of the current state.
  * @return PK2 stress in the reference configuration of F.
  */
-PK2Stress PK2Stress::pull_back(const DeformationGradient<>& deformation_gradient) const {
+PK2Stress PK2Stress::pull_back(const DeformationGradient& deformation_gradient) const {
     const Mat3 F_inverse = deformation_gradient.inverse();
 
     // Pull both indices back, S0_IJ = F^-1_Ik S_kl F^-1_Jl

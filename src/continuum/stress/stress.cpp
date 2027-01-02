@@ -17,6 +17,10 @@
 
 namespace fem {
 
+// Starts from the stress-free state.
+Stress::Stress()
+    : Quantity(Mat3::Zero()) {}
+
 /**
  * @brief Builds the symmetric tensor from a physical-shear Voigt vector.
  *
@@ -31,8 +35,8 @@ namespace fem {
  */
 Stress::Stress(const Vec6& voigt) {
     value << voigt(0), voigt(5), voigt(4),
-               voigt(5), voigt(1), voigt(3),
-               voigt(4), voigt(3), voigt(2);
+             voigt(5), voigt(1), voigt(3),
+             voigt(4), voigt(3), voigt(2);
 }
 
 /**
@@ -74,13 +78,14 @@ Precision Stress::operator[](Component component) const {
  * @param value Physical stress component.
  */
 void Stress::set(Component component, Precision value) {
+    Mat3& tensor = this->value;
     switch (component) {
-        case Component::XX: this->value(0, 0) = value;                        break;
-        case Component::YY: this->value(1, 1) = value;                        break;
-        case Component::ZZ: this->value(2, 2) = value;                        break;
-        case Component::YZ: this->value(1, 2) = value; this->value(2, 1) = value; break;
-        case Component::XZ: this->value(0, 2) = value; this->value(2, 0) = value; break;
-        case Component::XY: this->value(0, 1) = value; this->value(1, 0) = value; break;
+        case Component::XX: tensor(0, 0) = value;                       break;
+        case Component::YY: tensor(1, 1) = value;                       break;
+        case Component::ZZ: tensor(2, 2) = value;                       break;
+        case Component::YZ: tensor(1, 2) = value; tensor(2, 1) = value; break;
+        case Component::XZ: tensor(0, 2) = value; tensor(2, 0) = value; break;
+        case Component::XY: tensor(0, 1) = value; tensor(1, 0) = value; break;
     }
 }
 

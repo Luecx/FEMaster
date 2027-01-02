@@ -1,41 +1,45 @@
+/**
+ * @file norm.h
+ * @brief Declares the Euclidean norm of a three-vector with its derivatives.
+ *
+ * @see norm.inl
+ * @see quantity.h
+ *
+ * @author Finn Eggers
+ * @date 02.01.2027
+ */
+
 #pragma once
 
-#include "detail/compose.h"
-#include <stdexcept>
+#include "../../quantity.h"
 
-namespace fem::kinematics {
+namespace fem::continuum {
 
+/**
+ * @brief Length r = |x| of a three-vector as a function of N inputs.
+ *
+ * The derivatives are undefined at x = 0. Construction with Order >= 1 throws
+ * `std::domain_error` there; the value alone is always available.
+ *
+ * @tparam N Number of independent inputs.
+ * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessian.
+ */
 template<int N = 3, int Order = 0>
-struct Norm : Quantity<1,N,Order> {
-    using Base = Quantity<1,N,Order>;
+struct Norm : Quantity<1, N, Order> {
+    using Base = Quantity<1, N, Order>;
 
-    explicit Norm(const Vec3& x) requires(N == 3)
-        : Norm(independent(x)) {}
+    // Uses the three vector components themselves as inputs
+    explicit Norm(const Vec3& x) requires(N == 3);
+
+    // Chains the norm with a three-component quantity x(q)
+    template<class Input>
+    explicit Norm(const Input& x);
 
 private:
-    static Quantity<3,3,Order> independent(const Vec3& x) {
-        Quantity<3,3,Order> q(x);
-        if constexpr (Base::has_jacobian) q.gradient.setIdentity();
-        return q;
-    }
-
-public:
-    template<class Input>
-    explicit Norm(const Input& x) {
-        static_assert(Input::components == 3 && Input::inputs == N && Input::order == Order);
-        Quantity<1,3,Order> local;
-        const Precision r = x.value.norm();
-        local.value(0) = r;
-        if constexpr (Base::has_jacobian) {
-            if (!(r > Precision(0))) throw std::domain_error("Norm derivative at zero");
-            local.gradient = x.value.transpose() / r;
-        }
-        if constexpr (Base::has_hessian) {
-            const Vec3 direction = x.value / r;
-            local.hessian[0] = (Mat3::Identity() - direction * direction.transpose()) / r;
-        }
-        detail::compose(local,x,*this);
-    }
+    // Identity map of the three vector components
+    static Quantity<3, 3, Order> independent(const Vec3& x);
 };
 
-} // namespace fem::kinematics
+} // namespace fem::continuum
+
+#include "norm.inl"

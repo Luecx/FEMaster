@@ -43,7 +43,7 @@ void SolidElement<N>::evaluate_material(
     Precision                  r,
     Precision                  s,
     Precision                  t,
-    const GreenLagrangeStrain<>& global_strain,
+    const GreenLagrangeStrain& global_strain,
     const Precision*           old_state,
     Precision*                 new_state,
     PK2Stress&                 global_stress,
@@ -160,8 +160,8 @@ void SolidElement<N>::compute_stress_strain(
             reference_coords, point.r, point.s, point.t, det0);
         const Mat3 F = this->deformation_gradient(
             reference_coords, current_coords, point.r, point.s, point.t);
-        const GreenLagrangeStrain<> green =
-            DeformationGradient<>(F).green_lagrange();
+        const GreenLagrangeStrain green =
+            DeformationGradient(F).green_lagrange();
 
         const auto shape = this->shape_function(point.r, point.s, point.t);
         const Precision free_base   = shape.dot(thermal_base);
@@ -175,7 +175,7 @@ void SolidElement<N>::compute_stress_strain(
         Mat6      material_tangent;
         evaluate_material(
             point.r, point.s, point.t,
-            GreenLagrangeStrain<>(constitutive_strain_base),
+            GreenLagrangeStrain(constitutive_strain_base),
             old_state, nullptr, stress_base,
             exact_displacement ? nullptr : &material_tangent);
 
@@ -187,12 +187,12 @@ void SolidElement<N>::compute_stress_strain(
 
             evaluate_material(
                 point.r, point.s, point.t,
-                GreenLagrangeStrain<>(constitutive_strain_target),
+                GreenLagrangeStrain(constitutive_strain_target),
                 old_state, nullptr, stress_target_base, nullptr);
         }
 
         Vec6 recovered_strain = green.voigt();
-        const DeformationGradient<> deformation(F);
+        const DeformationGradient deformation(F);
         const Mat3 sigma_target = stress_target_base.to_cauchy(deformation).tensor();
         Mat3 recovered_stress   = sigma_target;
         if (!exact_displacement) {
@@ -440,8 +440,8 @@ MapMatrix SolidElement<N>::evaluate(
         // Evaluate the Green-Lagrange strain at the linearization state,
         //
         //     E0 = 1/2 (F^T F - I).
-        const GreenLagrangeStrain<> strain =
-            DeformationGradient<>(F).green_lagrange();
+        const GreenLagrangeStrain strain =
+            DeformationGradient(F).green_lagrange();
 
         const auto shape = this->shape_function(point.r, point.s, point.t);
         const Precision thermal_strain_base   = shape.dot(thermal_base);
@@ -469,7 +469,7 @@ MapMatrix SolidElement<N>::evaluate(
         Mat6            material_tangent;
         evaluate_material(
             point.r, point.s, point.t,
-            GreenLagrangeStrain<>(constitutive_strain_base),
+            GreenLagrangeStrain(constitutive_strain_base),
             old_state, new_state, stress_base,
             need_material ? &material_tangent : nullptr);
 
@@ -482,7 +482,7 @@ MapMatrix SolidElement<N>::evaluate(
 
             evaluate_material(
                 point.r, point.s, point.t,
-                GreenLagrangeStrain<>(constitutive_strain_target),
+                GreenLagrangeStrain(constitutive_strain_target),
                 old_state, nullptr, stress_target_base, nullptr);
         }
 

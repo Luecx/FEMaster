@@ -1,72 +1,96 @@
+/**
+ * @file strain.h
+ * @brief Declares the common storage of three-dimensional strain measures.
+ *
+ * `Strain` stores the symmetric strain tensor as a three-by-three matrix. The
+ * six-component Voigt vector with engineering shear strains, whose shear
+ * entries are twice the tensor components, is computed on demand and is
+ * read-only. It is work-conjugate to the physical-shear stress vector of
+ * `Stress`. The concrete strain measure is carried by the derived types
+ * `GreenLagrangeStrain` and `HenckyStrain`, mirroring how `PK2Stress` and
+ * `CauchyStress` extend `Stress`.
+ *
+ * Shell and truss material points use the same type. Their prescribed
+ * components are set by the element or section; the remaining components follow
+ * from the plane-stress or uniaxial-stress reduction of the material.
+ *
+ * With Order >= 1 the strain also carries its derivatives with respect to N
+ * independent inputs. Derivative rows always use the engineering-shear Voigt
+ * order, while the value stays the symmetric tensor.
+ *
+ * @see strain.inl
+ * @see quantity.h
+ * @see strain_green_lagrange.h
+ * @see strain_hencky.h
+ *
+ * @author Finn Eggers
+ * @date 11.12.2026
+ */
+
 #pragma once
 
+#include "../quantity.h"
 #include "../quantity_fwd.h"
-#include "../kinematics/quantities/detail/compose.h"
 #include "../../cos/coordinate_system.h"
 
-namespace fem::detail {
-Mat6 strain_transformation_matrix(const cos::Basis& from_basis, const cos::Basis& to_basis);
-}
+namespace fem::continuum {
 
-namespace fem {
-
-// The physical tensor is stored once. Independent derivative rows use
-// engineering Voigt coordinates [xx, yy, zz, 2yz, 2xz, 2xy].
+/**
+ * @brief Common tensor storage of a symmetric strain measure.
+ *
+ * The Voigt view uses [E_xx, E_yy, E_zz, 2E_yz, 2E_xz, 2E_xy]. Tensor storage,
+ * component access and orthonormal basis transformations apply equally to
+ * total strains and their increments or variations. The caller distinguishes
+ * these roles. Default construction gives zero components without history.
+ *
+ * @tparam N Number of independent inputs of the derivatives.
+ * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
+ */
 template<int N, int Order>
-struct Strain : Quantity<6,N,Order,Mat3> {
-    using Base = Quantity<6,N,Order,Mat3>;
-    enum class Component : Index {XX, YY, ZZ, GammaYZ, GammaXZ, GammaXY};
+struct Strain : Quantity<6, N, Order, Mat3> {
+    using Base = Quantity<6, N, Order, Mat3>;
 
-    Strain() : Base(Mat3::Zero()) {}
-    explicit Strain(const Vec6& v) : Base(Mat3::Zero()) {
-        this->value << v(0), Precision(0.5)*v(5), Precision(0.5)*v(4),
-                       Precision(0.5)*v(5), v(1), Precision(0.5)*v(3),
-                       Precision(0.5)*v(4), Precision(0.5)*v(3), v(2);
-    }
-    explicit Strain(const Mat3& tensor)
-        : Base(Mat3(Precision(0.5)*(tensor+tensor.transpose()))) {}
+    // Voigt component order, using engineering shear strains
+    enum class Component : Index {
+        XX      = 0,
+        YY      = 1,
+        ZZ      = 2,
+        GammaYZ = 3,
+        GammaXZ = 4,
+        GammaXY = 5
+    };
 
-    Precision operator[](Component component) const {
-        switch (component) {
-            case Component::XX: return this->value(0,0);
-            case Component::YY: return this->value(1,1);
-            case Component::ZZ: return this->value(2,2);
-            case Component::GammaYZ: return Precision(2)*this->value(1,2);
-            case Component::GammaXZ: return Precision(2)*this->value(0,2);
-            case Component::GammaXY: return Precision(2)*this->value(0,1);
-        }
-        return Precision(0);
-    }
-    void set(Component component, Precision v) {
-        const Index i=static_cast<Index>(component);
-        switch (component) {
-            case Component::XX: this->value(0,0)=v; break;
-            case Component::YY: this->value(1,1)=v; break;
-            case Component::ZZ: this->value(2,2)=v; break;
-            case Component::GammaYZ: this->value(1,2)=this->value(2,1)=Precision(0.5)*v; break;
-            case Component::GammaXZ: this->value(0,2)=this->value(2,0)=Precision(0.5)*v; break;
-            case Component::GammaXY: this->value(0,1)=this->value(1,0)=Precision(0.5)*v; break;
-            default: return;
-        }
-        // Replacing a component with a scalar prescribes a constant.
-        if constexpr (Base::has_jacobian) this->gradient.row(i).setZero();
-        if constexpr (Base::has_hessian) this->hessian[i].setZero();
-    }
-    [[nodiscard]] const Mat3& tensor() const { return this->value; }
-    [[nodiscard]] const Vec6 voigt() const {
-        const auto& t=this->value;
-        return Vec6(t(0,0),t(1,1),t(2,2),Precision(2)*t(1,2),Precision(2)*t(0,2),Precision(2)*t(0,1));
-    }
-    static Mat6 get_transformation_matrix(const cos::Basis& from_basis,const cos::Basis& to_basis) {
-        return detail::strain_transformation_matrix(from_basis,to_basis);
-    }
-    [[nodiscard]] Strain transformed(const cos::Basis& from_basis,const cos::Basis& to_basis) const {
-        const Mat3 R=to_basis.transpose()*from_basis;
-        Strain out(Mat3(R*this->value*R.transpose()));
-        if constexpr (Order>=1)
-            kinematics::detail::linear_derivatives(out,*this,get_transformation_matrix(from_basis,to_basis));
-        return out;
-    }
+    // Constructs a zero strain
+    Strain();
+
+    // Constructs from [xx, yy, zz, gamma_yz, gamma_xz, gamma_xy]
+    explicit Strain(const Vec6& voigt);
+
+    // Constructs from a strain tensor, symmetrized on construction
+    explicit Strain(const Mat3& tensor);
+
+    // Returns a named Voigt component; shear components are engineering strains
+    Precision operator[](Component component) const;
+
+    // Writes a named Voigt component into both symmetric tensor entries. The
+    // component becomes a constant, so its derivatives are set to zero.
+    void      set(Component component, Precision value);
+
+    // Returns the stored symmetric strain tensor
+    [[nodiscard]] const Mat3& tensor() const;
+
+    // Computes the read-only engineering-strain Voigt vector
+    [[nodiscard]] const Vec6  voigt()  const;
+
+    // Expresses the strain components in another orthonormal basis
+    [[nodiscard]] Strain      transformed(const cos::Basis& from_basis,
+                                          const cos::Basis& to_basis) const;
+
+    // Builds the engineering-strain Voigt transformation matrix
+    static Mat6 get_transformation_matrix(const cos::Basis& from_basis,
+                                          const cos::Basis& to_basis);
 };
 
-} // namespace fem
+} // namespace fem::continuum
+
+#include "strain.inl"

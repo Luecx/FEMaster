@@ -28,7 +28,6 @@
 #pragma once
 
 #include "../continuum/quantity_fwd.h"
-
 #include "../core/castable.h"
 #include "../core/core.h"
 
@@ -90,7 +89,7 @@ struct Elasticity : public Castable {
     // the owning section handles transformations to and from global coordinates.
     // The returned tangent is the symmetric part of the exact derivative.
     void evaluate_volume(
-        const GreenLagrangeStrain<>& strain,
+        const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
         PK2Stress& stress,
@@ -101,7 +100,7 @@ struct Elasticity : public Castable {
     // except E_zz are prescribed; E_zz of the input is the start value of the
     // reduction. The tangent is condensed, with zz row and column zero.
     void evaluate_plane_stress(
-        const GreenLagrangeStrain<>& strain,
+        const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
         PK2Stress& stress,
@@ -112,7 +111,7 @@ struct Elasticity : public Castable {
     // prescribed; all other components of the input are start values and all
     // stresses except S_xx vanish. The tangent is condensed to its xx entry.
     void evaluate_uniaxial_stress(
-        const GreenLagrangeStrain<>& strain,
+        const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
         PK2Stress& stress,
@@ -121,7 +120,7 @@ struct Elasticity : public Castable {
 
     // Exact constitutive response and derivative, before any symmetrization.
     virtual void evaluate_impl(
-        const GreenLagrangeStrain<>& strain,
+        const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
         PK2Stress& stress,
@@ -134,7 +133,7 @@ struct Elasticity : public Castable {
     // of the returned tangent are zero.
     template<int N>
     void evaluate_reduced(
-        const GreenLagrangeStrain<>& strain,
+        const GreenLagrangeStrain& strain,
         const Precision* old_state,
         Precision* new_state,
         PK2Stress& stress,

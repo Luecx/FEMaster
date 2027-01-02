@@ -979,7 +979,7 @@ TEST(Materials_Orthotropic, TransverseShellShearUsesXzThenYz) {
         12.0, 13.0, 23.0
     );
 
-    GreenLagrangeStrain<> strain;
+    GreenLagrangeStrain strain;
     PK2Stress           stress;
     Mat6                tangent;
     Precision old_state = Precision(0);
@@ -1000,7 +1000,7 @@ TEST(Materials_Lamina, OrthotropicExtensionRecoversPlaneStress) {
     material::LaminaElasticity lamina(100.0, 200.0, 0.12, 12.0, 13.0, 23.0);
     Vec6 values;
     values << 0.02, -0.01, 0.03, 0.04, -0.03, 0.01;
-    const GreenLagrangeStrain<> strain(values);
+    const GreenLagrangeStrain strain(values);
     PK2Stress stress;
     Mat6 tangent;
     Precision old_state = 0;

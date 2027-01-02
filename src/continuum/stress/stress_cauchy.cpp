@@ -54,7 +54,7 @@ CauchyStress CauchyStress::transformed(const cos::Basis& from_basis,
  * @param deformation_gradient Deformation gradient F of the current state.
  * @return Kirchhoff stress in the current configuration.
  */
-KirchhoffStress CauchyStress::to_kirchhoff(const DeformationGradient<>& deformation_gradient) const {
+KirchhoffStress CauchyStress::to_kirchhoff(const DeformationGradient& deformation_gradient) const {
     // Weight the true stress with the local volume ratio
     return KirchhoffStress(Mat3(deformation_gradient.jacobian() * value));
 }
@@ -72,7 +72,7 @@ KirchhoffStress CauchyStress::to_kirchhoff(const DeformationGradient<>& deformat
  * @param deformation_gradient Deformation gradient F of the current state.
  * @return PK2 stress in the reference configuration.
  */
-PK2Stress CauchyStress::to_pk2(const DeformationGradient<>& deformation_gradient) const {
+PK2Stress CauchyStress::to_pk2(const DeformationGradient& deformation_gradient) const {
     const Mat3      F_inverse   = deformation_gradient.inverse();
     const Precision determinant = deformation_gradient.jacobian();
 

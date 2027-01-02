@@ -14,6 +14,10 @@
 
 namespace fem {
 
+// Starts from zero resultants.
+ShellStressResultants::ShellStressResultants()
+    : Quantity(Vec8::Zero()) {}
+
 // Initialize all generalized shell forces and moments
 ShellStressResultants::ShellStressResultants(const Vec8& values)
     : Quantity(values) {}
