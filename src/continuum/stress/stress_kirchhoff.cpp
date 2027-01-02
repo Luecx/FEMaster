@@ -35,7 +35,7 @@ KirchhoffStress::KirchhoffStress(const Vec6& voigt)
  * @param tensor Kirchhoff stress tensor; its symmetric part is stored.
  */
 KirchhoffStress::KirchhoffStress(const Mat3& tensor)
-    : Stress(Mat3(Precision(0.5) * (tensor + tensor.transpose()))) {}
+    : Stress(tensor) {}
 
 // Rotates the Kirchhoff stress into another orthonormal basis, tau' = R tau R^T.
 KirchhoffStress KirchhoffStress::transformed(const cos::Basis& from_basis,
@@ -55,7 +55,7 @@ KirchhoffStress KirchhoffStress::transformed(const cos::Basis& from_basis,
  */
 CauchyStress KirchhoffStress::to_cauchy(const DeformationGradient& deformation_gradient) const {
     // Remove the volume weighting from every component
-    return CauchyStress(Mat3(tensor_ / deformation_gradient.jacobian()));
+    return CauchyStress(Mat3(this->tensor() / deformation_gradient.jacobian()));
 }
 
 /**
@@ -74,7 +74,7 @@ PK2Stress KirchhoffStress::to_pk2(const DeformationGradient& deformation_gradien
     const Mat3 F_inverse = deformation_gradient.inverse();
 
     // Pull both indices back, S_IJ = F^-1_Ik tau_kl F^-1_Jl
-    return PK2Stress(Mat3(F_inverse * tensor_ * F_inverse.transpose()));
+    return PK2Stress(Mat3(F_inverse * this->tensor() * F_inverse.transpose()));
 }
 
 /**
@@ -101,7 +101,7 @@ MandelStress KirchhoffStress::to_mandel(const DeformationGradient& elastic_defor
 
     // Pull the first index back with Fe^T and the second with Fe^-T,
     // M_IJ = Fe_kI tau_kl Fe^-1_Jl
-    return MandelStress(Mat3(Fe.transpose() * tensor_ * Fe_inverse.transpose()));
+    return MandelStress(Mat3(Fe.transpose() * this->tensor() * Fe_inverse.transpose()));
 }
 
 } // namespace fem

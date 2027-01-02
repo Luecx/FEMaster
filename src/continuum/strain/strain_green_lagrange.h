@@ -8,7 +8,7 @@
  * FEMaster. Linear analyses use the same measure; linearizing E about F = I
  * recovers the infinitesimal strain, so no separate small-strain type exists.
  *
- * @see strain_green_lagrange.cpp
+ * @see strain_green_lagrange.inl
  * @see strain.h
  *
  * @author Finn Eggers
@@ -19,9 +19,7 @@
 
 #include "strain.h"
 
-namespace fem {
-
-struct RightCauchyGreen;
+namespace fem::continuum {
 
 /**
  * @brief Symmetric Green-Lagrange strain expressed in a reference basis.
@@ -30,8 +28,14 @@ struct RightCauchyGreen;
  * engineering-shear Voigt representation of `Strain`. Nonlinear material
  * evaluation requires a total state, while its tangent maps dE to dS.
  * `PK2Stress` supplies the work-conjugate stress representation.
+ *
+ * @tparam N Number of independent inputs of the derivatives.
+ * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
  */
-struct GreenLagrangeStrain : Strain {
+template<int N, int Order>
+struct GreenLagrangeStrain : Strain<N, Order> {
+    using Base = Strain<N, Order>;
+
     // Constructs a zero Green-Lagrange strain
     GreenLagrangeStrain() = default;
 
@@ -42,15 +46,17 @@ struct GreenLagrangeStrain : Strain {
     explicit GreenLagrangeStrain(const Mat3& tensor);
 
     // Expresses the Green-Lagrange strain in another reference basis
-    [[nodiscard]] GreenLagrangeStrain transformed(const cos::Basis& from_basis,
-                                                  const cos::Basis& to_basis) const;
+    [[nodiscard]] GreenLagrangeStrain        transformed(const cos::Basis& from_basis,
+                                                         const cos::Basis& to_basis) const;
 
     // Checks whether the strain represents a locally invertible deformation,
     // i.e. whether the corresponding metric C = I + 2E is positive definite.
-    [[nodiscard]] bool is_valid() const;
+    [[nodiscard]] bool                       is_valid() const;
 
     // Returns the material metric C = I + 2 E
-    [[nodiscard]] RightCauchyGreen    right_cauchy_green() const;
+    [[nodiscard]] RightCauchyGreen<N, Order> right_cauchy_green() const;
 };
 
-} // namespace fem
+} // namespace fem::continuum
+
+#include "strain_green_lagrange.inl"

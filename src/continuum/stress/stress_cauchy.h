@@ -16,10 +16,10 @@
 #pragma once
 
 #include "stress.h"
+#include "../quantity_fwd.h"
 
 namespace fem {
 
-struct DeformationGradient;
 struct KirchhoffStress;
 struct PK2Stress;
 

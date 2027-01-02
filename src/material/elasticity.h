@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include "../continuum/quantity_fwd.h"
 #include "../core/castable.h"
 #include "../core/core.h"
 
@@ -34,7 +35,6 @@
 
 namespace fem {
 
-struct GreenLagrangeStrain;
 struct PK2Stress;
 
 namespace material {

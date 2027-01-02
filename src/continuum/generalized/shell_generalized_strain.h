@@ -15,16 +15,15 @@
  * The thickness-normal component E_zz is not part of shell kinematics; it is
  * left at zero and determined by the plane-stress reduction of the material.
  *
- * @see shell_generalized_strain.cpp
+ * @see shell_generalized_strain.inl
  */
 
 #pragma once
 
-#include "../../core/types_eig.h"
+#include "../quantity.h"
+#include "../quantity_fwd.h"
 
-namespace fem {
-
-struct GreenLagrangeStrain;
+namespace fem::continuum {
 
 /**
  * @brief Generalized strain state of a Reissner-Mindlin shell section.
@@ -38,8 +37,14 @@ struct GreenLagrangeStrain;
  * Integrated sections reconstruct the material-point strain through the
  * thickness with `at_thickness()`; `thickness_map()` provides the same linear
  * map for the section tangent. The type also stores increments or variations.
+ *
+ * @tparam N Number of independent inputs of the derivatives.
+ * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
  */
-struct ShellGeneralizedStrain {
+template<int N, int Order>
+struct ShellGeneralizedStrain : Quantity<8, N, Order> {
+    using Base = Quantity<8, N, Order>;
+
     // Component order used by the internal eight-entry vector
     enum class Component : Index {
         EpsilonXX = 0,
@@ -53,13 +58,19 @@ struct ShellGeneralizedStrain {
     };
 
     // Constructs a zero generalized shell strain
-    ShellGeneralizedStrain() = default;
+    ShellGeneralizedStrain();
 
     // Constructs the state in the order defined by Component
     explicit ShellGeneralizedStrain(const Vec8& values);
 
-    // Returns a named component by mutable or constant access
-    Precision& operator[](Component component);
+    // Maps natural strain components linearly onto local physical components,
+    // for example after a tying interpolation in natural coordinates
+    template<int K, class Derived>
+    ShellGeneralizedStrain(const Quantity<K, N, Order>&      natural,
+                           const Eigen::MatrixBase<Derived>& map);
+
+    // Returns a named component. Mutable access is limited to the value-only form
+    Precision& operator[](Component component) requires(Order == 0);
     Precision  operator[](Component component) const;
 
     // Returns the membrane strain block [epsilon_xx, epsilon_yy, gamma_xy]
@@ -78,18 +89,16 @@ struct ShellGeneralizedStrain {
     [[nodiscard]] static Mat8            transformation(const Mat2& rotation);
 
     // Reconstructs the material-point Green-Lagrange strain at thickness coordinate z
-    [[nodiscard]] GreenLagrangeStrain at_thickness(Precision z) const;
+    [[nodiscard]] GreenLagrangeStrain<N, Order> at_thickness(Precision z) const;
 
     // Linear map from generalized components to material Voigt strain at z
     [[nodiscard]] static StaticMatrix<6, 8> thickness_map(Precision z);
 
     // Returns all generalized components by constant or mutable access
     [[nodiscard]] const Vec8& values() const;
-    [[nodiscard]] Vec8&       values();
-
-private:
-    // [epsilon_xx, epsilon_yy, gamma_xy, kappa_xx, kappa_yy, kappa_xy, gamma_xz, gamma_yz]
-    Vec8 values_{Vec8::Zero()};
+    [[nodiscard]] Vec8&       values() requires(Order == 0);
 };
 
-} // namespace fem
+} // namespace fem::continuum
+
+#include "shell_generalized_strain.inl"

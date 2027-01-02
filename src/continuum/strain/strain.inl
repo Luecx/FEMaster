@@ -1,11 +1,10 @@
 /**
- * @file strain.cpp
- * @brief Implements tensor storage, Voigt views and basis changes of strain measures.
+ * @file strain.inl
+ * @brief Implements Voigt storage, tensor views and basis changes of strain measures.
  *
- * The symmetric strain tensor is the only stored representation. The
- * engineering-shear Voigt vector is assembled on demand, and component writes
- * keep both symmetric entries consistent. The same linear conversions apply to
- * total strains, increments and variations.
+ * The engineering-shear Voigt vector is the only stored representation. The
+ * symmetric tensor is reconstructed on demand. The same linear conversions apply
+ * to total strains, increments and variations.
  *
  * @see strain.h
  *
@@ -13,12 +12,20 @@
  * @date 11.12.2026
  */
 
-#include "strain.h"
+#pragma once
 
-namespace fem {
+#include "../kinematics/quantities/detail/compose.h"
+#include "../tensor_components.h"
+
+namespace fem::continuum {
+
+// Starts from the undeformed state with zero strain and zero derivatives.
+template<int N, int Order>
+Strain<N, Order>::Strain()
+    : Base(Vec6::Zero()) {}
 
 /**
- * @brief Builds the symmetric tensor from an engineering-shear Voigt vector.
+ * @brief Stores an engineering-shear Voigt vector.
  *
  * Engineering shear strains are the change of the right angle between two
  * initially orthogonal material fibres, gamma_ij = 2 E_ij for i != j. The tensor
@@ -30,17 +37,9 @@ namespace fem {
  *
  * @param voigt Strain components ordered as [xx, yy, zz, gamma_yz, gamma_xz, gamma_xy].
  */
-Strain::Strain(const Vec6& voigt) {
-    // Halve the engineering shear strains to obtain tensor components
-    const Precision half_yz = Precision(0.5) * voigt(3);
-    const Precision half_xz = Precision(0.5) * voigt(4);
-    const Precision half_xy = Precision(0.5) * voigt(5);
-
-    // Write both symmetric entries of every shear component
-    tensor_ << voigt(0), half_xy,  half_xz,
-               half_xy,  voigt(1), half_yz,
-               half_xz,  half_yz,  voigt(2);
-}
+template<int N, int Order>
+Strain<N, Order>::Strain(const Vec6& voigt)
+    : Base(voigt) {}
 
 /**
  * @brief Stores the symmetric part of the supplied tensor.
@@ -51,8 +50,9 @@ Strain::Strain(const Vec6& voigt) {
  *
  * @param tensor Strain tensor; its symmetric part is stored.
  */
-Strain::Strain(const Mat3& tensor)
-    : tensor_(Precision(0.5) * (tensor + tensor.transpose())) {}
+template<int N, int Order>
+Strain<N, Order>::Strain(const Mat3& tensor)
+    : Base(detail::symmetric_to_voigt(tensor, Precision(2))) {}
 
 // Reads a named Voigt component.
 //
@@ -60,49 +60,47 @@ Strain::Strain(const Mat3& tensor)
 // returned as engineering strains gamma_ij = 2 E_ij, the convention in which
 // the Voigt strain vector is work-conjugate to the physical-shear stress
 // vector: S : E = sum_i S_ii E_ii + sum_{i<j} S_ij gamma_ij.
-Precision Strain::operator[](Component component) const {
-    switch (component) {
-        case Component::XX:      return tensor_(0, 0);
-        case Component::YY:      return tensor_(1, 1);
-        case Component::ZZ:      return tensor_(2, 2);
-        case Component::GammaYZ: return Precision(2) * tensor_(1, 2);
-        case Component::GammaXZ: return Precision(2) * tensor_(0, 2);
-        case Component::GammaXY: return Precision(2) * tensor_(0, 1);
-    }
-    return Precision(0);
+template<int N, int Order>
+Precision Strain<N, Order>::operator[](Component component) const {
+    return this->value(static_cast<Index>(component));
 }
 
 /**
  * @brief Writes a named Voigt component.
  *
- * Shear components are supplied as engineering strains gamma_ij and written as
- * E_ij = E_ji = 0.5 gamma_ij, so the tensor stays symmetric under
- * component-wise construction.
+ * Shear components are supplied and stored as engineering strains gamma_ij.
+ * The prescribed scalar does not depend on the inputs, hence its derivative
+ * row and Hessian vanish.
  *
  * @param component Named Voigt component to write.
  * @param value Normal strain, or engineering shear strain gamma_ij for shear components.
  */
-void Strain::set(Component component, Precision value) {
-    // Tensor entry of an engineering shear strain
-    const Precision half = Precision(0.5) * value;
+template<int N, int Order>
+void Strain<N, Order>::set(Component component, Precision value) {
+    // Value entry and derivative row share the same component order
+    const Index row = static_cast<Index>(component);
+    this->value(row) = value;
 
-    switch (component) {
-        case Component::XX:      tensor_(0, 0) = value;                      break;
-        case Component::YY:      tensor_(1, 1) = value;                      break;
-        case Component::ZZ:      tensor_(2, 2) = value;                      break;
-        case Component::GammaYZ: tensor_(1, 2) = half; tensor_(2, 1) = half; break;
-        case Component::GammaXZ: tensor_(0, 2) = half; tensor_(2, 0) = half; break;
-        case Component::GammaXY: tensor_(0, 1) = half; tensor_(1, 0) = half; break;
-    }
-}
-
-// Exposes the stored symmetric tensor for tensor algebra in materials.
-const Mat3& Strain::tensor() const {
-    return tensor_;
+    // A prescribed component is constant with respect to all inputs
+    if constexpr (Base::has_jacobian) this->gradient.row(row).setZero();
+    if constexpr (Base::has_hessian ) this->hessian[row].setZero();
 }
 
 /**
- * @brief Assembles the engineering-shear Voigt vector.
+ * @brief Reconstructs the symmetric tensor for tensor algebra in materials.
+ *
+ * Engineering shears are halved, E_ij = E_ji = 0.5 gamma_ij. The result is a
+ * copy; writing to it does not change the stored strain.
+ *
+ * @return Symmetric strain tensor.
+ */
+template<int N, int Order>
+Mat3 Strain<N, Order>::tensor() const {
+    return detail::voigt_to_symmetric(this->value, Precision(0.5));
+}
+
+/**
+ * @brief Returns the engineering-shear Voigt vector.
  *
  *     [E_xx, E_yy, E_zz, 2 E_yz, 2 E_xz, 2 E_xy].
  *
@@ -111,15 +109,9 @@ const Mat3& Strain::tensor() const {
  *
  * @return Engineering-shear Voigt vector [E_xx, E_yy, E_zz, 2E_yz, 2E_xz, 2E_xy].
  */
-const Vec6 Strain::voigt() const {
-    Vec6 voigt;
-    voigt << tensor_(0, 0),
-             tensor_(1, 1),
-             tensor_(2, 2),
-             Precision(2) * tensor_(1, 2),
-             Precision(2) * tensor_(0, 2),
-             Precision(2) * tensor_(0, 1);
-    return voigt;
+template<int N, int Order>
+const Vec6 Strain<N, Order>::voigt() const {
+    return this->value;
 }
 
 /**
@@ -134,17 +126,26 @@ const Vec6 Strain::voigt() const {
  *
  *     E'_ij = R_ik R_jl E_kl    <=>    E' = R E R^T.
  *
+ * The map is linear in E and independent of the inputs. First and second
+ * derivatives therefore transform with the same Voigt operator T.
+ *
  * @param from_basis Orthonormal source basis, basis vectors as columns in global coordinates.
  * @param to_basis Orthonormal target basis, basis vectors as columns in global coordinates.
  * @return Strain components in the target basis.
  */
-Strain Strain::transformed(const cos::Basis& from_basis,
-                           const cos::Basis& to_basis) const {
+template<int N, int Order>
+Strain<N, Order> Strain<N, Order>::transformed(const cos::Basis& from_basis,
+                                               const cos::Basis& to_basis) const {
     // Resolve the source basis vectors in the target basis
     const Mat3 R = to_basis.transpose() * from_basis;
 
     // Rotate both tensor indices
-    return Strain(Mat3(R * tensor_ * R.transpose()));
+    Strain out(Mat3(R * tensor() * R.transpose()));
+
+    // Rotate the derivative rows with the engineering-strain operator
+    if constexpr (Base::has_jacobian)
+        detail::linear_derivatives(out, *this, get_transformation_matrix(from_basis, to_basis));
+    return out;
 }
 
 /**
@@ -160,8 +161,9 @@ Strain Strain::transformed(const cos::Basis& from_basis,
  * @param to_basis Orthonormal target basis, basis vectors as columns in global coordinates.
  * @return Six-by-six engineering-strain transformation T with E'_voigt = T E_voigt.
  */
-Mat6 Strain::get_transformation_matrix(const cos::Basis& from_basis,
-                                       const cos::Basis& to_basis) {
+template<int N, int Order>
+Mat6 Strain<N, Order>::get_transformation_matrix(const cos::Basis& from_basis,
+                                                 const cos::Basis& to_basis) {
     // Direction cosines R_ij = e_i^to . e_j^from
     const Mat3 R = to_basis.transpose() * from_basis;
 
@@ -192,4 +194,4 @@ Mat6 Strain::get_transformation_matrix(const cos::Basis& from_basis,
     return transformation;
 }
 
-} // namespace fem
+} // namespace fem::continuum

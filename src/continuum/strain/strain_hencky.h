@@ -9,6 +9,7 @@
  * small-strain-like algebra. Like Green-Lagrange strain it linearizes about
  * F = I to the infinitesimal strain.
  *
+ * @see strain_hencky.inl
  * @see strain_hencky.cpp
  * @see strain.h
  *
@@ -20,9 +21,7 @@
 
 #include "strain.h"
 
-namespace fem {
-
-struct RightCauchyGreen;
+namespace fem::continuum {
 
 /**
  * @brief Symmetric Hencky strain expressed in a reference basis.
@@ -30,8 +29,14 @@ struct RightCauchyGreen;
  * Stores total logarithmic strains in the common engineering-shear Voigt
  * representation of `Strain`. Construction from a deformation state goes
  * through `RightCauchyGreen::hencky()`, which evaluates the matrix logarithm.
+ *
+ * @tparam N Number of independent inputs of the derivatives.
+ * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
  */
-struct HenckyStrain : Strain {
+template<int N, int Order>
+struct HenckyStrain : Strain<N, Order> {
+    using Base = Strain<N, Order>;
+
     // Constructs a zero Hencky strain
     HenckyStrain() = default;
 
@@ -42,17 +47,20 @@ struct HenckyStrain : Strain {
     explicit HenckyStrain(const Mat3& tensor);
 
     // Expresses the Hencky strain in another reference basis
-    [[nodiscard]] HenckyStrain     transformed(const cos::Basis& from_basis,
-                                               const cos::Basis& to_basis) const;
+    [[nodiscard]] HenckyStrain               transformed(const cos::Basis& from_basis,
+                                                         const cos::Basis& to_basis) const;
 
     // Returns the trace-free logarithmic strain
-    [[nodiscard]] HenckyStrain     deviator()           const;
+    [[nodiscard]] HenckyStrain               deviator()           const;
 
     // Returns the volumetric logarithmic strain tr(H) = ln(J)
-    [[nodiscard]] Precision        volumetric()         const;
+    [[nodiscard]] Precision                  volumetric()         const;
 
-    // Returns the material metric C = exp(2 H)
-    [[nodiscard]] RightCauchyGreen right_cauchy_green() const;
+    // Returns the material metric C = exp(2 H). The spectral evaluation provides
+    // no derivatives and exists for the value-only form.
+    [[nodiscard]] RightCauchyGreen<N, Order> right_cauchy_green() const requires(N == 0 && Order == 0);
 };
 
-} // namespace fem
+} // namespace fem::continuum
+
+#include "strain_hencky.inl"

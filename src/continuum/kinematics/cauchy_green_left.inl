@@ -1,5 +1,5 @@
 /**
- * @file cauchy_green_left.cpp
+ * @file cauchy_green_left.inl
  * @brief Implements construction of the left Cauchy-Green tensor.
  *
  * The implementation reuses the `CauchyGreen` storage while preserving the
@@ -11,9 +11,9 @@
  * @date 11.12.2026
  */
 
-#include "cauchy_green_left.h"
+#pragma once
 
-namespace fem {
+namespace fem::continuum {
 
 /**
  * @brief Stores the spatial metric b = F F^T.
@@ -26,7 +26,8 @@ namespace fem {
  *
  * @param tensor Symmetric spatial metric b = F F^T.
  */
-LeftCauchyGreen::LeftCauchyGreen(const Mat3& tensor)
-    : CauchyGreen(tensor) {}
+template<int N, int Order>
+LeftCauchyGreen<N, Order>::LeftCauchyGreen(const Mat3& tensor)
+    : Base(tensor) {}
 
-} // namespace fem
+} // namespace fem::continuum

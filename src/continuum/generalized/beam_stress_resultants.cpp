@@ -14,9 +14,13 @@
 
 namespace fem {
 
+// Starts from zero resultants.
+BeamStressResultants::BeamStressResultants()
+    : Quantity(Vec6::Zero()) {}
+
 // Stores the six resultants in the order defined by Component.
 BeamStressResultants::BeamStressResultants(const Vec6& values)
-    : values_(values) {}
+    : Quantity(values) {}
 
 /**
  * @brief Assembles the resultants from section force and section moment.
@@ -33,17 +37,17 @@ BeamStressResultants::BeamStressResultants(const Vec6& values)
 BeamStressResultants::BeamStressResultants(const Vec3& forces,
                                            const Vec3& moments) {
     // n occupies the first three entries, m the last three
-    values_.template head<3>() = forces;
-    values_.template tail<3>() = moments;
+    value.template head<3>() = forces;
+    value.template tail<3>() = moments;
 }
 
 // Maps a named component onto the underlying vector.
 Precision& BeamStressResultants::operator[](Component component) {
-    return values_(static_cast<Index>(component));
+    return value(static_cast<Index>(component));
 }
 
 Precision BeamStressResultants::operator[](Component component) const {
-    return values_(static_cast<Index>(component));
+    return value(static_cast<Index>(component));
 }
 
 /**
@@ -55,7 +59,7 @@ Precision BeamStressResultants::operator[](Component component) const {
  * @return Section force n in the section frame.
  */
 Vec3 BeamStressResultants::forces() const {
-    return values_.template head<3>();
+    return value.template head<3>();
 }
 
 /**
@@ -67,7 +71,7 @@ Vec3 BeamStressResultants::forces() const {
  * @return Section moment m about the current reference point.
  */
 Vec3 BeamStressResultants::moments() const {
-    return values_.template tail<3>();
+    return value.template tail<3>();
 }
 
 /**
@@ -95,11 +99,11 @@ BeamStressResultants BeamStressResultants::shifted(const Vec3& lever) const {
 
 // Exposes the complete state for element assembly with B^T.
 const Vec6& BeamStressResultants::values() const {
-    return values_;
+    return value;
 }
 
 Vec6& BeamStressResultants::values() {
-    return values_;
+    return value;
 }
 
 } // namespace fem

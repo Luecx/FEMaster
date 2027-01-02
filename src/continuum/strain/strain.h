@@ -2,19 +2,23 @@
  * @file strain.h
  * @brief Declares the common storage of three-dimensional strain measures.
  *
- * `Strain` stores the symmetric strain tensor as a three-by-three matrix. The
- * six-component Voigt vector with engineering shear strains, whose shear
- * entries are twice the tensor components, is computed on demand and is
- * read-only. It is work-conjugate to the physical-shear stress vector of
- * `Stress`. The concrete strain measure is carried by the derived types
- * `GreenLagrangeStrain` and `HenckyStrain`, mirroring how `PK2Stress` and
- * `CauchyStress` extend `Stress`.
+ * `Strain` stores the six-component Voigt vector with engineering shear
+ * strains, whose shear entries are twice the tensor components. The symmetric
+ * three-by-three tensor is reconstructed on demand. The Voigt vector is
+ * work-conjugate to the physical-shear stress vector of `Stress`. The concrete
+ * strain measure is carried by the derived types `GreenLagrangeStrain` and
+ * `HenckyStrain`, mirroring how `PK2Stress` and `CauchyStress` extend `Stress`.
  *
  * Shell and truss material points use the same type. Their prescribed
  * components are set by the element or section; the remaining components follow
  * from the plane-stress or uniaxial-stress reduction of the material.
  *
- * @see strain.cpp
+ * With Order >= 1 the strain also carries its derivatives with respect to N
+ * independent inputs. Derivative rows always use the engineering-shear Voigt
+ * order, identical to the stored value.
+ *
+ * @see strain.inl
+ * @see quantity.h
  * @see strain_green_lagrange.h
  * @see strain_hencky.h
  *
@@ -24,21 +28,27 @@
 
 #pragma once
 
-#include "../../core/types_eig.h"
-#include "../../core/types_num.h"
+#include "../quantity.h"
+#include "../quantity_fwd.h"
 #include "../../cos/coordinate_system.h"
 
-namespace fem {
+namespace fem::continuum {
 
 /**
- * @brief Common tensor storage of a symmetric strain measure.
+ * @brief Common vector storage of a symmetric strain measure.
  *
- * The Voigt view uses [E_xx, E_yy, E_zz, 2E_yz, 2E_xz, 2E_xy]. Tensor storage,
+ * The Voigt view uses [E_xx, E_yy, E_zz, 2E_yz, 2E_xz, 2E_xy]. Vector storage,
  * component access and orthonormal basis transformations apply equally to
  * total strains and their increments or variations. The caller distinguishes
  * these roles. Default construction gives zero components without history.
+ *
+ * @tparam N Number of independent inputs of the derivatives.
+ * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
  */
-struct Strain {
+template<int N, int Order>
+struct Strain : Quantity<6, N, Order> {
+    using Base = Quantity<6, N, Order>;
+
     // Voigt component order, using engineering shear strains
     enum class Component : Index {
         XX      = 0,
@@ -50,7 +60,7 @@ struct Strain {
     };
 
     // Constructs a zero strain
-    Strain() = default;
+    Strain();
 
     // Constructs from [xx, yy, zz, gamma_yz, gamma_xz, gamma_xy]
     explicit Strain(const Vec6& voigt);
@@ -61,14 +71,15 @@ struct Strain {
     // Returns a named Voigt component; shear components are engineering strains
     Precision operator[](Component component) const;
 
-    // Writes a named Voigt component into both symmetric tensor entries
+    // Writes a named Voigt component. The component becomes a constant,
+    // so its derivatives are set to zero.
     void      set(Component component, Precision value);
 
-    // Returns the stored symmetric strain tensor
-    [[nodiscard]] const Mat3& tensor() const;
+    // Reconstructs the symmetric strain tensor
+    [[nodiscard]] Mat3 tensor() const;
 
-    // Computes the read-only engineering-strain Voigt vector
-    [[nodiscard]] const Vec6  voigt()  const;
+    // Returns the stored engineering-strain Voigt vector
+    [[nodiscard]] const Vec6 voigt()  const;
 
     // Expresses the strain components in another orthonormal basis
     [[nodiscard]] Strain      transformed(const cos::Basis& from_basis,
@@ -77,10 +88,8 @@ struct Strain {
     // Builds the engineering-strain Voigt transformation matrix
     static Mat6 get_transformation_matrix(const cos::Basis& from_basis,
                                           const cos::Basis& to_basis);
-
-protected:
-    // Symmetric strain tensor, or its increment/variation
-    Mat3 tensor_{Mat3::Zero()};
 };
 
-} // namespace fem
+} // namespace fem::continuum
+
+#include "strain.inl"

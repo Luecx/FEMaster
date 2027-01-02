@@ -1,5 +1,5 @@
 /**
- * @file beam_generalized_strain.cpp
+ * @file beam_generalized_strain.inl
  * @brief Implements storage and block access of the beam section strain.
  *
  * @see beam_generalized_strain.h
@@ -8,13 +8,19 @@
  * @date 11.12.2026
  */
 
-#include "beam_generalized_strain.h"
+#pragma once
 
-namespace fem {
+namespace fem::continuum {
+
+// Starts from the undeformed state with zero strain and zero derivatives.
+template<int N, int Order>
+BeamGeneralizedStrain<N, Order>::BeamGeneralizedStrain()
+    : Base(Vec6::Zero()) {}
 
 // Stores the six section strains in the order defined by Component.
-BeamGeneralizedStrain::BeamGeneralizedStrain(const Vec6& values)
-    : values_(values) {}
+template<int N, int Order>
+BeamGeneralizedStrain<N, Order>::BeamGeneralizedStrain(const Vec6& values)
+    : Base(values) {}
 
 /**
  * @brief Assembles the section strain from its two kinematic blocks.
@@ -26,20 +32,24 @@ BeamGeneralizedStrain::BeamGeneralizedStrain(const Vec6& values)
  * @param translational Translational strain Gamma = [epsilon, gamma_2, gamma_3].
  * @param rotational Rotational strain K = [kappa_1, kappa_2, kappa_3].
  */
-BeamGeneralizedStrain::BeamGeneralizedStrain(const Vec3& translational,
-                                             const Vec3& rotational) {
+template<int N, int Order>
+BeamGeneralizedStrain<N, Order>::BeamGeneralizedStrain(const Vec3& translational,
+                                                       const Vec3& rotational)
+    : Base(Vec6::Zero()) {
     // Gamma occupies the first three entries, K the last three
-    values_.template head<3>() = translational;
-    values_.template tail<3>() = rotational;
+    this->value.template head<3>() = translational;
+    this->value.template tail<3>() = rotational;
 }
 
 // Maps a named component onto the underlying vector.
-Precision& BeamGeneralizedStrain::operator[](Component component) {
-    return values_(static_cast<Index>(component));
+template<int N, int Order>
+Precision& BeamGeneralizedStrain<N, Order>::operator[](Component component) requires(Order == 0) {
+    return this->value(static_cast<Index>(component));
 }
 
-Precision BeamGeneralizedStrain::operator[](Component component) const {
-    return values_(static_cast<Index>(component));
+template<int N, int Order>
+Precision BeamGeneralizedStrain<N, Order>::operator[](Component component) const {
+    return this->value(static_cast<Index>(component));
 }
 
 /**
@@ -51,8 +61,9 @@ Precision BeamGeneralizedStrain::operator[](Component component) const {
  *
  * @return Translational strain Gamma in the section frame.
  */
-Vec3 BeamGeneralizedStrain::translational() const {
-    return values_.template head<3>();
+template<int N, int Order>
+Vec3 BeamGeneralizedStrain<N, Order>::translational() const {
+    return this->value.template head<3>();
 }
 
 /**
@@ -65,17 +76,20 @@ Vec3 BeamGeneralizedStrain::translational() const {
  *
  * @return Rotational strain K in the section frame.
  */
-Vec3 BeamGeneralizedStrain::rotational() const {
-    return values_.template tail<3>();
+template<int N, int Order>
+Vec3 BeamGeneralizedStrain<N, Order>::rotational() const {
+    return this->value.template tail<3>();
 }
 
 // Exposes the complete state for element assembly with B^T and section tangents.
-const Vec6& BeamGeneralizedStrain::values() const {
-    return values_;
+template<int N, int Order>
+const Vec6& BeamGeneralizedStrain<N, Order>::values() const {
+    return this->value;
 }
 
-Vec6& BeamGeneralizedStrain::values() {
-    return values_;
+template<int N, int Order>
+Vec6& BeamGeneralizedStrain<N, Order>::values() requires(Order == 0) {
+    return this->value;
 }
 
-} // namespace fem
+} // namespace fem::continuum

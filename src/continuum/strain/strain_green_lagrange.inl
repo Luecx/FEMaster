@@ -1,5 +1,5 @@
 /**
- * @file strain_green_lagrange.cpp
+ * @file strain_green_lagrange.inl
  * @brief Implements construction and conversion of Green-Lagrange strain.
  *
  * The implementation reuses the engineering-shear storage of `Strain`
@@ -12,19 +12,21 @@
  * @date 11.12.2026
  */
 
-#include "strain_green_lagrange.h"
+#pragma once
 
 #include "../kinematics/cauchy_green_right.h"
 
-namespace fem {
+namespace fem::continuum {
 
 // Builds Green-Lagrange strain from its engineering-shear Voigt vector.
-GreenLagrangeStrain::GreenLagrangeStrain(const Vec6& voigt)
-    : Strain(voigt) {}
+template<int N, int Order>
+GreenLagrangeStrain<N, Order>::GreenLagrangeStrain(const Vec6& voigt)
+    : Base(voigt) {}
 
 // Builds Green-Lagrange strain from its tensor, symmetrized by the base.
-GreenLagrangeStrain::GreenLagrangeStrain(const Mat3& tensor)
-    : Strain(tensor) {}
+template<int N, int Order>
+GreenLagrangeStrain<N, Order>::GreenLagrangeStrain(const Mat3& tensor)
+    : Base(tensor) {}
 
 /**
  * @brief Rotates the strain into another reference basis, E' = R E R^T, and
@@ -37,9 +39,17 @@ GreenLagrangeStrain::GreenLagrangeStrain(const Mat3& tensor)
  * @param to_basis Orthonormal target basis, basis vectors as columns in global coordinates.
  * @return Green-Lagrange strain in the target basis.
  */
-GreenLagrangeStrain GreenLagrangeStrain::transformed(const cos::Basis& from_basis,
-                                                     const cos::Basis& to_basis) const {
-    return GreenLagrangeStrain(Strain::transformed(from_basis, to_basis).tensor());
+template<int N, int Order>
+GreenLagrangeStrain<N, Order> GreenLagrangeStrain<N, Order>::transformed(const cos::Basis& from_basis,
+                                                                         const cos::Basis& to_basis) const {
+    // Rotate value and derivatives through the common strain storage
+    const Base rotated = Base::transformed(from_basis, to_basis);
+
+    // Restore the measure; the derivative coordinates are identical
+    GreenLagrangeStrain out(rotated.value);
+    out.gradient = rotated.gradient;
+    out.hessian  = rotated.hessian;
+    return out;
 }
 
 /**
@@ -52,26 +62,32 @@ GreenLagrangeStrain GreenLagrangeStrain::transformed(const cos::Basis& from_basi
  * the exact inverse of `RightCauchyGreen::green_lagrange()`. Because C must be
  * positive definite, not every E is admissible: a principal strain
  * E_i <= -0.5 would give a principal value c_i = 1 + 2 E_i <= 0, i.e. a line
- * element compressed to zero length.
+ * element compressed to zero length. The map is linear, so every derivative
+ * row is simply doubled.
  *
  * @return Material metric C in the same reference basis as the strain.
  */
-RightCauchyGreen GreenLagrangeStrain::right_cauchy_green() const {
+template<int N, int Order>
+RightCauchyGreen<N, Order> GreenLagrangeStrain<N, Order>::right_cauchy_green() const {
     // Add twice the strain tensor to the undeformed metric I
-    Mat3 metric = Mat3::Identity() + Precision(2) * tensor();
+    Mat3 metric = Mat3::Identity() + Precision(2) * this->tensor();
 
     // E is stored symmetric, so this only guards against round-off before the
     // metric enters symmetric eigen decompositions
     metric = Precision(0.5) * (metric + metric.transpose());
 
-    return RightCauchyGreen(metric);
+    // dC = 2 dE and d2C = 2 d2E
+    RightCauchyGreen<N, Order> out(metric);
+    detail::linear_derivatives(out, *this, Precision(2) * Mat6::Identity());
+    return out;
 }
 
 /**
  * @brief Checks whether the strain yields a positive-definite metric C = I + 2E.
  */
-bool GreenLagrangeStrain::is_valid() const {
+template<int N, int Order>
+bool GreenLagrangeStrain<N, Order>::is_valid() const {
     return right_cauchy_green().is_positive_definite();
 }
 
-} // namespace fem
+} // namespace fem::continuum

@@ -7,7 +7,7 @@
  * Neo-Hooke written in terms of b and J. It shares eigenvalues, invariants and
  * the volume ratio with C, which are provided by the common `CauchyGreen` base.
  *
- * @see cauchy_green_left.cpp
+ * @see cauchy_green_left.inl
  * @see cauchy_green.h
  *
  * @author Finn Eggers
@@ -18,7 +18,7 @@
 
 #include "cauchy_green.h"
 
-namespace fem {
+namespace fem::continuum {
 
 /**
  * @brief Left Cauchy-Green tensor b = F F^T in the current configuration.
@@ -28,8 +28,14 @@ namespace fem {
  * hyperelastic models. Storage, J, invariants and the stretch V = sqrt(b) come
  * from `CauchyGreen`; the derived type only fixes the configuration, so b
  * cannot be passed where the material metric C is expected.
+ *
+ * @tparam N Number of independent inputs of the derivatives.
+ * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
  */
-struct LeftCauchyGreen : CauchyGreen {
+template<int N, int Order>
+struct LeftCauchyGreen : CauchyGreen<N, Order> {
+    using Base = CauchyGreen<N, Order>;
+
     // Constructs the identity metric of the undeformed state
     LeftCauchyGreen() = default;
 
@@ -37,4 +43,6 @@ struct LeftCauchyGreen : CauchyGreen {
     explicit LeftCauchyGreen(const Mat3& tensor);
 };
 
-} // namespace fem
+} // namespace fem::continuum
+
+#include "cauchy_green_left.inl"

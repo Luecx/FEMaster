@@ -1,13 +1,12 @@
 /**
  * @file strain_hencky.cpp
- * @brief Implements construction and conversion of Hencky strain.
+ * @brief Implements the spectral matrix exponential of Hencky strain.
  *
- * The implementation reuses the engineering-shear storage of `Strain`
- * while preserving the Hencky type across basis transformations, and provides
- * the inverse map back to the right Cauchy-Green metric through the spectral
- * matrix exponential.
+ * The eigendecomposition is kept out of the headers. It has no derivatives with
+ * respect to inputs and is therefore instantiated for the value-only form.
  *
  * @see strain_hencky.h
+ * @see strain_hencky.inl
  *
  * @author Finn Eggers
  * @date 11.12.2026
@@ -22,31 +21,7 @@
 
 #include <cmath>
 
-namespace fem {
-
-// Builds Hencky strain from its engineering-shear Voigt vector.
-HenckyStrain::HenckyStrain(const Vec6& voigt)
-    : Strain(voigt) {}
-
-// Builds Hencky strain from its tensor, symmetrized by the base.
-HenckyStrain::HenckyStrain(const Mat3& tensor)
-    : Strain(tensor) {}
-
-/**
- * @brief Rotates the strain into another reference basis, H' = R H R^T, and
- * keeps the Hencky type.
- *
- * Because the matrix logarithm commutes with rotations, ln(R C R^T) = R ln(C)
- * R^T, rotating H is the same as taking the logarithm of the rotated metric.
- *
- * @param from_basis Orthonormal source basis, basis vectors as columns in global coordinates.
- * @param to_basis Orthonormal target basis, basis vectors as columns in global coordinates.
- * @return Hencky strain in the target basis.
- */
-HenckyStrain HenckyStrain::transformed(const cos::Basis& from_basis,
-                                       const cos::Basis& to_basis) const {
-    return HenckyStrain(Strain::transformed(from_basis, to_basis).tensor());
-}
+namespace fem::continuum {
 
 /**
  * @brief Recovers the material metric from Hencky strain.
@@ -62,10 +37,11 @@ HenckyStrain HenckyStrain::transformed(const cos::Basis& from_basis,
  *
  * @return Material metric C in the same reference basis as the strain.
  */
-RightCauchyGreen HenckyStrain::right_cauchy_green() const {
+template<int N, int Order>
+RightCauchyGreen<N, Order> HenckyStrain<N, Order>::right_cauchy_green() const requires(N == 0 && Order == 0) {
     // Decompose the symmetric logarithmic strain into principal values h_i and
     // orthonormal principal directions Q
-    Eigen::SelfAdjointEigenSolver<Mat3> solver(tensor());
+    Eigen::SelfAdjointEigenSolver<Mat3> solver(this->tensor());
     logging::error(solver.info() == Eigen::Success,
         "HenckyStrain: eigendecomposition failed during metric reconstruction");
 
@@ -86,42 +62,10 @@ RightCauchyGreen HenckyStrain::right_cauchy_green() const {
     // The reconstruction is symmetric analytically; average out round-off
     metric = Precision(0.5) * (metric + metric.transpose());
 
-    return RightCauchyGreen(metric);
+    return RightCauchyGreen<N, Order>(metric);
 }
 
-/**
- * @brief Deviatoric (isochoric) part of the Hencky strain.
- *
- *     dev(H) = H - tr(H) / 3 I
- *
- * With tr(H) = ln(J) the additive split
- *
- *     H = dev(H) + ln(J) / 3 I
- *
- * separates shape change and volume change exactly, not only to first order as
- * for infinitesimal strain. In particular det(exp(dev(H))) = exp(tr(dev(H))) = 1,
- * so the deviator alone describes a volume-preserving deformation.
- *
- * @return Trace-free logarithmic strain.
- */
-HenckyStrain HenckyStrain::deviator() const {
-    // Remove the spherical part tr(H) / 3 from every diagonal entry
-    return HenckyStrain(Mat3(tensor() - (volumetric() / Precision(3)) * Mat3::Identity()));
-}
+// Only the value-only form exists, so it is instantiated once here
+template RightCauchyGreen<> HenckyStrain<>::right_cauchy_green() const;
 
-/**
- * @brief Volumetric logarithmic strain.
- *
- * The trace is the sum of the principal logarithmic strains,
- *
- *     tr(H) = ln(lambda_1) + ln(lambda_2) + ln(lambda_3) = ln(lambda_1 lambda_2 lambda_3) = ln(J),
- *
- * i.e. the logarithm of the volume ratio.
- *
- * @return Volumetric logarithmic strain ln(J).
- */
-Precision HenckyStrain::volumetric() const {
-    return tensor().trace();
-}
-
-} // namespace fem
+} // namespace fem::continuum

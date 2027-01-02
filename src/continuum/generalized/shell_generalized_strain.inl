@@ -1,5 +1,5 @@
 /**
- * @file shell_generalized_strain.cpp
+ * @file shell_generalized_strain.inl
  * @brief Implements storage and component access for generalized shell strains.
  *
  * The implementation maps named membrane, curvature and transverse-shear
@@ -8,36 +8,71 @@
  * @see shell_generalized_strain.h
  */
 
-#include "shell_generalized_strain.h"
+#pragma once
 
+#include "../kinematics/quantities/detail/compose.h"
 #include "../strain/strain_green_lagrange.h"
 
-namespace fem {
+namespace fem::continuum {
+
+// Starts from the undeformed state with zero strain and zero derivatives.
+template<int N, int Order>
+ShellGeneralizedStrain<N, Order>::ShellGeneralizedStrain()
+    : Base(Vec8::Zero()) {}
 
 // Initialize membrane, curvature and transverse-shear components
-ShellGeneralizedStrain::ShellGeneralizedStrain(const Vec8& values)
-    : values_(values) {}
+template<int N, int Order>
+ShellGeneralizedStrain<N, Order>::ShellGeneralizedStrain(const Vec8& values)
+    : Base(values) {}
 
-// Map named components onto the underlying vector
-Precision& ShellGeneralizedStrain::operator[](Component component) {
-    return values_(static_cast<Index>(component));
+/**
+ * @brief Maps natural strain components onto local physical components.
+ *
+ * The map A is constant with respect to the inputs, so value, gradient and
+ * Hessians follow the same linear combination
+ *
+ *     e_i = A_ij n_j,    de_i = A_ij dn_j,    d2e_i = A_ij d2n_j.
+ *
+ * @tparam K Number of natural strain components.
+ * @tparam Derived Eigen expression of the map.
+ * @param natural Natural strain components with their derivatives.
+ * @param map Constant 8 x K map to the component order of this type.
+ */
+template<int N, int Order>
+template<int K, class Derived>
+ShellGeneralizedStrain<N, Order>::ShellGeneralizedStrain(
+    const Quantity<K, N, Order>&      natural,
+    const Eigen::MatrixBase<Derived>& map
+)
+    : Base(Vec8(map * natural.value)) {
+    detail::linear_derivatives(*this, natural, map);
 }
 
-Precision ShellGeneralizedStrain::operator[](Component component) const {
-    return values_(static_cast<Index>(component));
+// Map named components onto the underlying vector
+template<int N, int Order>
+Precision& ShellGeneralizedStrain<N, Order>::operator[](Component component) requires(Order == 0) {
+    return this->value(static_cast<Index>(component));
+}
+
+template<int N, int Order>
+Precision ShellGeneralizedStrain<N, Order>::operator[](Component component) const {
+    return this->value(static_cast<Index>(component));
 }
 
 // Extract the three section-kinematic blocks
-Vec3 ShellGeneralizedStrain::membrane() const {
-    return values_.template segment<3>(static_cast<Index>(Component::EpsilonXX));
+template<int N, int Order>
+Vec3 ShellGeneralizedStrain<N, Order>::membrane() const {
+    return this->value.template segment<3>(static_cast<Index>(Component::EpsilonXX));
 }
 
-Vec3 ShellGeneralizedStrain::curvature() const {
-    return values_.template segment<3>(static_cast<Index>(Component::KappaXX));
+template<int N, int Order>
+Vec3 ShellGeneralizedStrain<N, Order>::curvature() const {
+    return this->value.template segment<3>(static_cast<Index>(Component::KappaXX));
 }
 
-Vec2 ShellGeneralizedStrain::transverse_shear() const {
-    return values_.template segment<2>(static_cast<Index>(Component::GammaXZ));
+template<int N, int Order>
+Vec2 ShellGeneralizedStrain<N, Order>::transverse_shear() const {
+    return this->value.template segment<2>(static_cast<Index>(Component::GammaXZ));
 }
 
 /**
@@ -51,8 +86,14 @@ Vec2 ShellGeneralizedStrain::transverse_shear() const {
  * @param rotation In-plane rotation whose columns hold the target basis vectors expressed in the current basis.
  * @return Generalized strain expressed in the target in-plane basis.
  */
-ShellGeneralizedStrain ShellGeneralizedStrain::transformed(const Mat2& rotation) const {
-    return ShellGeneralizedStrain(transformation(rotation) * values_);
+template<int N, int Order>
+ShellGeneralizedStrain<N, Order> ShellGeneralizedStrain<N, Order>::transformed(const Mat2& rotation) const {
+    const Mat8 map = transformation(rotation);
+
+    // Value and derivatives follow the same constant linear map
+    ShellGeneralizedStrain out(Vec8(map * this->value));
+    detail::linear_derivatives(out, *this, map);
+    return out;
 }
 
 /**
@@ -73,7 +114,8 @@ ShellGeneralizedStrain ShellGeneralizedStrain::transformed(const Mat2& rotation)
  * @param rotation In-plane rotation whose columns hold the target basis vectors expressed in the current basis.
  * @return Eight-by-eight component transformation.
  */
-Mat8 ShellGeneralizedStrain::transformation(const Mat2& rotation) {
+template<int N, int Order>
+Mat8 ShellGeneralizedStrain<N, Order>::transformation(const Mat2& rotation) {
     const Precision a1  = rotation(0, 0);
     const Precision a2  = rotation(1, 0);
     const Precision b1  = rotation(0, 1);
@@ -119,8 +161,14 @@ Mat8 ShellGeneralizedStrain::transformation(const Mat2& rotation) {
  * @param z Thickness coordinate measured from the shell reference surface.
  * @return Material-point Green-Lagrange strain with E_zz = 0, in the same in-plane basis.
  */
-GreenLagrangeStrain ShellGeneralizedStrain::at_thickness(Precision z) const {
-    return GreenLagrangeStrain(Vec6(thickness_map(z) * values_));
+template<int N, int Order>
+GreenLagrangeStrain<N, Order> ShellGeneralizedStrain<N, Order>::at_thickness(Precision z) const {
+    const StaticMatrix<6, 8> map = thickness_map(z);
+
+    // Value and derivatives follow the same constant linear map
+    GreenLagrangeStrain<N, Order> out(Vec6(map * this->value));
+    detail::linear_derivatives(out, *this, map);
+    return out;
 }
 
 /**
@@ -142,7 +190,8 @@ GreenLagrangeStrain ShellGeneralizedStrain::at_thickness(Precision z) const {
  * @param z Thickness coordinate measured from the shell reference surface.
  * @return Six-by-eight map B(z) = dE_voigt / d(generalized strain).
  */
-StaticMatrix<6, 8> ShellGeneralizedStrain::thickness_map(Precision z) {
+template<int N, int Order>
+StaticMatrix<6, 8> ShellGeneralizedStrain<N, Order>::thickness_map(Precision z) {
     constexpr Index EXX = static_cast<Index>(Component::EpsilonXX);
     constexpr Index EYY = static_cast<Index>(Component::EpsilonYY);
     constexpr Index GXY = static_cast<Index>(Component::GammaXY);
@@ -172,12 +221,14 @@ StaticMatrix<6, 8> ShellGeneralizedStrain::thickness_map(Precision z) {
 }
 
 // Expose the complete state for ShellSection evaluation
-const Vec8& ShellGeneralizedStrain::values() const {
-    return values_;
+template<int N, int Order>
+const Vec8& ShellGeneralizedStrain<N, Order>::values() const {
+    return this->value;
 }
 
-Vec8& ShellGeneralizedStrain::values() {
-    return values_;
+template<int N, int Order>
+Vec8& ShellGeneralizedStrain<N, Order>::values() requires(Order == 0) {
+    return this->value;
 }
 
-} // namespace fem
+} // namespace fem::continuum

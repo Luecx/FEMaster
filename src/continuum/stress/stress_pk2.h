@@ -18,12 +18,11 @@
 #pragma once
 
 #include "stress.h"
+#include "../quantity_fwd.h"
 #include "stress_cauchy.h"
 
 namespace fem {
 
-struct DeformationGradient;
-struct RightCauchyGreen;
 struct KirchhoffStress;
 struct MandelStress;
 

@@ -15,7 +15,7 @@
  *
  * The six components are work-conjugate to `BeamStressResultants`.
  *
- * @see beam_generalized_strain.cpp
+ * @see beam_generalized_strain.inl
  * @see beam_stress_resultants.h
  *
  * @author Finn Eggers
@@ -24,10 +24,10 @@
 
 #pragma once
 
-#include "../../core/types_eig.h"
-#include "../../core/types_num.h"
+#include "../quantity.h"
+#include "../quantity_fwd.h"
 
-namespace fem {
+namespace fem::continuum {
 
 /**
  * @brief Six-component section strain of a shear-flexible beam.
@@ -35,8 +35,14 @@ namespace fem {
  * Components are expressed in the local section frame. Default construction
  * gives the undeformed state. The type also stores increments or variations of
  * the section strain; callers distinguish these roles.
+ *
+ * @tparam N Number of independent inputs of the derivatives.
+ * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
  */
-struct BeamGeneralizedStrain {
+template<int N, int Order>
+struct BeamGeneralizedStrain : Quantity<6, N, Order> {
+    using Base = Quantity<6, N, Order>;
+
     // Component order of the internal six-entry vector
     enum class Component : Index {
         Epsilon = 0,
@@ -48,7 +54,7 @@ struct BeamGeneralizedStrain {
     };
 
     // Constructs a zero section strain
-    BeamGeneralizedStrain() = default;
+    BeamGeneralizedStrain();
 
     // Constructs the state in the order defined by Component
     explicit BeamGeneralizedStrain(const Vec6& values);
@@ -57,8 +63,8 @@ struct BeamGeneralizedStrain {
     BeamGeneralizedStrain(const Vec3& translational,
                           const Vec3& rotational);
 
-    // Returns a named component by mutable or constant access
-    Precision& operator[](Component component);
+    // Returns a named component. Mutable access is limited to the value-only form
+    Precision& operator[](Component component) requires(Order == 0);
     Precision  operator[](Component component) const;
 
     // Returns the translational strain [epsilon, gamma_2, gamma_3]
@@ -69,11 +75,9 @@ struct BeamGeneralizedStrain {
 
     // Returns all components by constant or mutable access
     [[nodiscard]] const Vec6& values()        const;
-    [[nodiscard]] Vec6&       values();
-
-private:
-    // [epsilon, gamma_2, gamma_3, kappa_1, kappa_2, kappa_3]
-    Vec6 values_{Vec6::Zero()};
+    [[nodiscard]] Vec6&       values() requires(Order == 0);
 };
 
-} // namespace fem
+} // namespace fem::continuum
+
+#include "beam_generalized_strain.inl"
