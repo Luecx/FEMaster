@@ -78,7 +78,15 @@ DeformationGradient<N, Order>::DeformationGradient(
     }
 }
 
-// Reconstructs the full tensor from column-major components.
+/**
+ * @brief Reconstructs the full tensor for linearizations that operate on raw
+ * matrices.
+ *
+ * The nine components are stored column by column, F_ij = value(3j + i). The
+ * result is a copy; writing to it does not change the stored gradient.
+ *
+ * @return Full, generally non-symmetric tensor F.
+ */
 template<int N, int Order>
 Mat3 DeformationGradient<N, Order>::tensor() const {
     return Eigen::Map<const Mat3>(this->value.data());

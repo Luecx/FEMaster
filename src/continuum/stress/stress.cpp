@@ -2,8 +2,9 @@
  * @file stress.cpp
  * @brief Implements Voigt storage, tensor views and basis changes of stress measures.
  *
- * The physical-shear Voigt vector is the stored representation.
- * Basis changes use the reconstructed symmetric tensor.
+ * The physical-shear Voigt vector is the only stored representation. The
+ * symmetric tensor is reconstructed on demand, and basis changes rotate that
+ * tensor directly.
  *
  * @see stress.h
  *
@@ -24,7 +25,7 @@ Stress::Stress()
  * @brief Stores a physical-shear Voigt vector.
  *
  * Shear stresses are tensor components themselves (traction per area on a
- * face), so they enter both symmetric entries unscaled:
+ * face), so they are stored unscaled and describe both symmetric entries:
  *
  *          | S_xx  S_xy  S_xz |
  *     S =  | S_xy  S_yy  S_yz |
@@ -35,22 +36,70 @@ Stress::Stress()
 Stress::Stress(const Vec6& voigt)
     : Quantity(voigt) {}
 
-// Stores the symmetric part of the tensor in physical-shear Voigt order.
+/**
+ * @brief Stores the symmetric part of the supplied tensor.
+ *
+ * Only six components are stored, so the tensor is reduced to
+ * sym(S) = 0.5 * (S + S^T). Push-forward and pull-back products are symmetric
+ * analytically; the average only removes round-off asymmetry. The generally
+ * non-symmetric Mandel stress has its own nine-component storage.
+ *
+ * @param tensor Stress tensor; its symmetric part is stored.
+ */
 Stress::Stress(const Mat3& tensor)
     : Quantity(continuum::detail::symmetric_to_voigt(tensor, Precision(1))) {}
 
+/**
+ * @brief Reads a named Voigt component.
+ *
+ * Shear components are physical stresses S_ij without a factor two, in contrast
+ * to the engineering shears of `Strain`.
+ *
+ * @param component Named Voigt component to read.
+ * @return Physical stress component.
+ */
 Precision Stress::operator[](Component component) const {
     return value(static_cast<Index>(component));
 }
 
+/**
+ * @brief Writes a named Voigt component.
+ *
+ * By the balance of angular momentum the Cauchy stress is symmetric,
+ * sigma_ij = sigma_ji, and so are PK2 and Kirchhoff stress. One stored shear
+ * component therefore describes both tensor entries.
+ *
+ * @param component Named Voigt component to write.
+ * @param value Physical stress component.
+ */
 void Stress::set(Component component, Precision value) {
     this->value(static_cast<Index>(component)) = value;
 }
 
+/**
+ * @brief Reconstructs the symmetric tensor for tensor algebra in materials and
+ * elements.
+ *
+ * Physical shear stresses enter both symmetric entries unscaled. The result is
+ * a copy; writing to it does not change the stored stress.
+ *
+ * @return Symmetric stress tensor.
+ */
 Mat3 Stress::tensor() const {
     return continuum::detail::voigt_to_symmetric(value, Precision(1));
 }
 
+/**
+ * @brief Returns the physical-shear Voigt vector.
+ *
+ *     [S_xx, S_yy, S_zz, S_yz, S_xz, S_xy].
+ *
+ * Paired with the engineering-shear strain vector the stress power is the plain
+ * dot product, S : dE = S_voigt . dE_voigt, which is why element and section
+ * code can assemble residuals and tangents in Voigt form.
+ *
+ * @return Physical-shear Voigt vector [S_xx, S_yy, S_zz, S_yz, S_xz, S_xy].
+ */
 const Vec6 Stress::voigt() const {
     return value;
 }

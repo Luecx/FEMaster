@@ -2,8 +2,9 @@
  * @file strain.inl
  * @brief Implements Voigt storage, tensor views and basis changes of strain measures.
  *
- * The engineering-shear Voigt vector is stored directly; the symmetric
- * tensor is reconstructed when needed.
+ * The engineering-shear Voigt vector is the only stored representation. The
+ * symmetric tensor is reconstructed on demand. The same linear conversions apply
+ * to total strains, increments and variations.
  *
  * @see strain.h
  *
@@ -76,6 +77,7 @@ Precision Strain<N, Order>::operator[](Component component) const {
  */
 template<int N, int Order>
 void Strain<N, Order>::set(Component component, Precision value) {
+    // Value entry and derivative row share the same component order
     const Index row = static_cast<Index>(component);
     this->value(row) = value;
 
@@ -84,12 +86,29 @@ void Strain<N, Order>::set(Component component, Precision value) {
     if constexpr (Base::has_hessian ) this->hessian[row].setZero();
 }
 
-// Reconstructs the symmetric tensor, halving engineering shear components.
+/**
+ * @brief Reconstructs the symmetric tensor for tensor algebra in materials.
+ *
+ * Engineering shears are halved, E_ij = E_ji = 0.5 gamma_ij. The result is a
+ * copy; writing to it does not change the stored strain.
+ *
+ * @return Symmetric strain tensor.
+ */
 template<int N, int Order>
 Mat3 Strain<N, Order>::tensor() const {
     return detail::voigt_to_symmetric(this->value, Precision(0.5));
 }
 
+/**
+ * @brief Returns the engineering-shear Voigt vector.
+ *
+ *     [E_xx, E_yy, E_zz, 2 E_yz, 2 E_xz, 2 E_xy].
+ *
+ * The factor two makes the vector work-conjugate to the physical-shear stress
+ * vector, so tangents D map strain to stress as S_voigt = D E_voigt.
+ *
+ * @return Engineering-shear Voigt vector [E_xx, E_yy, E_zz, 2E_yz, 2E_xz, 2E_xy].
+ */
 template<int N, int Order>
 const Vec6 Strain<N, Order>::voigt() const {
     return this->value;

@@ -9,8 +9,10 @@
  * not symmetric; it becomes symmetric when the elastic response is isotropic,
  * because C and S then commute.
  *
- * M stores all nine column-major components and provides a full tensor view.
- * It does not derive from the symmetric Stress base.
+ * M stores all nine components in column-major order. It does not derive from
+ * the symmetric `Stress` base: a six-component Voigt vector or a single shear
+ * value per pair would be ambiguous, so the full tensor is the only way to build
+ * it and the natural way to read it.
  *
  * @see stress_mandel.cpp
  *

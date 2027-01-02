@@ -2,10 +2,12 @@
  * @file strain.h
  * @brief Declares the common storage of three-dimensional strain measures.
  *
- * `Strain` stores six engineering-shear Voigt components. The symmetric
+ * `Strain` stores the six-component Voigt vector with engineering shear
+ * strains, whose shear entries are twice the tensor components. The symmetric
  * three-by-three tensor is reconstructed on demand. The Voigt vector is
- * work-conjugate to the physical-shear stress vector of `Stress`.
- * The concrete measures are GreenLagrangeStrain and HenckyStrain.
+ * work-conjugate to the physical-shear stress vector of `Stress`. The concrete
+ * strain measure is carried by the derived types `GreenLagrangeStrain` and
+ * `HenckyStrain`, mirroring how `PK2Stress` and `CauchyStress` extend `Stress`.
  *
  * Shell and truss material points use the same type. Their prescribed
  * components are set by the element or section; the remaining components follow

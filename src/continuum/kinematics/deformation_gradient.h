@@ -58,7 +58,7 @@ struct DeformationGradient : Quantity<9, N, Order> {
     DeformationGradient(const StaticVector<3 * Nodes>& displacements,
                         const StaticMatrix<Nodes, 3>&  dNdX) requires(N == 3 * Nodes);
 
-    // Reconstructs the full tensor F.
+    // Reconstructs the full tensor F
     [[nodiscard]] Mat3 tensor() const;
 
     // Returns the volume ratio J = det(F)

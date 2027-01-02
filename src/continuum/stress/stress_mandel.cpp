@@ -24,9 +24,18 @@
 
 namespace fem {
 
+// Starts from the stress-free state.
 MandelStress::MandelStress()
     : Quantity(StaticVector<9>::Zero()) {}
 
+/**
+ * @brief Reconstructs the full Mandel stress tensor.
+ *
+ * The nine components are stored column by column, M_ij = value(3j + i). The
+ * result is a copy; writing to it does not change the stored stress.
+ *
+ * @return Full, generally non-symmetric tensor M.
+ */
 Mat3 MandelStress::tensor() const {
     return Eigen::Map<const Mat3>(value.data());
 }

@@ -38,7 +38,14 @@ template<int N, int Order>
 CauchyGreen<N, Order>::CauchyGreen(const Mat3& tensor)
     : Base(detail::symmetric_to_voigt(tensor, Precision(2))) {}
 
-// Reconstructs the metric from engineering Voigt components.
+/**
+ * @brief Reconstructs the full metric for tensor algebra in constitutive models.
+ *
+ * The stored shear components are 2 C_ij and are halved. The result is a copy;
+ * writing to it does not change the stored metric.
+ *
+ * @return Symmetric metric tensor.
+ */
 template<int N, int Order>
 Mat3 CauchyGreen<N, Order>::tensor() const {
     return detail::voigt_to_symmetric(this->value, Precision(0.5));

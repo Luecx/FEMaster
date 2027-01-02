@@ -2,9 +2,14 @@
  * @file stress.h
  * @brief Declares the common storage of three-dimensional stress measures.
  *
- * `Stress` stores six physical-shear Voigt components
- * [xx, yy, zz, yz, xz, xy]. Symmetric stress measures derive from it;
- * MandelStress instead stores nine components because it may be non-symmetric.
+ * `Stress` stores the six physical-shear Voigt components
+ * [xx, yy, zz, yz, xz, xy]. The concrete symmetric measure is carried by the
+ * derived types `PK2Stress`, `CauchyStress` and `KirchhoffStress`.
+ * `MandelStress` is in general not symmetric and stores nine components of its
+ * own instead.
+ *
+ * The Voigt vector is the only stored representation. The tensor is
+ * reconstructed on demand, so the two representations can never drift apart.
  *
  * Every symmetric stress measure, including those used at shell and truss
  * material points, is represented by this type. Reduced stress states such as
@@ -28,8 +33,9 @@ namespace fem {
  * @brief Common vector storage of symmetric stress measures.
  *
  * Provides named component access, tensor reconstruction, basis rotation and
- * the Voigt transformation matrix for tangents. Default
- * construction gives the zero stress; the type owns no material history.
+ * the Voigt transformation matrix for tangents. Tensors are symmetrized on
+ * construction. Default construction gives the zero stress; the type owns no
+ * material history.
  */
 struct Stress : continuum::Quantity<6> {
     // Voigt component order using physical shear stresses

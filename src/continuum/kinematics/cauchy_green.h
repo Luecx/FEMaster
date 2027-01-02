@@ -14,7 +14,8 @@
  *
  * Values and derivative rows use engineering Voigt coordinates
  * [C_xx, C_yy, C_zz, 2C_yz, 2C_xz, 2C_xy], the same order as strain.
- * The symmetric tensor is reconstructed on demand.
+ * The symmetric tensor is reconstructed on demand for tensor algebra such as
+ * inverses, eigen decompositions and products.
  *
  * @see cauchy_green.inl
  * @see cauchy_green.cpp
@@ -36,7 +37,8 @@ namespace fem::continuum {
  * @brief Common storage and invariants of the Cauchy-Green deformation tensors.
  *
  * Default construction gives the identity metric of the undeformed state.
- * Symmetry is a caller precondition; the stored components reconstruct a symmetric tensor.
+ * Symmetry is a caller precondition; only six components are stored, so the
+ * reconstructed tensor is always symmetric.
  *
  * @tparam N Number of independent inputs of the derivatives.
  * @tparam Order Highest stored derivative: 0 value, 1 gradient, 2 Hessians.
@@ -51,7 +53,7 @@ struct CauchyGreen : Quantity<6, N, Order> {
     // Constructs from a symmetric positive-definite metric tensor
     explicit CauchyGreen(const Mat3& tensor);
 
-    // Reconstructs the symmetric metric.
+    // Reconstructs the symmetric metric
     [[nodiscard]] Mat3 tensor() const;
 
     // Checks whether the symmetric metric is finite and positive definite.

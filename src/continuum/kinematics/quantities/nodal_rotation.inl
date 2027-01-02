@@ -26,6 +26,7 @@ namespace fem::continuum {
  */
 template<int Order>
 NodalRotation<Order>::NodalRotation(const Vec3& theta) {
+    // Rotation tensor, evaluated together with the requested derivatives
     Mat3 R;
     if constexpr (Order == 0) {
         R = math::so3::rotation_matrix(theta);
@@ -50,9 +51,18 @@ NodalRotation<Order>::NodalRotation(const Vec3& theta) {
         for (Index a = 0; a < 3; ++a)
             this->gradient.col(a) = Eigen::Map<const StaticVector<9>>(first[a].data());
     }
+
+    // Store vec(R) in the same order as the derivative rows
     this->value = Eigen::Map<const StaticVector<9>>(R.data());
 }
 
+/**
+ * @brief Reconstructs the rotation tensor.
+ *
+ * The nine components are stored column by column, R_ij = value(3j + i).
+ *
+ * @return Rotation tensor R(theta).
+ */
 template<int Order>
 Mat3 NodalRotation<Order>::tensor() const {
     return Eigen::Map<const Mat3>(this->value.data());
