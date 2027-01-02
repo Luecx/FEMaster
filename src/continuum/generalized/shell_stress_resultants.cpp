@@ -16,28 +16,28 @@ namespace fem {
 
 // Initialize all generalized shell forces and moments
 ShellStressResultants::ShellStressResultants(const Vec8& values)
-    : values_(values) {}
+    : Quantity(values) {}
 
 // Map named components onto the underlying vector
 Precision& ShellStressResultants::operator[](Component component) {
-    return values_(static_cast<Index>(component));
+    return value(static_cast<Index>(component));
 }
 
 Precision ShellStressResultants::operator[](Component component) const {
-    return values_(static_cast<Index>(component));
+    return value(static_cast<Index>(component));
 }
 
 // Extract the three physical resultant blocks
 Vec3 ShellStressResultants::membrane() const {
-    return values_.template segment<3>(static_cast<Index>(Component::NXX));
+    return value.template segment<3>(static_cast<Index>(Component::NXX));
 }
 
 Vec3 ShellStressResultants::moments() const {
-    return values_.template segment<3>(static_cast<Index>(Component::MXX));
+    return value.template segment<3>(static_cast<Index>(Component::MXX));
 }
 
 Vec2 ShellStressResultants::transverse_shear() const {
-    return values_.template segment<2>(static_cast<Index>(Component::QX));
+    return value.template segment<2>(static_cast<Index>(Component::QX));
 }
 
 /**
@@ -51,7 +51,7 @@ Vec2 ShellStressResultants::transverse_shear() const {
  * @return Resultants expressed in the target in-plane basis.
  */
 ShellStressResultants ShellStressResultants::transformed(const Mat2& rotation) const {
-    return ShellStressResultants(transformation(rotation) * values_);
+    return ShellStressResultants(transformation(rotation) * value);
 }
 
 /**
@@ -122,7 +122,7 @@ void ShellStressResultants::accumulate(const PK2Stress& stress,
                                        Precision        weight,
                                        Precision        shear_correction) {
     // R += w A(z) S_voigt with the resultant map A(z) of this thickness point
-    values_.noalias() += weight * thickness_map(z, shear_correction) * stress.voigt();
+    value.noalias() += weight * thickness_map(z, shear_correction) * stress.voigt();
 }
 
 /**
@@ -177,11 +177,11 @@ StaticMatrix<8, 6> ShellStressResultants::thickness_map(Precision z,
 
 // Expose the complete state for shell element assembly
 const Vec8& ShellStressResultants::values() const {
-    return values_;
+    return value;
 }
 
 Vec8& ShellStressResultants::values() {
-    return values_;
+    return value;
 }
 
 } // namespace fem

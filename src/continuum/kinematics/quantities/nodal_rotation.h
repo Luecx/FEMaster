@@ -1,6 +1,6 @@
 #pragma once
 
-#include "quantity.h"
+#include "../../quantity.h"
 #include "../../../math/so3.h"
 
 namespace fem::kinematics {
@@ -22,7 +22,7 @@ struct NodalRotation : Quantity<9,3,Order,Mat3> {
                         for (Index i=0;i<9;++i) this->hessian[i](a,b)=dd[a][b].data()[i];
             } else math::so3::rotation_matrix_first_derivatives(theta,this->value,d);
             for (Index a=0;a<3;++a)
-                this->jacobian.col(a)=Eigen::Map<const StaticVector<9>>(d[a].data());
+                this->gradient.col(a)=Eigen::Map<const StaticVector<9>>(d[a].data());
         }
     }
 
@@ -30,7 +30,7 @@ struct NodalRotation : Quantity<9,3,Order,Mat3> {
         Quantity<3,3,Order> out(Vec3(this->value*reference));
         if constexpr (Base::has_jacobian)
             for (Index k=0;k<3;++k)
-                out.jacobian.noalias() += reference(k)*this->jacobian.template block<3,3>(3*k,0);
+                out.gradient.noalias() += reference(k)*this->gradient.template block<3,3>(3*k,0);
         if constexpr (Base::has_hessian)
             for (Index k=0;k<3;++k)
                 for (Index i=0;i<3;++i)

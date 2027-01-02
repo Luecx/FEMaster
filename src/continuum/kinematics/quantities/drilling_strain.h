@@ -25,16 +25,16 @@ struct DrillingStrain : Quantity<1,6*Nodes,Order> {
         if constexpr (Order >= 1) {
             for (Index a=0;a<Nodes;++a) {
                 const Index tx=6*a, tr=tx+3;
-                this->jacobian.template block<1,3>(0,tx)=
+                this->gradient.template block<1,3>(0,tx)=
                     (Precision(0.5)*(nb(a)*a1-na(a)*a2)).transpose();
-                this->jacobian.template block<1,3>(0,tr)=
-                    Precision(0.5)*n(a)*(xb.transpose()*v1[a].jacobian-xa.transpose()*v2[a].jacobian);
+                this->gradient.template block<1,3>(0,tr)=
+                    Precision(0.5)*n(a)*(xb.transpose()*v1[a].gradient-xa.transpose()*v2[a].gradient);
                 if constexpr (Order >= 2) {
                     auto& H=this->hessian[0];
                     for (Index b=0;b<Nodes;++b) {
                         const Index bx=6*b;
                         auto block=H.template block<3,3>(bx,tr);
-                        block=Precision(0.5)*n(a)*(nb(b)*v1[a].jacobian-na(b)*v2[a].jacobian);
+                        block=Precision(0.5)*n(a)*(nb(b)*v1[a].gradient-na(b)*v2[a].gradient);
                         H.template block<3,3>(tr,bx)=block.transpose();
                     }
                     auto diag=H.template block<3,3>(tr,tr);

@@ -18,13 +18,9 @@
 
 #pragma once
 
+#include "../continuum/quantity_fwd.h"
+
 #include "elasticity.h"
-
-namespace fem {
-
-struct RightCauchyGreen;
-
-} // namespace fem
 
 namespace fem::material {
 

@@ -21,12 +21,12 @@
 
 #pragma once
 
+#include "../quantity_fwd.h"
+
 #include "stress.h"
 
 namespace fem {
 
-struct DeformationGradient;
-struct RightCauchyGreen;
 struct KirchhoffStress;
 struct PK2Stress;
 

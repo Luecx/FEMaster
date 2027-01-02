@@ -30,7 +30,7 @@ namespace fem {
  * @param voigt Stress components ordered as [xx, yy, zz, yz, xz, xy].
  */
 Stress::Stress(const Vec6& voigt) {
-    tensor_ << voigt(0), voigt(5), voigt(4),
+    value << voigt(0), voigt(5), voigt(4),
                voigt(5), voigt(1), voigt(3),
                voigt(4), voigt(3), voigt(2);
 }
@@ -44,7 +44,7 @@ Stress::Stress(const Vec6& voigt) {
  * @param tensor Full stress tensor, stored as supplied.
  */
 Stress::Stress(const Mat3& tensor)
-    : tensor_(tensor) {}
+    : Quantity(tensor) {}
 
 // Reads a named Voigt component.
 //
@@ -53,12 +53,12 @@ Stress::Stress(const Mat3& tensor)
 // accessor because a single shear value would be ambiguous there.
 Precision Stress::operator[](Component component) const {
     switch (component) {
-        case Component::XX: return tensor_(0, 0);
-        case Component::YY: return tensor_(1, 1);
-        case Component::ZZ: return tensor_(2, 2);
-        case Component::YZ: return tensor_(1, 2);
-        case Component::XZ: return tensor_(0, 2);
-        case Component::XY: return tensor_(0, 1);
+        case Component::XX: return value(0, 0);
+        case Component::YY: return value(1, 1);
+        case Component::ZZ: return value(2, 2);
+        case Component::YZ: return value(1, 2);
+        case Component::XZ: return value(0, 2);
+        case Component::XY: return value(0, 1);
     }
     return Precision(0);
 }
@@ -75,18 +75,18 @@ Precision Stress::operator[](Component component) const {
  */
 void Stress::set(Component component, Precision value) {
     switch (component) {
-        case Component::XX: tensor_(0, 0) = value;                        break;
-        case Component::YY: tensor_(1, 1) = value;                        break;
-        case Component::ZZ: tensor_(2, 2) = value;                        break;
-        case Component::YZ: tensor_(1, 2) = value; tensor_(2, 1) = value; break;
-        case Component::XZ: tensor_(0, 2) = value; tensor_(2, 0) = value; break;
-        case Component::XY: tensor_(0, 1) = value; tensor_(1, 0) = value; break;
+        case Component::XX: this->value(0, 0) = value;                        break;
+        case Component::YY: this->value(1, 1) = value;                        break;
+        case Component::ZZ: this->value(2, 2) = value;                        break;
+        case Component::YZ: this->value(1, 2) = value; this->value(2, 1) = value; break;
+        case Component::XZ: this->value(0, 2) = value; this->value(2, 0) = value; break;
+        case Component::XY: this->value(0, 1) = value; this->value(1, 0) = value; break;
     }
 }
 
 // Exposes the stored tensor for tensor algebra in materials and elements.
 const Mat3& Stress::tensor() const {
-    return tensor_;
+    return value;
 }
 
 /**
@@ -102,12 +102,12 @@ const Mat3& Stress::tensor() const {
  */
 const Vec6 Stress::voigt() const {
     Vec6 voigt;
-    voigt << tensor_(0, 0),
-             tensor_(1, 1),
-             tensor_(2, 2),
-             tensor_(1, 2),
-             tensor_(0, 2),
-             tensor_(0, 1);
+    voigt << value(0, 0),
+             value(1, 1),
+             value(2, 2),
+             value(1, 2),
+             value(0, 2),
+             value(0, 1);
     return voigt;
 }
 
@@ -132,7 +132,7 @@ Stress Stress::transformed(const cos::Basis& from_basis,
     const Mat3 R = to_basis.transpose() * from_basis;
 
     // Rotate both tensor indices
-    return Stress(Mat3(R * tensor_ * R.transpose()));
+    return Stress(Mat3(R * value * R.transpose()));
 }
 
 /**

@@ -30,9 +30,9 @@ struct ShellNodalKinematics {
             for (Index i = 0; i < fields; ++i)
                 for (Index j = i; j < fields; ++j) {
                     if (j < Nodes) gram[i][j].setIdentity();
-                    else if (i < Nodes) gram[i][j] = directors[j-Nodes].jacobian;
+                    else if (i < Nodes) gram[i][j] = directors[j-Nodes].gradient;
                     else gram[i][j].noalias() =
-                        directors[i-Nodes].jacobian.transpose()*directors[j-Nodes].jacobian;
+                        directors[i-Nodes].gradient.transpose()*directors[j-Nodes].gradient;
                 }
         }
     }
@@ -51,9 +51,9 @@ struct ShellNodalKinematics {
         if constexpr (Order >= 1) {
             for (Index i = 0; i < fields; ++i) {
                 const Index ii = offset(i);
-                if (i < Nodes) out.jacobian.template block<1,3>(k,ii) = grad.col(i).transpose();
-                else out.jacobian.template block<1,3>(k,ii).noalias() =
-                    grad.col(i).transpose()*directors[i-Nodes].jacobian;
+                if (i < Nodes) out.gradient.template block<1,3>(k,ii) = grad.col(i).transpose();
+                else out.gradient.template block<1,3>(k,ii).noalias() =
+                    grad.col(i).transpose()*directors[i-Nodes].gradient;
                 if constexpr (Order >= 2) {
                     auto& H = out.hessian[k];
                     for (Index j = i; j < fields; ++j) {
@@ -137,7 +137,7 @@ struct ShellStrain : Quantity<M,6*Nodes,Order> {
             nodes.evaluate_component(ref.forms[i],ref.reference(i),*this,i);
         for (Index i=active;i<M;++i) {
             this->value(i)=Precision(0);
-            if constexpr (Order >= 1) this->jacobian.row(i).setZero();
+            if constexpr (Order >= 1) this->gradient.row(i).setZero();
             if constexpr (Order >= 2) this->hessian[i].setZero();
         }
     }

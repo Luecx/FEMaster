@@ -17,11 +17,12 @@
 
 #pragma once
 
+#include "../quantity_fwd.h"
+
 #include "stress.h"
 
 namespace fem {
 
-struct DeformationGradient;
 struct CauchyStress;
 struct MandelStress;
 struct PK2Stress;

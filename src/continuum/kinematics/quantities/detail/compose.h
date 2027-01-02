@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../quantity.h"
+#include "../../../quantity.h"
 
 namespace fem::kinematics::detail {
 
@@ -15,13 +15,13 @@ void compose(const Outer& outer, const Inner& inner, Result& out) {
 
     out.value = outer.value;
     if constexpr (Result::has_jacobian)
-        out.jacobian.noalias() = outer.jacobian * inner.jacobian;
+        out.gradient.noalias() = outer.gradient * inner.gradient;
     if constexpr (Result::has_hessian) {
         for (Index i = 0; i < Result::components; ++i) {
             out.hessian[i].noalias() =
-                inner.jacobian.transpose() * outer.hessian[i] * inner.jacobian;
+                inner.gradient.transpose() * outer.hessian[i] * inner.gradient;
             for (Index j = 0; j < Inner::components; ++j)
-                out.hessian[i].noalias() += outer.jacobian(i,j) * inner.hessian[j];
+                out.hessian[i].noalias() += outer.gradient(i,j) * inner.hessian[j];
         }
     }
 }
@@ -32,7 +32,7 @@ template<class Result, class Input, class Derived>
 void linear_derivatives(Result& out, const Input& in,
                         const Eigen::MatrixBase<Derived>& A) {
     static_assert(Result::inputs == Input::inputs && Result::order == Input::order);
-    if constexpr (Result::has_jacobian) out.jacobian.noalias() = A * in.jacobian;
+    if constexpr (Result::has_jacobian) out.gradient.noalias() = A * in.gradient;
     if constexpr (Result::has_hessian) {
         for (Index i = 0; i < Result::components; ++i) {
             out.hessian[i].setZero();

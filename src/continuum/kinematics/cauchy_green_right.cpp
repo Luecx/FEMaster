@@ -1,75 +1,14 @@
-/**
- * @file cauchy_green_right.cpp
- * @brief Implements the right Cauchy-Green tensor and its strain conversions.
- *
- * Green-Lagrange strain is a linear function of C. Hencky strain requires the
- * matrix logarithm, which is evaluated spectrally because C is symmetric.
- *
- * @see cauchy_green_right.h
- *
- * @author Finn Eggers
- * @date 11.12.2026
- */
-
 #include "cauchy_green_right.h"
-
 #include "../../core/logging.h"
-#include "../strain/strain_green_lagrange.h"
-#include "../strain/strain_hencky.h"
-
 #include <Eigen/Eigenvalues>
-
-#include <cmath>
 #include <limits>
 
-namespace fem {
+namespace fem::detail {
 
-// Preserves the material-metric type while using the common Cauchy-Green storage.
-RightCauchyGreen::RightCauchyGreen(const Mat3& tensor)
-    : CauchyGreen(tensor) {}
-
-/**
- * @brief Green-Lagrange strain E = 0.5 * (C - I).
- *
- * The change of the squared length of a reference line element is
- *
- *     |dx|^2 - |dX|^2 = dX . (C - I) dX = 2 dX . E dX,
- *
- * so E measures exactly that change and vanishes in the undeformed state
- * C = I. With F = I + grad(u),
- *
- *     E = 0.5 * (grad(u) + grad(u)^T + grad(u)^T grad(u)),
- *
- * whose linear part is the infinitesimal strain. This is why linear analyses
- * need no separate small-strain measure: they use the tangent of E about u = 0.
- *
- * @return Total Green-Lagrange strain in the reference basis.
- */
-GreenLagrangeStrain RightCauchyGreen::green_lagrange() const {
-    // Subtract the undeformed metric and halve the difference
-    return GreenLagrangeStrain(Mat3(Precision(0.5) * (tensor_ - Mat3::Identity())));
-}
-
-/**
- * @brief Hencky (logarithmic) strain H = 0.5 * ln(C) = ln(U).
- *
- * The logarithm of the principal stretches, ln(lambda_i), is the strain
- * measure that adds up exactly for successive coaxial stretches and whose
- * trace equals the logarithmic volume change,
- *
- *     tr(H) = sum ln(lambda_i) = ln(lambda_1 lambda_2 lambda_3) = ln(J).
- *
- * C is symmetric positive definite, so the matrix logarithm is evaluated
- * spectrally with c_i = lambda_i^2:
- *
- *     C = Q diag(c_i) Q^T    =>    H = Q diag(0.5 * ln(c_i)) Q^T.
- *
- * @return Total Hencky strain in the reference basis.
- */
-HenckyStrain RightCauchyGreen::hencky() const {
+Mat3 metric_log_strain(const Mat3& tensor) {
     // Decompose the symmetric metric into squared principal stretches c_i and
     // principal directions (the columns of Q)
-    Eigen::SelfAdjointEigenSolver<Mat3> solver(tensor_);
+    Eigen::SelfAdjointEigenSolver<Mat3> solver(tensor);
     logging::error(solver.info() == Eigen::Success,
         "RightCauchyGreen: eigendecomposition failed during Hencky strain evaluation");
 
@@ -93,7 +32,7 @@ HenckyStrain RightCauchyGreen::hencky() const {
     // The reconstruction is symmetric analytically; average out round-off
     hencky = Precision(0.5) * (hencky + hencky.transpose());
 
-    return HenckyStrain(hencky);
+    return hencky;
 }
 
-} // namespace fem
+} // namespace fem::detail

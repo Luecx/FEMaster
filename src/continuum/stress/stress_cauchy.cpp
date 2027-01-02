@@ -56,7 +56,7 @@ CauchyStress CauchyStress::transformed(const cos::Basis& from_basis,
  */
 KirchhoffStress CauchyStress::to_kirchhoff(const DeformationGradient& deformation_gradient) const {
     // Weight the true stress with the local volume ratio
-    return KirchhoffStress(Mat3(deformation_gradient.jacobian() * tensor_));
+    return KirchhoffStress(Mat3(deformation_gradient.jacobian() * value));
 }
 
 /**
@@ -78,7 +78,7 @@ PK2Stress CauchyStress::to_pk2(const DeformationGradient& deformation_gradient) 
 
     // Pull both indices back and restore the reference volume weighting,
     // S_IJ = J F^-1_Ik sigma_kl F^-1_Jl
-    return PK2Stress(Mat3(determinant * F_inverse * tensor_ * F_inverse.transpose()));
+    return PK2Stress(Mat3(determinant * F_inverse * value * F_inverse.transpose()));
 }
 
 } // namespace fem

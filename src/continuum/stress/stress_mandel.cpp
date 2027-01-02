@@ -56,7 +56,7 @@ MandelStress MandelStress::transformed(const cos::Basis& from_basis,
  * @return Symmetric part of the stored tensor.
  */
 MandelStress MandelStress::symmetric() const {
-    return MandelStress(Mat3(Precision(0.5) * (tensor_ + tensor_.transpose())));
+    return MandelStress(Mat3(Precision(0.5) * (value + value.transpose())));
 }
 
 /**
@@ -72,7 +72,7 @@ MandelStress MandelStress::symmetric() const {
  */
 Mat3 MandelStress::deviator() const {
     // Subtract the mean stress tr(M) / 3 from every diagonal entry
-    return tensor_ - (tensor_.trace() / Precision(3)) * Mat3::Identity();
+    return value - (value.trace() / Precision(3)) * Mat3::Identity();
 }
 
 /**
@@ -116,7 +116,7 @@ KirchhoffStress MandelStress::to_kirchhoff(const DeformationGradient& elastic_de
     const Mat3  Fe_inverse = elastic_deformation_gradient.inverse();
 
     // Undo the pull-back of both indices, tau_ij = Fe^-1_Ki M_KL Fe_jL
-    return KirchhoffStress(Mat3(Fe_inverse.transpose() * tensor_ * Fe.transpose()));
+    return KirchhoffStress(Mat3(Fe_inverse.transpose() * value * Fe.transpose()));
 }
 
 /**
@@ -135,7 +135,7 @@ KirchhoffStress MandelStress::to_kirchhoff(const DeformationGradient& elastic_de
  */
 PK2Stress MandelStress::to_pk2(const RightCauchyGreen& right_cauchy_green) const {
     // Remove the metric contraction, S_IJ = C^-1_IK M_KJ
-    return PK2Stress(Mat3(right_cauchy_green.inverse() * tensor_));
+    return PK2Stress(Mat3(right_cauchy_green.inverse() * value));
 }
 
 } // namespace fem

@@ -20,6 +20,7 @@
  */
 
 #pragma once
+#include "../quantity.h"
 
 #include "../../core/types_eig.h"
 #include "../../core/types_num.h"
@@ -32,7 +33,7 @@ namespace fem {
  * Default construction gives zero resultants. The type also stores resultant
  * increments; callers distinguish these roles.
  */
-struct BeamStressResultants {
+struct BeamStressResultants : Quantity<6> {
     // Component order of the internal six-entry vector
     enum class Component : Index {
         N  = 0,
@@ -44,7 +45,7 @@ struct BeamStressResultants {
     };
 
     // Constructs zero resultants
-    BeamStressResultants() = default;
+    BeamStressResultants() : Quantity(Vec6::Zero()) {}
 
     // Constructs the resultants in the order defined by Component
     explicit BeamStressResultants(const Vec6& values);
@@ -70,9 +71,6 @@ struct BeamStressResultants {
     [[nodiscard]] const Vec6&          values()                     const;
     [[nodiscard]] Vec6&                values();
 
-private:
-    // [N, V_2, V_3, T, M_2, M_3]
-    Vec6 values_{Vec6::Zero()};
 };
 
 } // namespace fem

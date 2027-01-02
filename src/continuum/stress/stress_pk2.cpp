@@ -66,7 +66,7 @@ CauchyStress PK2Stress::to_cauchy(const DeformationGradient& deformation_gradien
     const Precision determinant = deformation_gradient.jacobian();
 
     // Push both indices forward, sigma_ij = F_iK S_KL F_jL / J
-    return CauchyStress(Mat3(F * tensor_ * F.transpose() / determinant));
+    return CauchyStress(Mat3(F * value * F.transpose() / determinant));
 }
 
 /**
@@ -99,7 +99,7 @@ CauchyStress PK2Stress::cauchy_increment(const DeformationGradient& deformation_
                                          const PK2Stress&           stress_increment) const {
     const Mat3&     F           = deformation_gradient.tensor();
     const Mat3&     dF          = deformation_increment;
-    const Mat3&     S           = tensor_;
+    const Mat3&     S           = value;
     const Mat3&     dS          = stress_increment.tensor();
     const Precision determinant = deformation_gradient.jacobian();
 
@@ -135,7 +135,7 @@ KirchhoffStress PK2Stress::to_kirchhoff(const DeformationGradient& deformation_g
     const Mat3& F = deformation_gradient.tensor();
 
     // Push both indices forward, tau_ij = F_iK S_KL F_jL
-    return KirchhoffStress(Mat3(F * tensor_ * F.transpose()));
+    return KirchhoffStress(Mat3(F * value * F.transpose()));
 }
 
 /**
@@ -156,7 +156,7 @@ KirchhoffStress PK2Stress::to_kirchhoff(const DeformationGradient& deformation_g
  */
 MandelStress PK2Stress::to_mandel(const RightCauchyGreen& right_cauchy_green) const {
     // Contract the metric with the stress, M_IJ = C_IK S_KJ
-    return MandelStress(Mat3(right_cauchy_green.tensor() * tensor_));
+    return MandelStress(Mat3(right_cauchy_green.tensor() * value));
 }
 
 /**
@@ -179,7 +179,7 @@ PK2Stress PK2Stress::pull_back(const DeformationGradient& deformation_gradient) 
     const Mat3 F_inverse = deformation_gradient.inverse();
 
     // Pull both indices back, S0_IJ = F^-1_Ik S_kl F^-1_Jl
-    return PK2Stress(Mat3(F_inverse * tensor_ * F_inverse.transpose()));
+    return PK2Stress(Mat3(F_inverse * value * F_inverse.transpose()));
 }
 
 } // namespace fem

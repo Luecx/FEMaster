@@ -15,7 +15,7 @@ struct Norm : Quantity<1,N,Order> {
 private:
     static Quantity<3,3,Order> independent(const Vec3& x) {
         Quantity<3,3,Order> q(x);
-        if constexpr (Base::has_jacobian) q.jacobian.setIdentity();
+        if constexpr (Base::has_jacobian) q.gradient.setIdentity();
         return q;
     }
 
@@ -28,7 +28,7 @@ public:
         local.value(0) = r;
         if constexpr (Base::has_jacobian) {
             if (!(r > Precision(0))) throw std::domain_error("Norm derivative at zero");
-            local.jacobian = x.value.transpose() / r;
+            local.gradient = x.value.transpose() / r;
         }
         if constexpr (Base::has_hessian) {
             const Vec3 direction = x.value / r;

@@ -1,5 +1,9 @@
-#include "../src/continuum/kinematics/quantities/continuum_strain.h"
-#include "../src/continuum/kinematics/quantities/generalized_strain.h"
+#include "../src/continuum/kinematics/deformation_gradient.h"
+#include "../src/continuum/generalized/shell_generalized_strain.h"
+#include "../src/continuum/generalized/beam_generalized_strain.h"
+#include "../src/continuum/stress/stress_pk2.h"
+#include "../src/continuum/generalized/beam_stress_resultants.h"
+#include "../src/continuum/generalized/shell_stress_resultants.h"
 #include "../src/continuum/kinematics/quantities/norm.h"
 #include "../src/continuum/kinematics/quantities/shell_strain.h"
 #include "../src/continuum/kinematics/quantities/drilling_strain.h"
@@ -33,16 +37,16 @@ void check_map(Evaluate evaluate, Coordinates coordinates, const StaticVector<N>
     const auto a=evaluate(q,std::integral_constant<int,2>{});
     const auto b=evaluate(q,std::integral_constant<int,1>{});
     const auto c=evaluate(q,std::integral_constant<int,0>{});
-    require(coordinates(a.value).isApprox(coordinates(b.value),tol),"value order 1");
-    require(coordinates(a.value).isApprox(coordinates(c.value),tol),"value order 0");
-    require(a.jacobian.isApprox(b.jacobian,tol),"jacobian order 1");
+    require(coordinates(a).isApprox(coordinates(b),tol),"value order 1");
+    require(coordinates(a).isApprox(coordinates(c),tol),"value order 0");
+    require(a.gradient.isApprox(b.gradient,tol),"gradient order 1");
     const auto p0=evaluate(plus,std::integral_constant<int,0>{});
     const auto m0=evaluate(minus,std::integral_constant<int,0>{});
     const auto p1=evaluate(plus,std::integral_constant<int,1>{});
     const auto m1=evaluate(minus,std::integral_constant<int,1>{});
-    const auto fd=((coordinates(p0.value)-coordinates(m0.value))/(2*h)).eval();
-    require((fd-a.jacobian*direction).norm()<tol*(1+fd.norm()),"directional jacobian");
-    const auto fdB=((p1.jacobian-m1.jacobian)/(2*h)).eval();
+    const auto fd=((coordinates(p0)-coordinates(m0))/(2*h)).eval();
+    require((fd-a.gradient*direction).norm()<tol*(1+fd.norm()),"directional gradient");
+    const auto fdB=((p1.gradient-m1.gradient)/(2*h)).eval();
     for (Index i=0;i<a.components;++i) {
         require(a.hessian[i].isApprox(a.hessian[i].transpose(),tol),"symmetric Hessian");
         require((fdB.row(i).transpose()-a.hessian[i]*direction).norm()<tol*(1+fdB.row(i).norm()),
@@ -50,10 +54,35 @@ void check_map(Evaluate evaluate, Coordinates coordinates, const StaticVector<N>
     }
 }
 
+void existing_value_types() {
+    static_assert(std::is_same_v<GreenLagrangeStrain,GreenLagrangeStrainQuantity<0,0>>);
+    static_assert(std::is_same_v<DeformationGradient,DeformationGradientQuantity<0,0>>);
+    static_assert(std::is_same_v<ShellGeneralizedStrain,ShellGeneralizedStrainQuantity<0,0>>);
+    static_assert(std::is_base_of_v<Quantity<6,24,2,Mat3>,GreenLagrangeStrainQuantity<24,2>>);
+    static_assert(std::is_base_of_v<Quantity<9,0,0,Mat3>,PK2Stress>);
+    static_assert(std::is_base_of_v<Quantity<8>,ShellStressResultants>);
+    const DeformationGradient F;
+    require(F.tensor().isIdentity(tol) && F.jacobian()==Precision(1),"undeformed F");
+    require(F.green_lagrange().voigt().isZero(tol),"zero GL strain");
+    const auto C=F.right_cauchy_green();
+    require(C.tensor().isIdentity(tol) && C.stretch().tensor().isIdentity(tol),"undeformed C");
+    GreenLagrangeStrain E;
+    E.set(Strain::Component::GammaXY,Precision(0.2));
+    require(std::abs(E.tensor()(0,1)-Precision(0.1))<tol,"strain shear convention");
+    PK2Stress S;
+    S.set(Stress::Component::XY,Precision(0.2));
+    require(std::abs(S.tensor()(0,1)-Precision(0.2))<tol,"stress shear convention");
+    require(S.to_cauchy(F).tensor().isApprox(S.tensor(),tol),"stress push forward at identity");
+    require(BeamGeneralizedStrain().values().isZero(tol),"zero beam strain");
+    require(ShellGeneralizedStrain().values().isZero(tol),"zero shell strain");
+    require(BeamStressResultants().values().isZero(tol),"zero beam resultants");
+    require(ShellStressResultants().values().isZero(tol),"zero shell resultants");
+}
+
 void scalar_and_rotation() {
-    static_assert(std::is_empty_v<decltype(Quantity<8,24,0>::jacobian)>);
+    static_assert(std::is_empty_v<decltype(Quantity<8,24,0>::gradient)>);
     static_assert(std::is_empty_v<decltype(Quantity<8,24,1>::hessian)>);
-    const auto as_vector=[](const auto& v){return v;};
+    const auto as_vector=[](const auto& v){return v.value;};
     const Vec3 q(0.3,-0.4,0.2);
     check_map([](const Vec3& x,auto order){return Norm<3,decltype(order)::value>(x);},as_vector,q);
     check_map([](const Vec3& x,auto order){
@@ -82,11 +111,11 @@ void solid_maps() {
         constexpr int O=decltype(order)::value;
         Mat3 F=Mat3::Identity();
         F(0,0)+=x(0)*x(0); F(1,2)=std::sin(x(1)); F(2,0)=x(0)*x(2);
-        DeformationGradientQuantity<3,O> f{DeformationGradient(F)};
+        DeformationGradientQuantity<3,O> f{F};
         if constexpr (O>=1) {
-            f.jacobian(0,0)=2*x(0);
-            f.jacobian(7,1)=std::cos(x(1));
-            f.jacobian(2,0)=x(2); f.jacobian(2,2)=x(0);
+            f.gradient(0,0)=2*x(0);
+            f.gradient(7,1)=std::cos(x(1));
+            f.gradient(2,0)=x(2); f.gradient(2,2)=x(0);
         }
         if constexpr (O>=2) {
             f.hessian[0](0,0)=2;
@@ -97,12 +126,12 @@ void solid_maps() {
     },voigt,Vec3(0.2,0.3,-0.4));
     const auto F=DeformationGradientQuantity<12,2>(q,d);
     const auto direct=F.green_lagrange(), chained=F.right_cauchy_green().green_lagrange();
-    require(direct.value.voigt().isApprox(chained.value.voigt(),tol),"direct/chained strain");
-    require(direct.jacobian.isApprox(chained.jacobian,tol),"direct/chained jacobian");
+    require(direct.voigt().isApprox(chained.voigt(),tol),"direct/chained strain");
+    require(direct.gradient.isApprox(chained.gradient,tol),"direct/chained gradient");
     for (Index i=0;i<6;++i) require(direct.hessian[i].isApprox(chained.hessian[i],tol),"direct/chained Hessian");
-    require(direct.right_cauchy_green().jacobian.isApprox(F.right_cauchy_green().jacobian,tol),"inverse metric");
-    const auto H=DeformationGradientQuantity<>(F.value).hencky();
-    require(H.value.right_cauchy_green().tensor().isApprox(F.value.right_cauchy_green().tensor(),tol),"Hencky value");
+    require(direct.right_cauchy_green().gradient.isApprox(F.right_cauchy_green().gradient,tol),"inverse metric");
+    const auto H=DeformationGradient(F.tensor()).hencky();
+    require(H.right_cauchy_green().tensor().isApprox(F.right_cauchy_green().tensor(),tol),"Hencky value");
 }
 
 void shell_maps() {
@@ -127,7 +156,7 @@ void shell_maps() {
             return ShellStrain<4,8,O>(nodes,ref);
         }
     };
-    const auto as_vector=[](const auto& v){return v;};
+    const auto as_vector=[](const auto& v){return v.value;};
     check_map([&](const auto& x,auto o){return evaluate(x,o,std::false_type{});},as_vector,q);
     check_map([&](const auto& x,auto o){return evaluate(x,o,std::true_type{});},as_vector,q);
     check_map([&](const auto& x,auto order) {
@@ -140,8 +169,8 @@ void shell_maps() {
     },[](const auto& v){return v.values();},q);
     check_map([](const StaticVector<8>& x,auto order){
         constexpr int O=decltype(order)::value;
-        ShellGeneralizedStrainQuantity<8,O> s{ShellGeneralizedStrain(x)};
-        if constexpr (O>=1) s.jacobian.setIdentity();
+        ShellGeneralizedStrainQuantity<8,O> s{x};
+        if constexpr (O>=1) s.gradient.setIdentity();
         Mat2 R; R << 0,-1,1,0;
         return s.transformed(R).at_thickness(Precision(0.15));
     },[](const auto& v){return v.voigt();},StaticVector<8>(q.head<8>()));
@@ -151,11 +180,12 @@ void shell_maps() {
 #ifdef FEM_QUANTITY_STANDALONE_TEST
 #include <iostream>
 int main() {
-    try {scalar_and_rotation(); solid_maps(); shell_maps();}
+    try {existing_value_types(); scalar_and_rotation(); solid_maps(); shell_maps();}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Quantity value/first/second derivative tests passed\n";
 }
 #else
+TEST(ContinuumQuantities, ExistingValueTypes) {EXPECT_NO_THROW(existing_value_types());}
 TEST(ContinuumQuantities, ScalarAndRotation) {EXPECT_NO_THROW(scalar_and_rotation());}
 TEST(ContinuumQuantities, SolidMaps) {EXPECT_NO_THROW(solid_maps());}
 TEST(ContinuumQuantities, ShellMaps) {EXPECT_NO_THROW(shell_maps());}

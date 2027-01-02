@@ -1,15 +1,15 @@
 #pragma once
 
-#include "../../../core/types_eig.h"
+#include "../core/types_eig.h"
 #include <array>
 #include <type_traits>
 #include <utility>
 
-namespace fem::kinematics {
+namespace fem {
 
-// An evaluated map R^N -> R^M. A physical value type may retain its existing
-// storage (e.g. a Mat3 tensor); derivative rows use its documented coordinates.
-template<int M, int N = 0, int Order = 0, class Value = StaticVector<M>>
+// An evaluated map R^N -> R^M. Storage is the raw Eigen vector or tensor, not a physical wrapper.
+// Derivative rows use the concrete quantity's documented coordinates.
+template<int M, int N = 0, int Order = 0, class Storage = StaticVector<M>>
 struct Quantity {
     static_assert(M > 0 && N >= 0);
     static_assert(Order >= 0 && Order <= 2);
@@ -23,22 +23,22 @@ struct Quantity {
 
     struct Empty {};
 
-    Value value;
-    std::conditional_t<has_jacobian, StaticMatrix<M,N>, Empty> jacobian;
+    Storage value;
+    std::conditional_t<has_jacobian, StaticMatrix<M,N>, Empty> gradient;
     std::conditional_t<has_hessian, std::array<StaticMatrix<N,N>,M>, Empty> hessian;
 
     // Explicit construction of a constant map: no uninitialized derivatives.
     Quantity() = default;
-    explicit Quantity(Value v) : value(std::move(v)) { zero_derivatives(); }
+    explicit Quantity(Storage v) : value(std::move(v)) { zero_derivatives(); }
 
     void zero_derivatives() {
-        if constexpr (has_jacobian) jacobian.setZero();
+        if constexpr (has_jacobian) gradient.setZero();
         if constexpr (has_hessian)
             for (auto& h : hessian) h.setZero();
     }
 
     // Vector-valued quantities can accumulate fixed linear maps in place.
-    void set_zero() requires(std::is_same_v<Value,StaticVector<M>>) {
+    void set_zero() requires(std::is_same_v<Storage,StaticVector<M>>) {
         value.setZero();
         zero_derivatives();
     }
@@ -46,9 +46,9 @@ struct Quantity {
     template<int K, class Derived>
     void add_transformed(const Eigen::MatrixBase<Derived>& A,
                          const Quantity<K,N,Order>& other)
-        requires(std::is_same_v<Value,StaticVector<M>>) {
+        requires(std::is_same_v<Storage,StaticVector<M>>) {
         value.noalias() += A * other.value;
-        if constexpr (has_jacobian) jacobian.noalias() += A * other.jacobian;
+        if constexpr (has_jacobian) gradient.noalias() += A * other.gradient;
         if constexpr (has_hessian)
             for (Index i=0;i<M;++i)
                 for (Index j=0;j<K;++j)
@@ -64,4 +64,4 @@ struct Quantity {
     }
 };
 
-} // namespace fem::kinematics
+} // namespace fem

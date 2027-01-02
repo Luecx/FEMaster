@@ -55,7 +55,7 @@ KirchhoffStress KirchhoffStress::transformed(const cos::Basis& from_basis,
  */
 CauchyStress KirchhoffStress::to_cauchy(const DeformationGradient& deformation_gradient) const {
     // Remove the volume weighting from every component
-    return CauchyStress(Mat3(tensor_ / deformation_gradient.jacobian()));
+    return CauchyStress(Mat3(value / deformation_gradient.jacobian()));
 }
 
 /**
@@ -74,7 +74,7 @@ PK2Stress KirchhoffStress::to_pk2(const DeformationGradient& deformation_gradien
     const Mat3 F_inverse = deformation_gradient.inverse();
 
     // Pull both indices back, S_IJ = F^-1_Ik tau_kl F^-1_Jl
-    return PK2Stress(Mat3(F_inverse * tensor_ * F_inverse.transpose()));
+    return PK2Stress(Mat3(F_inverse * value * F_inverse.transpose()));
 }
 
 /**
@@ -101,7 +101,7 @@ MandelStress KirchhoffStress::to_mandel(const DeformationGradient& elastic_defor
 
     // Pull the first index back with Fe^T and the second with Fe^-T,
     // M_IJ = Fe_kI tau_kl Fe^-1_Jl
-    return MandelStress(Mat3(Fe.transpose() * tensor_ * Fe_inverse.transpose()));
+    return MandelStress(Mat3(Fe.transpose() * value * Fe_inverse.transpose()));
 }
 
 } // namespace fem
